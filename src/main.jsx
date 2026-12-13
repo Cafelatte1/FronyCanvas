@@ -236,12 +236,6 @@ function App() {
 
   return (
     <div className="workspace">
-      <header className="app-header">
-        <button className="wordmark" type="button" onClick={home} disabled={busy} aria-label="MyCanvas 홈">
-          <span className="mark" aria-hidden="true" /> MyCanvas
-        </button>
-        <span className="header-label">개인 작업 공간</span>
-      </header>
       {error && <div className="banner" role="alert">{error}</div>}
       {!project ? (
         <main className="home">
