@@ -9,7 +9,7 @@ import { deleteObjects, insertItem, keepUsedFiles, makeItem, placementItem, plai
 import { BoardInspector, StoryPreview } from "./board-inspector.jsx";
 import { useCanvasSave } from "./storage.js";
 import { sketchFontFamily } from "./sketch-fonts.js";
-import { sketchShape } from "./sketch-shapes.js";
+import { canvasInk, rectangleRadius, sketchShape } from "./sketch-shapes.js";
 import "./board.css";
 
 const tools = [
@@ -21,23 +21,17 @@ const shapeTypes = new Set(["rect", "ellipse", "diamond"]);
 const emptySelection = { items: [], links: [] };
 const defaultViewport = { x: 0, y: 0, zoom: 1 };
 
-function boardInk(value, dark) {
-  const color = safeColor(value, "#1e1e1e");
-  return dark && ["#1e1e1e", "#000000", "#000", "#272034", "#302b3c"].includes(color.toLowerCase())
-    ? "#ebe2f3" : color;
-}
-
 const CanvasItem = memo(function CanvasItem({ data, selected, isConnectable }) {
   const { item, file, start, tool, dark } = data;
   const connectable = isConnectable && (tool === "link" || (tool === "select" && item.type === "scene"));
   const visual = {
     transform: item.angle ? `rotate(${item.angle}deg)` : undefined,
-    color: boardInk(item.color ?? (item.type === "text" ? item.stroke : undefined), dark),
+    color: canvasInk(item.color ?? (item.type === "text" ? item.stroke : undefined), dark),
     fontSize: item.fontSize ?? (item.type === "text" ? 22 : 16),
     fontFamily: `${sketchFontFamily}, cursive, sans-serif`,
   };
   const caption = item.text ?? "";
-  const stroke = boardInk(item.stroke, dark);
+  const stroke = canvasInk(item.stroke, dark);
   const { id, type, width, height, roughness, fill, strokeWidth } = item;
   const outline = useMemo(() => shapeTypes.has(type) ? sketchShape(type, width, height, {
     id, stroke, fill, strokeWidth, roughness,
@@ -565,7 +559,9 @@ function BoardWorkspace({ active, busy, path, register, inspectorTarget, showIns
                 ? <polyline points={draftPath.map(({ x, y }) => `${x},${y}`).join(" ")} fill="none" stroke="var(--board-text)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
                 : <rect x={Math.min(firstPoint.x, secondPoint.x)} y={Math.min(firstPoint.y, secondPoint.y)}
                   width={Math.abs(secondPoint.x - firstPoint.x)} height={Math.abs(secondPoint.y - firstPoint.y)}
-                  fill="#7454b11b" stroke="#7454b1" strokeDasharray="5 4" />}
+                  rx={tool === "rect" ? rectangleRadius(Math.abs(secondPoint.x - firstPoint.x), Math.abs(secondPoint.y - firstPoint.y)) : undefined}
+                  fill="color-mix(in srgb, var(--board-accent) 12%, transparent)"
+                  stroke="var(--board-text)" strokeDasharray="5 4" />}
             </svg>}
           </div>
         )}
