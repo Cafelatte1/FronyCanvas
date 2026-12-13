@@ -1,15 +1,80 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import ReactMarkdown from "react-markdown";
 import { request } from "./storage.js";
 import { convertExcalidraw } from "./board-import.js";
 import { BoardEditor } from "./board-editor.jsx";
+import { sketchFontCss } from "./sketch-fonts.js";
 import "./style.css";
 
 const markdownComponents = {
   img: ({ alt }) => alt ? <span>[{alt}]</span> : null,
   a: ({ href, children }) => <a href={href} target="_blank" rel="noreferrer">{children}</a>,
 };
+
+const themeOptions = [
+  ["system", "시스템 따르기"],
+  ["light", "밝은 모드"],
+  ["dark", "다크 모드"],
+];
+
+function SettingsModal({ theme, setTheme, close }) {
+  const modal = useRef(null);
+  useEffect(() => {
+    const previous = document.activeElement;
+    modal.current?.querySelector("input:checked")?.focus();
+    function onKeyDown(event) {
+      if (event.key === "Backspace") {
+        event.preventDefault();
+      }
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        close();
+      }
+      if (event.key === "Tab") {
+        const controls = [...modal.current.querySelectorAll("input:checked, button")];
+        const first = controls[0];
+        const last = controls.at(-1);
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
+    }
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+      previous?.focus();
+    };
+  }, [close]);
+
+  return (
+    <div className="settings-backdrop" onMouseDown={(event) => {
+      if (event.target === event.currentTarget) close();
+    }}>
+      <section className="settings-dialog" role="dialog" aria-modal="true"
+        aria-labelledby="settings-title" ref={modal}>
+        <header>
+          <h2 id="settings-title">설정</h2>
+          <button type="button" className="quiet" onClick={close} aria-label="설정 닫기">닫기</button>
+        </header>
+        <fieldset>
+          <legend>화면 테마</legend>
+          {themeOptions.map(([value, label]) => (
+            <label className="settings-option" key={value}>
+              <input type="radio" name="theme" value={value} checked={theme === value}
+                onChange={() => setTheme(value)} />
+              {label}
+            </label>
+          ))}
+        </fieldset>
+      </section>
+    </div>
+  );
+}
 
 function Notes({ draft, setDraft, dirty, busy, onSave }) {
   const [preview, setPreview] = useState(false);
@@ -55,12 +120,51 @@ function App() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarTab, setSidebarTab] = useState("project");
+  const [inspectorTarget, setInspectorTarget] = useState(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [theme, setTheme] = useState(() => {
+    try {
+      const saved = localStorage.getItem("mycanvas-theme");
+      return themeOptions.some(([value]) => value === saved) ? saved : "system";
+    } catch {
+      return "system";
+    }
+  });
+  const [systemDark, setSystemDark] = useState(
+    () => window.matchMedia("(prefers-color-scheme: dark)").matches,
+  );
   const lock = useRef(false);
   const canvasSave = useRef(null);
   const importInput = useRef(null);
   const register = useMemo(() => (save) => { canvasSave.current = save; }, []);
+  const showInspector = useCallback(() => {
+    setSidebarOpen(true);
+    setSidebarTab("component");
+  }, []);
+  const hideInspector = useCallback(() => setSidebarTab("project"), []);
+  const closeSettings = useCallback(() => setSettingsOpen(false), []);
+  const colorMode = theme === "system" ? (systemDark ? "dark" : "light") : theme;
   const base = project ? `/${project.id}` : "";
   const dirty = Boolean(project && draft !== project.description);
+
+  useEffect(() => {
+    const query = window.matchMedia("(prefers-color-scheme: dark)");
+    const update = (event) => setSystemDark(event.matches);
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = colorMode;
+    document.documentElement.style.colorScheme = colorMode;
+    try {
+      localStorage.setItem("mycanvas-theme", theme);
+    } catch {
+      // Theme selection remains usable for the current session.
+    }
+  }, [theme, colorMode]);
 
   useEffect(() => {
     request("").then(setProjects).catch((failure) => setError(failure.message))
@@ -109,6 +213,8 @@ function App() {
     setCanvasName("");
     setRenameValue(null);
     setActive(null);
+    setSidebarTab("project");
+    setSidebarOpen(true);
   }
 
   function openProject(id) {
@@ -198,6 +304,7 @@ function App() {
 
   return (
     <div className="workspace">
+      <style>{sketchFontCss}</style>
       {error && <div className="banner" role="alert">{error}</div>}
       {!project ? (
         <main className="home">
@@ -224,12 +331,31 @@ function App() {
           ) : <p className="empty">프로젝트를 만들면 설명과 캔버스를 추가할 수 있습니다.</p>}
         </main>
       ) : (
-        <div className="project">
+        <div className={`project${sidebarOpen ? "" : " sidebar-collapsed"}`}>
           <aside className="sidebar" aria-label="프로젝트 탐색">
+            <div className="sidebar-toolbar">
+              <button type="button" className="sidebar-toggle quiet"
+                aria-label={sidebarOpen ? "사이드바 접기" : "사이드바 열기"}
+                aria-expanded={sidebarOpen} aria-controls="sidebar-content"
+                onClick={() => setSidebarOpen((open) => !open)}>
+                <span aria-hidden="true">{sidebarOpen ? "‹" : "›"}</span>
+              </button>
+            </div>
+            <div id="sidebar-content" hidden={!sidebarOpen} className="sidebar-content">
+              <div className="sidebar-tabs" role="tablist" aria-label="사이드바">
+                <button type="button" role="tab" aria-selected={sidebarTab === "project"}
+                  aria-controls="sidebar-project" id="sidebar-tab-project"
+                  onClick={() => setSidebarTab("project")}>프로젝트</button>
+                <button type="button" role="tab" aria-selected={sidebarTab === "component"}
+                  aria-controls="sidebar-component" id="sidebar-tab-component" disabled={!active}
+                  onClick={() => setSidebarTab("component")}>컴포넌트 수정</button>
+              </div>
+              <div id="sidebar-project" role="tabpanel" aria-labelledby="sidebar-tab-project"
+                hidden={sidebarTab !== "project"} className="sidebar-project">
             <button className="back quiet" onClick={home} disabled={busy}>← 프로젝트 목록</button>
             <h1 title={project.name}>{project.name}</h1>
             <button className="nav-item" aria-current={!active ? "page" : undefined} disabled={busy}
-              onClick={() => run(async () => { await saveBeforeLeaving(); setRenameValue(null); setActive(null); })}>
+              onClick={() => run(async () => { await saveBeforeLeaving(); setRenameValue(null); setActive(null); setSidebarTab("project"); })}>
               프로젝트 설명
             </button>
             <div className="side-heading">캔버스 <span>{project.canvases.length}</span></div>
@@ -248,6 +374,10 @@ function App() {
             <input ref={importInput} type="file" hidden accept=".excalidraw,.json" onChange={importCanvas} />
             <button className="quiet import" disabled={busy}
               onClick={() => importInput.current.click()}>캔버스 파일 가져오기</button>
+              </div>
+              <div id="sidebar-component" role="tabpanel" aria-labelledby="sidebar-tab-component"
+                hidden={sidebarTab !== "component"} className="sidebar-component" ref={setInspectorTarget} />
+            </div>
           </aside>
           <main className="project-body">
             {active ? (
@@ -266,8 +396,13 @@ function App() {
                       <button type="button" className="quiet" disabled={busy} onClick={() => setRenameValue(null)}>취소</button>
                     </form>
                   )}
+                  <button type="button" className="canvas-settings quiet" onClick={() => setSettingsOpen(true)}
+                    aria-label="설정 열기" title="설정">⚙︎</button>
                 </header>
-                <BoardEditor key={active.id} active={active} busy={busy} path={`${base}/canvases/${active.id}`} register={register} />
+                <BoardEditor key={active.id} active={active} busy={busy || settingsOpen}
+                  path={`${base}/canvases/${active.id}`} register={register}
+                  inspectorTarget={inspectorTarget} showInspector={showInspector} hideInspector={hideInspector}
+                  colorMode={colorMode} />
               </div>
             ) : (
               <Notes key={project.id} draft={draft} setDraft={setDraft} dirty={dirty} busy={busy} onSave={() => run(saveNotes)} />
@@ -275,6 +410,7 @@ function App() {
           </main>
         </div>
       )}
+      {settingsOpen && <SettingsModal theme={theme} setTheme={setTheme} close={closeSettings} />}
     </div>
   );
 }

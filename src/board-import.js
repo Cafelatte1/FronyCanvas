@@ -43,6 +43,7 @@ function visualStyle(element) {
     ...(typeof element.strokeColor === "string" && element.strokeColor.length <= 100 ? { stroke: element.strokeColor } : {}),
     ...(typeof element.backgroundColor === "string" && element.backgroundColor.length <= 100 ? { fill: element.backgroundColor } : {}),
     ...(inRange(element.strokeWidth, 0, 1000) ? { strokeWidth: element.strokeWidth } : {}),
+    ...(inRange(element.roughness, 0, 2) ? { roughness: element.roughness } : {}),
   };
 }
 

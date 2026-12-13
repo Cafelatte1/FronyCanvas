@@ -122,7 +122,7 @@ export function BoardInspector({
         </>
       )}
       <button type="button" className="quiet" onClick={remove}>
-        {item ? "요소 삭제" : "연결선 삭제"}
+        {item ? "컴포넌트 삭제" : "연결선 삭제"}
       </button>
     </aside>
   );

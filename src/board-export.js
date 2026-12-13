@@ -1,4 +1,6 @@
 import { plainMarkdown, safeColor } from "./board-model.js";
+import { sketchFontFamily, embeddedSketchFontCss } from "./sketch-fonts.js";
+import { sketchShape } from "./sketch-shapes.js";
 
 const PADDING = 48;
 const MAX_PNG_SIDE = 8192;
@@ -51,8 +53,8 @@ function lineText(text, width, fontSize, maxLines) {
   return result;
 }
 
-function textLines(lines, x, y, { size = 16, color = "#272034", weight = 400, lineHeight = 1.45 } = {}) {
-  return `<text x="${x}" y="${y}" fill="${escapeXml(color)}" font-size="${size}" font-weight="${weight}" font-family="system-ui, -apple-system, sans-serif">${lines.map((line, index) => `<tspan x="${x}" dy="${index === 0 ? 0 : size * lineHeight}">${escapeXml(line || " ")}</tspan>`).join("")}</text>`;
+function textLines(lines, x, y, { size = 16, color = "#272034", weight = 400, lineHeight = 1.45, family = "system-ui, -apple-system, sans-serif", anchor = "start" } = {}) {
+  return `<text x="${x}" y="${y}" fill="${escapeXml(color)}" font-size="${size}" font-weight="${weight}" font-family="${escapeXml(family)}" text-anchor="${anchor}">${lines.map((line, index) => `<tspan x="${x}" dy="${index === 0 ? 0 : size * lineHeight}">${escapeXml(line || " ")}</tspan>`).join("")}</text>`;
 }
 
 function boundsFor(item) {
@@ -122,12 +124,11 @@ function renderItem(item, board, index) {
   const width = Math.max(1, Number(item.width) || 1);
   const height = Math.max(1, Number(item.height) || 1);
   const angle = Number(item.angle) || 0;
-  const border = safeColor(item.stroke, "#423b50");
+  const border = safeColor(item.stroke, "#1e1e1e");
   const fill = safeColor(item.fill, "none");
   const strokeWidth = Math.max(0.2, Math.min(50, Number(item.strokeWidth) || 2));
-  const color = safeColor(item.color, "#272034");
-  const fontSize = Math.max(8, Math.min(120, Number(item.fontSize) || 16));
-  const common = `stroke="${escapeXml(border)}" stroke-width="${strokeWidth}" fill="${escapeXml(fill)}"`;
+  const color = safeColor(item.color, "#1e1e1e");
+  const fontSize = Math.max(8, Math.min(120, Number(item.fontSize) || (item.type === "text" ? 22 : 16)));
   let body = "";
 
   if (item.type === "scene") {
@@ -154,16 +155,18 @@ function renderItem(item, board, index) {
       : "";
     body = `<defs><clipPath id="scene-${index}"><rect width="${width}" height="${height}" rx="10"/></clipPath><clipPath id="image-${index}"><rect x="${inset}" y="39" width="${innerWidth}" height="${imageHeight}" rx="5"/></clipPath></defs><rect width="${width}" height="${height}" rx="10" fill="#fdfbff" stroke="#cfc4df" stroke-width="1.5"/><g clip-path="url(#scene-${index})">${titleMarkup}${badge}${imageMarkup}${preview}</g>`;
   } else if (item.type === "rect" || item.type === "ellipse" || item.type === "diamond") {
-    if (item.type === "rect") body = `<rect x="${strokeWidth / 2}" y="${strokeWidth / 2}" width="${Math.max(0, width - strokeWidth)}" height="${Math.max(0, height - strokeWidth)}" rx="5" ${common}/>`;
-    if (item.type === "ellipse") body = `<ellipse cx="${width / 2}" cy="${height / 2}" rx="${Math.max(0, (width - strokeWidth) / 2)}" ry="${Math.max(0, (height - strokeWidth) / 2)}" ${common}/>`;
-    if (item.type === "diamond") body = `<path d="M ${width / 2} 0 L ${width} ${height / 2} L ${width / 2} ${height} L 0 ${height / 2} Z" ${common}/>`;
+    body = sketchShape(item.type, width, height, {
+      id: item.id, stroke: border, fill, strokeWidth, roughness: item.roughness,
+    }).map((path) => `<path d="${escapeXml(path.d)}" stroke="${escapeXml(safeColor(path.stroke, "none"))}" stroke-width="${Number(path.strokeWidth) || 0}" fill="${escapeXml(safeColor(path.fill, "none"))}"/>`).join("");
     if (item.text) {
       const maxLines = Math.max(1, Math.floor((height - 16) / (fontSize * 1.45)));
-      body += textLines(lineText(item.text, width - 20, fontSize, maxLines), 10, fontSize + 8, { size: fontSize, color });
+      const lines = lineText(item.text, width - 20, fontSize, maxLines);
+      const y = height / 2 - (lines.length - 1) * fontSize * 1.45 / 2 + fontSize * 0.35;
+      body += textLines(lines, width / 2, y, { size: fontSize, color, family: sketchFontFamily, anchor: "middle" });
     }
   } else if (item.type === "text") {
     const maxLines = Math.max(1, Math.floor(height / (fontSize * 1.45)));
-    body = textLines(lineText(item.text, width, fontSize, maxLines), 0, fontSize, { size: fontSize, color });
+    body = textLines(lineText(item.text, width, fontSize, maxLines), 0, fontSize, { size: fontSize, color, family: sketchFontFamily });
   } else if (item.type === "image") {
     const source = imageSource(board, item.fileId);
     body = source
@@ -192,12 +195,12 @@ function renderItem(item, board, index) {
   return `<g transform="translate(${x} ${y}) rotate(${angle} ${width / 2} ${height / 2})">${body}</g>`;
 }
 
-export function boardToSvg(board) {
+export function boardToSvg(board, fontCss = "") {
   const items = Array.isArray(board.items) ? board.items : [];
   const links = Array.isArray(board.links) ? board.links : [];
   const bounds = canvasBounds(items);
   const itemById = new Map(items.map((item) => [item.id, item]));
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${bounds.width}" height="${bounds.height}" viewBox="${bounds.x} ${bounds.y} ${bounds.width} ${bounds.height}"><rect x="${bounds.x}" y="${bounds.y}" width="${bounds.width}" height="${bounds.height}" fill="#ffffff"/>${links.map((link) => renderLink(link, itemById)).join("")}${items.map((item, index) => renderItem(item, board, index)).join("")}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${bounds.width}" height="${bounds.height}" viewBox="${bounds.x} ${bounds.y} ${bounds.width} ${bounds.height}">${fontCss ? `<defs><style>${escapeXml(fontCss)}</style></defs>` : ""}<rect x="${bounds.x}" y="${bounds.y}" width="${bounds.width}" height="${bounds.height}" fill="#ffffff"/>${links.map((link) => renderLink(link, itemById)).join("")}${items.map((item, index) => renderItem(item, board, index)).join("")}</svg>`;
 }
 
 function saveBlob(blob, filename) {
@@ -247,7 +250,11 @@ export async function downloadBoard(board, name, format) {
     return;
   }
   if (format !== "svg" && format !== "png") throw new Error("지원하지 않는 내보내기 형식입니다.");
-  const svg = boardToSvg(board);
+  const text = (board.items || [])
+    .filter((item) => ["text", "rect", "ellipse", "diamond"].includes(item.type))
+    .map((item) => item.text || "").join("");
+  const fontCss = text ? await embeddedSketchFontCss(text) : "";
+  const svg = boardToSvg(board, fontCss);
   const blob = format === "svg"
     ? new Blob([svg], { type: "image/svg+xml;charset=utf-8" })
     : await svgToPng(svg, canvasBounds(board.items || []));

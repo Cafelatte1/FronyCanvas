@@ -1,4 +1,5 @@
 import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   Background, Handle, MarkerType, NodeResizer, Position, ReactFlow, ReactFlowProvider, useReactFlow,
 } from "@xyflow/react";
@@ -7,6 +8,8 @@ import { downloadBoard } from "./board-export.js";
 import { deleteObjects, insertItem, keepUsedFiles, makeItem, placementItem, plainMarkdown, readImage, safeColor, validLink } from "./board-model.js";
 import { BoardInspector, StoryPreview } from "./board-inspector.jsx";
 import { useCanvasSave } from "./storage.js";
+import { sketchFontFamily } from "./sketch-fonts.js";
+import { sketchShape } from "./sketch-shapes.js";
 import "./board.css";
 
 const tools = [
@@ -14,20 +17,31 @@ const tools = [
   ["rect", "사각형"], ["ellipse", "원"], ["link", "연결선"], ["stroke", "펜"],
 ];
 const placementTools = new Set(["scene", "text", "rect", "ellipse", "stroke"]);
+const shapeTypes = new Set(["rect", "ellipse", "diamond"]);
 const emptySelection = { items: [], links: [] };
 const defaultViewport = { x: 0, y: 0, zoom: 1 };
 
+function boardInk(value, dark) {
+  const color = safeColor(value, "#1e1e1e");
+  return dark && ["#1e1e1e", "#000000", "#000", "#272034", "#302b3c"].includes(color.toLowerCase())
+    ? "#ebe2f3" : color;
+}
+
 const CanvasItem = memo(function CanvasItem({ data, selected, isConnectable }) {
-  const { item, file, start, tool } = data;
+  const { item, file, start, tool, dark } = data;
   const connectable = isConnectable && (tool === "link" || (tool === "select" && item.type === "scene"));
   const visual = {
     transform: item.angle ? `rotate(${item.angle}deg)` : undefined,
-    color: safeColor(item.color ?? item.stroke, undefined),
-    fontSize: item.fontSize,
+    color: boardInk(item.color ?? (item.type === "text" ? item.stroke : undefined), dark),
+    fontSize: item.fontSize ?? (item.type === "text" ? 22 : 16),
+    fontFamily: `${sketchFontFamily}, cursive, sans-serif`,
   };
   const caption = item.text ?? "";
-  const stroke = safeColor(item.stroke, "#474052");
-  const fill = safeColor(item.fill, "transparent");
+  const stroke = boardInk(item.stroke, dark);
+  const { id, type, width, height, roughness, fill, strokeWidth } = item;
+  const outline = useMemo(() => shapeTypes.has(type) ? sketchShape(type, width, height, {
+    id, stroke, fill, strokeWidth, roughness,
+  }) : [], [type, width, height, id, stroke, fill, strokeWidth, roughness]);
 
   return (
     <div className={`flow-item type-${item.type}${selected ? " is-selected" : ""}`} data-kind={item.type} data-item-id={item.id}>
@@ -59,12 +73,8 @@ const CanvasItem = memo(function CanvasItem({ data, selected, isConnectable }) {
         <div className="free-text" style={visual}>{caption}</div>
       ) : (
         <div className="shape-face" style={visual}>
-          <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-            {item.type === "ellipse"
-              ? <ellipse cx="50" cy="50" rx="49" ry="49" fill={fill} stroke={stroke} strokeWidth={item.strokeWidth ?? 2} vectorEffect="non-scaling-stroke" />
-              : item.type === "diamond"
-                ? <polygon points="50,1 99,50 50,99 1,50" fill={fill} stroke={stroke} strokeWidth={item.strokeWidth ?? 2} vectorEffect="non-scaling-stroke" />
-                : <rect x="1" y="1" width="98" height="98" rx="3" fill={fill} stroke={stroke} strokeWidth={item.strokeWidth ?? 2} vectorEffect="non-scaling-stroke" />}
+          <svg viewBox={`0 0 ${Math.max(width, 1)} ${Math.max(height, 1)}`} preserveAspectRatio="none" aria-hidden="true">
+            {outline.map((path, index) => <path key={index} {...path} strokeLinecap="round" strokeLinejoin="round" />)}
           </svg>
           {caption && <span>{caption}</span>}
         </div>
@@ -124,19 +134,62 @@ export function BoardEditor(props) {
   return <ReactFlowProvider><BoardWorkspace {...props} /></ReactFlowProvider>;
 }
 
-function BoardWorkspace({ active, busy, path, register }) {
+function ComponentMenu({ position, edit, duplicate, remove, close }) {
+  const menu = useRef(null);
+  useLayoutEffect(() => {
+    const element = menu.current;
+    element.style.left = `${Math.max(6, Math.min(position.x, window.innerWidth - element.offsetWidth - 6))}px`;
+    element.style.top = `${Math.max(6, Math.min(position.y, window.innerHeight - element.offsetHeight - 6))}px`;
+    element.querySelector("button").focus({ preventScroll: true });
+  }, [position]);
+  useEffect(() => {
+    function dismiss(event) {
+      if (!menu.current?.contains(event.target)) close();
+    }
+    window.addEventListener("pointerdown", dismiss);
+    return () => window.removeEventListener("pointerdown", dismiss);
+  }, [close]);
+
+  function navigate(event) {
+    if (event.key === "Tab") {
+      close();
+      return;
+    }
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+    event.preventDefault();
+    const buttons = [...menu.current.querySelectorAll("button")];
+    const active = buttons.indexOf(event.target);
+    const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1
+      : (active + (event.key === "ArrowDown" ? 1 : buttons.length - 1)) % buttons.length;
+    buttons[next].focus();
+  }
+
+  return (
+    <div className="board-component-menu" role="menu" aria-label="컴포넌트 메뉴" ref={menu}
+      onKeyDown={navigate} onContextMenu={(event) => event.preventDefault()}>
+      <button type="button" role="menuitem" onClick={() => { close(); edit(); }}>편집</button>
+      <button type="button" role="menuitem" onClick={() => { close(); duplicate(); }}>복제</button>
+      <button type="button" role="menuitem" className="error-text" onClick={remove}>
+        삭제 <kbd aria-hidden="true">⌫</kbd>
+      </button>
+    </div>
+  );
+}
+
+function BoardWorkspace({ active, busy, path, register, inspectorTarget, showInspector, hideInspector, colorMode }) {
   const save = useCanvasSave(path, active.board);
   const { board, current, edit, history, canUndo, canRedo } = useBoardDocument(active.board, save.onChange);
   const flow = useReactFlow();
   const [tool, setTool] = useState("select");
   const [selection, setSelection] = useState(emptySelection);
-  const [inspector, setInspector] = useState(true);
   const [focusId, setFocusId] = useState(null);
   const [live, setLive] = useState({});
   const [draftPath, setDraftPath] = useState(null);
   const [preview, setPreview] = useState(null);
   const [problem, setProblem] = useState("");
   const [exportMenu, setExportMenu] = useState(false);
+  const [componentMenu, setComponentMenu] = useState(null);
+  const closeComponentMenu = useCallback(() => setComponentMenu(null), []);
   const surface = useRef(null);
   const gesture = useRef(null);
   const fileInput = useRef(null);
@@ -166,28 +219,30 @@ function BoardWorkspace({ active, busy, path, register }) {
       selected: selection.items.includes(item.id),
       draggable: tool === "select",
       ariaLabel: item.type === "scene" ? item.title || "장면" : item.text || { rect: "사각형", ellipse: "원", diamond: "마름모", image: "이미지", stroke: "펜선" }[item.type],
-      data: { item, file: board.files[item.fileId], start: item.id === board.startSceneId, tool },
+      data: { item: view, file: board.files[item.fileId], start: item.id === board.startSceneId, tool, dark: colorMode === "dark" },
     };
-  }), [board, live, selection.items, tool]);
+  }), [board, live, selection.items, tool, colorMode]);
 
   const edges = useMemo(() => board.links.map((link) => {
-    const color = safeColor(link.color, link.kind === "story" ? "#7454b1" : "#746f80");
+    const dark = colorMode === "dark";
+    const color = safeColor(link.color, link.kind === "story"
+      ? (dark ? "#bc9bee" : "#7454b1") : (dark ? "#a498b2" : "#746f80"));
     return {
       id: link.id, source: link.from, target: link.to,
       sourceHandle: "out", targetHandle: "in",
       markerEnd: { type: MarkerType.ArrowClosed, color, width: 17, height: 17 },
       label: link.label, labelBgPadding: [7, 4], labelBgBorderRadius: 4,
-      labelBgStyle: { fill: "#f8f6f3", fillOpacity: 0.95 },
-      labelStyle: { fill: "#372b4d", fontSize: 12 },
+      labelBgStyle: { fill: dark ? "#272133" : "#f8f6f3", fillOpacity: 0.95 },
+      labelStyle: { fill: dark ? "#e8dff3" : "#372b4d", fontSize: 12 },
       style: { stroke: color, strokeWidth: link.kind === "story" ? 2.3 : 1.6 },
       selected: selection.links.includes(link.id),
       className: `board-edge ${link.kind}`,
     };
-  }), [board.links, selection.links]);
+  }), [board.links, selection.links, colorMode]);
 
   const select = (item) => {
     setSelection({ items: [item.id], links: [] });
-    setInspector(true);
+    showInspector();
     setFocusId(item.id);
   };
 
@@ -213,6 +268,7 @@ function BoardWorkspace({ active, busy, path, register }) {
     if (!selection.items.length && !selection.links.length) return;
     edit((document) => deleteObjects(document, selection));
     setSelection(emptySelection);
+    closeComponentMenu();
   }
 
   function invokeHistory(direction) {
@@ -235,15 +291,31 @@ function BoardWorkspace({ active, busy, path, register }) {
     setSelection({ items: items.map((item) => item.id), links: [] });
   }
 
+  function openComponentMenu(event, node) {
+    event.preventDefault();
+    setSelection({
+      items: selection.items.includes(node.id) ? selection.items : [node.id],
+      links: [],
+    });
+    setFocusId(null);
+    setExportMenu(false);
+    setComponentMenu({ x: event.clientX, y: event.clientY, item: node.data.item });
+  }
+
   useEffect(() => {
     function keyboard(event) {
-      if (busy) return;
+      if (busy || event.isComposing || (!preview && event.target.closest?.("dialog,[role=dialog]"))) return;
       if (event.key === "Escape") {
         if (preview) setPreview(null);
+        else if (componentMenu) closeComponentMenu();
         else { setTool("select"); setExportMenu(false); }
         return;
       }
-      if (preview || event.target.closest?.("input,textarea,select,[contenteditable]")) return;
+      if (preview) {
+        if (event.key === "Backspace") event.preventDefault();
+        return;
+      }
+      if (event.target.closest?.("input,textarea,select,[contenteditable]")) return;
       const mod = event.metaKey || event.ctrlKey;
       const key = event.key.toLowerCase();
       if (mod && (key === "z" || key === "y")) {
@@ -257,8 +329,8 @@ function BoardWorkspace({ active, busy, path, register }) {
         removeSelection();
       }
     }
-    window.addEventListener("keydown", keyboard);
-    return () => window.removeEventListener("keydown", keyboard);
+    window.addEventListener("keydown", keyboard, true);
+    return () => window.removeEventListener("keydown", keyboard, true);
   });
 
   const onNodesChange = useCallback((changes) => {
@@ -306,7 +378,7 @@ function BoardWorkspace({ active, busy, path, register }) {
     const link = { id: crypto.randomUUID(), from: source, to: target, kind: connectionKind, label: "" };
     edit((document) => ({ ...document, links: [...document.links, link] }));
     setSelection({ items: [], links: [link.id] });
-    setInspector(true);
+    showInspector();
   }
 
   function connectEnd(event, connection) {
@@ -452,11 +524,12 @@ function BoardWorkspace({ active, busy, path, register }) {
           onConnect={connect} onConnectEnd={connectEnd}
           isValidConnection={({ source, target }) => validLink(current.current, source, target, connectionKind)}
           onNodeDoubleClick={(_event, node) => select(node.data.item)}
-          onNodeClick={(_event, node) => {
+          onNodeClick={(event) => {
+            event.currentTarget.focus({ preventScroll: true });
             setFocusId(null);
-            if (tool !== "pan" && !selection.items.includes(node.id)) setInspector(true);
           }}
-          onEdgeClick={() => { setInspector(true); setFocusId(null); }}
+          onNodeContextMenu={openComponentMenu}
+          onEdgeClick={() => { setFocusId(null); }}
           onPaneClick={() => { setSelection(emptySelection); setFocusId(null); setExportMenu(false); }}
           defaultViewport={board.viewport ?? defaultViewport}
           fitView={Boolean(active.fit)}
@@ -475,8 +548,9 @@ function BoardWorkspace({ active, busy, path, register }) {
           multiSelectionKeyCode="Shift"
           deleteKeyCode={null}
           zoomOnDoubleClick={false}
+          colorMode={colorMode}
         >
-          <Background color="#d5cedb" gap={23} size={1.1} />
+          <Background color="var(--board-grid)" gap={23} size={1.1} />
         </ReactFlow>
 
         {!board.items.length && tool === "select" && (
@@ -488,7 +562,7 @@ function BoardWorkspace({ active, busy, path, register }) {
             onPointerCancel={() => { gesture.current = null; setDraftPath(null); }}>
             {firstPoint && secondPoint && <svg className="placement-preview" aria-hidden="true">
               {tool === "stroke"
-                ? <polyline points={draftPath.map(({ x, y }) => `${x},${y}`).join(" ")} fill="none" stroke="#302b3c" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                ? <polyline points={draftPath.map(({ x, y }) => `${x},${y}`).join(" ")} fill="none" stroke="var(--board-text)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
                 : <rect x={Math.min(firstPoint.x, secondPoint.x)} y={Math.min(firstPoint.y, secondPoint.y)}
                   width={Math.abs(secondPoint.x - firstPoint.x)} height={Math.abs(secondPoint.y - firstPoint.y)}
                   fill="#7454b11b" stroke="#7454b1" strokeDasharray="5 4" />}
@@ -496,16 +570,26 @@ function BoardWorkspace({ active, busy, path, register }) {
           </div>
         )}
 
-        {inspector && (activeItem || activeLink) && (
-          <BoardInspector item={activeItem} link={activeLink} board={board} focusId={focusId}
-            updateItem={updateItem} updateLink={updateLink} setStart={(id) => edit((document) => ({ ...document, startSceneId: id }))}
-            pickImage={pickImage} remove={removeSelection} close={() => setInspector(false)} />
+        {componentMenu && (
+          <ComponentMenu position={componentMenu} close={closeComponentMenu}
+            edit={() => select(componentMenu.item)} duplicate={duplicate} remove={removeSelection} />
         )}
         <div className="board-status" role="status">
           <span className={save.error ? "error-text" : ""}>{save.error || save.status}</span>
           {save.error && <button className="quiet" onClick={() => save.flush().catch(() => {})}>다시 저장</button>}
         </div>
       </div>
+
+      {inspectorTarget && createPortal(
+        <div inert={busy ? "" : undefined}>
+          {activeItem || activeLink ? (
+            <BoardInspector item={activeItem} link={activeLink} board={board} focusId={focusId}
+              updateItem={updateItem} updateLink={updateLink} setStart={(id) => edit((document) => ({ ...document, startSceneId: id }))}
+              pickImage={pickImage} remove={removeSelection} close={hideInspector} />
+          ) : <p className="board-inspector-empty">캔버스에서 수정할 컴포넌트를 선택하세요.</p>}
+        </div>,
+        inspectorTarget,
+      )}
 
       {preview && (
         <StoryPreview board={board} nodeId={preview.nodeId} history={preview.history}

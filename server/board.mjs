@@ -73,6 +73,7 @@ export function validateBoard(board) {
       !optionalString(item.color, 100) ||
       (item.fontSize !== undefined && !number(item.fontSize, 1, 10_000)) ||
       (item.strokeWidth !== undefined && !number(item.strokeWidth, 0, 1000)) ||
+      (item.roughness !== undefined && !number(item.roughness, 0, 2)) ||
       (item.arrowhead !== undefined && typeof item.arrowhead !== "boolean") ||
       (item.fileId !== undefined && (!id(item.fileId) || !Object.hasOwn(board.files, item.fileId)))
     ) invalid();
