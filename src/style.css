@@ -39,6 +39,21 @@ body { margin: 0; }
 .home h1 { margin: 9px 0 30px; font-size: clamp(34px, 6vw, 54px); letter-spacing: -.07em; }
 .create-project { padding: 20px; border: 1px solid var(--line); border-radius: 13px; background: var(--panel); }
 .create-project label { display: block; font-weight: 680; margin-bottom: 10px; }
+.project-tools { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 10px; }
+.trash-list { padding: 8px; color: var(--muted); font-size: 13px; }
+.trash-list h2 { font-size: 16px; color: var(--ink); }
+.trash-row { display: flex; align-items: center; justify-content: space-between; gap: 5px; }
+.trash-row span { min-width: 0; overflow-wrap: anywhere; }
+.project-name-row { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+.project-name-row h1 { min-width: 0; }
+.project-name-row .quiet { padding-inline: 4px; }
+.project-rename { display: grid; gap: 6px; margin: 12px 0; }
+.project-rename input { width: 100%; }
+.sidebar-project-actions { display: flex; align-items: flex-start; flex-direction: column; }
+.sidebar-project-actions .quiet { padding-block: 5px; }
+.canvas-list-row { display: flex; align-items: center; min-width: 0; }
+.canvas-list-row .nav-item { min-width: 0; flex: 1; }
+.canvas-archive { flex: 0 0 auto; padding: 5px 8px; font-size: 18px !important; }
 .inline-form, .actions { display: flex; align-items: center; gap: 8px; }
 .workspace input:not([type=file]), .notes textarea {
   font: inherit; color: var(--ink); background: #fff; border: 1px solid var(--line);

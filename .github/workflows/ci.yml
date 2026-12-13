@@ -1,0 +1,54 @@
+name: Checks
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium webkit
+      - run: npm run test:e2e
+      - name: Verify data exclusion and loopback binding
+        env:
+          MYCANVAS_PORT: '5019'
+        run: |
+          git check-ignore -q data/projects/example/description.md
+          docker compose config --format json > "$RUNNER_TEMP/compose.json"
+          node -e '
+            const fs = require("node:fs");
+            const config = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+            const service = config.services.mycanvas;
+            const port = service.ports[0];
+            if (port.host_ip !== "127.0.0.1" || String(port.published) !== "5019" || port.target !== 5001) {
+              throw new Error("Expected port 5019 on IPv4 loopback mapped to container port 5001");
+            }
+            if (!service.volumes.some(volume => volume.target === "/data")) throw new Error("Missing data mount");
+          ' "$RUNNER_TEMP/compose.json"
+      - name: Smoke-test Docker image
+        env:
+          MYCANVAS_PORT: '5019'
+        run: |
+          docker compose -p mycanvas-ci up --build --wait
+          curl --fail --silent --show-error http://127.0.0.1:5019/api/projects | node -e '
+            let text = "";
+            process.stdin.on("data", chunk => text += chunk);
+            process.stdin.on("end", () => { if (!Array.isArray(JSON.parse(text))) process.exitCode = 1; });
+          '
+      - name: Stop Docker smoke-test
+        if: always()
+        run: docker compose -p mycanvas-ci down

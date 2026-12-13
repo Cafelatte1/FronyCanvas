@@ -170,8 +170,8 @@ function ComponentMenu({ position, edit, duplicate, remove, close }) {
   );
 }
 
-function BoardWorkspace({ active, busy, path, register, inspectorTarget, showInspector, hideInspector, colorMode }) {
-  const save = useCanvasSave(path, active.board);
+function BoardWorkspace({ active, busy, path, register, inspectorTarget, showInspector, hideInspector, colorMode, saveCopy }) {
+  const save = useCanvasSave(path, active.board, active.etag);
   const { board, current, edit, history, canUndo, canRedo } = useBoardDocument(active.board, save.onChange);
   const flow = useReactFlow();
   const [tool, setTool] = useState("select");
@@ -572,7 +572,12 @@ function BoardWorkspace({ active, busy, path, register, inspectorTarget, showIns
         )}
         <div className="board-status" role="status">
           <span className={save.error ? "error-text" : ""}>{save.error || save.status}</span>
-          {save.error && <button className="quiet" onClick={() => save.flush().catch(() => {})}>다시 저장</button>}
+          {save.conflict ? (
+            <>
+              <button className="quiet" onClick={() => saveCopy(current.current)}>복구본으로 저장</button>
+              <button className="quiet" onClick={() => exportAs("json")}>내 수정본 다운로드</button>
+            </>
+          ) : save.error && <button className="quiet" onClick={() => save.flush().catch(() => {})}>다시 저장</button>}
         </div>
       </div>
 

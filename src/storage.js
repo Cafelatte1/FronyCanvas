@@ -1,30 +1,37 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-export async function request(path, method = "GET", data) {
+export async function request(path, method = "GET", data, { details = false, headers } = {}) {
   const response = await fetch("/api/projects" + path, {
     method,
+    headers: { ...(data !== undefined && { "Content-Type": "application/json" }), ...headers },
     ...(data !== undefined && {
-      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data),
     }),
   });
   if (!response.ok) {
     const body = await response.json().catch(() => null);
-    throw new Error(body?.error || `요청에 실패했습니다. (${response.status})`);
+    throw Object.assign(new Error(body?.error || `요청에 실패했습니다. (${response.status})`), {
+      status: response.status,
+    });
   }
-  if (response.status !== 204) return response.json();
+  const result = response.status === 204 ? undefined : await response.json();
+  return details ? { data: result, etag: response.headers.get("ETag") } : result;
 }
 
-export function useCanvasSave(path, initialBoard) {
+export function useCanvasSave(path, initialBoard, initialEtag) {
   const pending = useRef(null);
   const inFlight = useRef(null);
   const timer = useRef(null);
   const lastSaved = useRef(initialBoard);
+  const revision = useRef(initialEtag);
+  const blocked = useRef(null);
   const [status, setStatus] = useState("저장됨");
   const [error, setError] = useState("");
+  const [conflict, setConflict] = useState(false);
 
   const flush = useCallback(async () => {
     clearTimeout(timer.current);
+    if (blocked.current) throw blocked.current;
     while (pending.current || inFlight.current) {
       if (inFlight.current) {
         await inFlight.current;
@@ -35,14 +42,27 @@ export function useCanvasSave(path, initialBoard) {
       inFlight.current = Promise.resolve().then(async () => {
         try {
           if (change !== lastSaved.current) {
-            await request(path, "PUT", change);
+            const saved = await request(path, "PUT", change, {
+              details: true,
+              headers: revision.current ? { "If-Match": revision.current } : undefined,
+            });
+            revision.current = saved.etag;
             lastSaved.current = change;
           }
           setError("");
         } catch (failure) {
           pending.current ??= change;
-          setError(failure.message);
-          setStatus("저장 실패");
+          if ([404, 409, 412, 428].includes(failure.status)) {
+            blocked.current = failure;
+            setConflict(true);
+            setError(failure.status === 412
+              ? "다른 탭에서 먼저 저장했어요. 내 편집 내용을 복구본으로 저장할 수 있어요."
+              : "원본에 저장할 수 없어요. 내 편집 내용을 복구본으로 보관하세요.");
+            setStatus("저장 충돌");
+          } else {
+            setError(failure.message);
+            setStatus("저장 실패");
+          }
           throw failure;
         } finally {
           inFlight.current = null;
@@ -69,10 +89,11 @@ export function useCanvasSave(path, initialBoard) {
 
   const onChange = useCallback((change) => {
     pending.current = change;
+    if (blocked.current) return;
     setStatus("저장 중…");
     clearTimeout(timer.current);
     timer.current = setTimeout(() => flush().catch(() => {}), 500);
   }, [flush]);
 
-  return { onChange, flush, status, error };
+  return { onChange, flush, status, error, conflict };
 }

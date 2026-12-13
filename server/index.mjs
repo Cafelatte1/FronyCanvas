@@ -1,5 +1,5 @@
 import express from "express";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { access, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { emptyBoard, validateBoard } from "./board.mjs";
@@ -7,7 +7,7 @@ import { emptyBoard, validateBoard } from "./board.mjs";
 const app = express();
 const dataDir = resolve(process.env.MYCANVAS_DATA_DIR || "data");
 const projects = join(dataDir, "projects");
-const port = Number(process.env.PORT || 5001);
+const port = Number(process.env.PORT ?? 5001);
 const host = process.env.MYCANVAS_HOST || "127.0.0.1";
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const loopback = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]+)?$/i;
@@ -23,7 +23,7 @@ function title(value) {
 }
 
 function folder(parent, id) {
-  if (!uuid.test(id)) fail(404, "프로젝트 또는 캔버스를 찾을 수 없습니다.");
+  if (typeof id !== "string" || !uuid.test(id)) fail(404, "프로젝트 또는 캔버스를 찾을 수 없습니다.");
   return join(parent, id);
 }
 
@@ -39,16 +39,28 @@ function scene(value) {
     value?.type !== "excalidraw" ||
     !Number.isInteger(value.version) ||
     !Array.isArray(value.elements) ||
-    typeof value.appState !== "object" || value.appState === null ||
-    typeof value.files !== "object" || value.files === null
+    typeof value.appState !== "object" || value.appState === null || Array.isArray(value.appState) ||
+    typeof value.files !== "object" || value.files === null || Array.isArray(value.files)
   ) {
     fail(400, "올바른 Excalidraw 캔버스가 아닙니다.");
   }
   return value;
 }
 
+function legacyText(value) {
+  if (typeof value !== "string") fail(400, "올바른 Excalidraw 원본이 아닙니다.");
+  try {
+    scene(JSON.parse(value));
+  } catch {
+    fail(400, "올바른 Excalidraw 원본이 아닙니다.");
+  }
+  return value;
+}
+
 const readJSON = async (path) => JSON.parse(await readFile(path, "utf8"));
 const json = (value) => JSON.stringify(value, null, 2) + "\n";
+const isArchived = (item) => Boolean(item.archivedAt);
+const revision = (content) => '"' + createHash("sha256").update(content).digest("hex") + '"';
 
 async function writeAtomic(path, text) {
   const temp = join(dirname(path), "." + randomUUID());
@@ -68,6 +80,23 @@ async function createFolder(parent, id, populate) {
     await rename(staging, join(parent, id));
   } finally {
     await rm(staging, { recursive: true, force: true });
+  }
+}
+
+// Serialise all project operations within this process, including backups and archiving.
+const projectLocks = new Map();
+async function withProjectLock(id, action) {
+  folder(projects, id);
+  const previous = projectLocks.get(id) || Promise.resolve();
+  let release;
+  const next = new Promise((resolve) => { release = resolve; });
+  projectLocks.set(id, next);
+  await previous;
+  try {
+    return await action();
+  } finally {
+    if (projectLocks.get(id) === next) projectLocks.delete(id);
+    release();
   }
 }
 
@@ -94,6 +123,80 @@ async function canvasWithOriginal(parent, canvas) {
   return { ...canvas, hasOriginal: await originalExists(folder(parent, canvas.id)) };
 }
 
+async function projectMetadata(projectId, allowArchived = false) {
+  const path = folder(projects, projectId);
+  const project = await readJSON(join(path, "project.json"));
+  if (!allowArchived && isArchived(project)) fail(409, "보관된 프로젝트는 먼저 복원해야 합니다.");
+  return { path, project };
+}
+
+async function canvasMetadata(projectId, canvasId, allowArchived = false) {
+  const { path: projectPath } = await projectMetadata(projectId);
+  const parent = join(projectPath, "canvases");
+  const path = folder(parent, canvasId);
+  const canvas = await readJSON(join(path, "canvas.json"));
+  if (!allowArchived && isArchived(canvas)) fail(409, "보관된 캔버스는 먼저 복원해야 합니다.");
+  return { path, parent, canvas };
+}
+
+async function projectDetail(projectId) {
+  const { path, project } = await projectMetadata(projectId);
+  const parent = join(path, "canvases");
+  const [note, canvases] = await Promise.all([
+    readFile(join(path, "description.md"), "utf8"),
+    listFolders(parent, "canvas.json"),
+  ]);
+  const detailed = await Promise.all(canvases.map((canvas) => canvasWithOriginal(parent, canvas)));
+  return {
+    ...project,
+    description: note,
+    canvases: detailed.filter((canvas) => !isArchived(canvas)),
+    archivedCanvases: detailed.filter(isArchived),
+  };
+}
+
+async function boardDocument(path) {
+  try {
+    return await readFile(join(path, "board.json"), "utf8");
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+    return readFile(join(path, "drawing.excalidraw"), "utf8");
+  }
+}
+
+function archiveValue(value) {
+  if (typeof value !== "boolean") fail(400, "보관 여부를 선택하세요.");
+  return value;
+}
+
+function setArchived(metadata, archived) {
+  if (archived && !metadata.archivedAt) metadata.archivedAt = new Date().toISOString();
+  if (!archived) delete metadata.archivedAt;
+}
+
+function parseBackup(value) {
+  if (
+    !value || value.type !== "mycanvas-project" || value.version !== 1 ||
+    !value.project || !Array.isArray(value.canvases) || value.canvases.length > 2000
+  ) fail(400, "올바른 프로젝트 백업 파일이 아닙니다.");
+  const project = { name: title(value.project.name), description: description(value.project.description) };
+  const canvases = value.canvases.map((canvas) => {
+    if (!canvas || typeof canvas !== "object" ||
+      (canvas.archived !== undefined && typeof canvas.archived !== "boolean") ||
+      (canvas.board === undefined && canvas.legacy === undefined)) {
+      fail(400, "올바른 프로젝트 백업 파일이 아닙니다.");
+    }
+    const name = title(canvas.name);
+    const board = canvas.board === undefined ? undefined : validateBoard(canvas.board);
+    const legacy = canvas.legacy === undefined ? undefined : legacyText(canvas.legacy);
+    if (board && Buffer.byteLength(JSON.stringify(board), "utf8") > 48 * 1024 * 1024) {
+      fail(413, "캔버스 저장 용량을 초과했습니다.");
+    }
+    return { name, board, legacy, archived: canvas.archived === true };
+  });
+  return { project, canvases };
+}
+
 app.disable("x-powered-by");
 app.use((req, res, next) => {
   const authority = req.get("host") || "";
@@ -111,10 +214,37 @@ app.use("/api", (req, res, next) => {
   }
   next();
 });
+// A full project can contain several canvases, so its import limit is higher.
+app.use("/api/projects/import", express.json({ limit: "96mb" }));
 app.use("/api", express.json({ limit: "48mb" }));
 
 app.get("/api/projects", async (_req, res) => {
-  res.json(await listFolders(projects, "project.json"));
+  res.json((await listFolders(projects, "project.json")).filter((item) => !isArchived(item)));
+});
+
+app.get("/api/projects/trash", async (_req, res) => {
+  res.json((await listFolders(projects, "project.json")).filter(isArchived));
+});
+
+app.post("/api/projects/import", async (req, res) => {
+  const backup = parseBackup(req.body);
+  const project = { id: randomUUID(), name: backup.project.name, createdAt: new Date().toISOString() };
+  await createFolder(projects, project.id, async (path) => {
+    await writeFile(join(path, "project.json"), json(project));
+    await writeFile(join(path, "description.md"), backup.project.description);
+    const parent = join(path, "canvases");
+    await mkdir(parent);
+    for (const item of backup.canvases) {
+      const canvas = { id: randomUUID(), name: item.name, createdAt: new Date().toISOString() };
+      setArchived(canvas, item.archived);
+      await createFolder(parent, canvas.id, async (canvasPath) => {
+        await writeFile(join(canvasPath, "canvas.json"), json(canvas));
+        if (item.board) await writeFile(join(canvasPath, "board.json"), json(item.board));
+        if (item.legacy !== undefined) await writeFile(join(canvasPath, "drawing.excalidraw"), item.legacy);
+      });
+    }
+  });
+  res.status(201).json(await withProjectLock(project.id, () => projectDetail(project.id)));
 });
 
 app.post("/api/projects", async (req, res) => {
@@ -129,84 +259,151 @@ app.post("/api/projects", async (req, res) => {
     await writeFile(join(path, "description.md"), note);
     await mkdir(join(path, "canvases"));
   });
-  res.status(201).json({ ...project, description: note, canvases: [] });
+  res.status(201).json({ ...project, description: note, canvases: [], archivedCanvases: [] });
 });
 
 app.get("/api/projects/:projectId", async (req, res) => {
-  const path = folder(projects, req.params.projectId);
-  const [project, note, canvases] = await Promise.all([
-    readJSON(join(path, "project.json")),
-    readFile(join(path, "description.md"), "utf8"),
-    listFolders(join(path, "canvases"), "canvas.json"),
-  ]);
-  const parent = join(path, "canvases");
-  res.json({
-    ...project,
-    description: note,
-    canvases: await Promise.all(canvases.map((canvas) => canvasWithOriginal(parent, canvas))),
+  res.json(await withProjectLock(req.params.projectId, () => projectDetail(req.params.projectId)));
+});
+
+app.put("/api/projects/:projectId/name", async (req, res) => {
+  const name = title(req.body?.name);
+  const project = await withProjectLock(req.params.projectId, async () => {
+    const { path, project } = await projectMetadata(req.params.projectId);
+    project.name = name;
+    await writeAtomic(join(path, "project.json"), json(project));
+    return project;
   });
+  res.json(project);
+});
+
+app.put("/api/projects/:projectId/archive", async (req, res) => {
+  const archived = archiveValue(req.body?.archived);
+  const project = await withProjectLock(req.params.projectId, async () => {
+    const { path, project } = await projectMetadata(req.params.projectId, true);
+    setArchived(project, archived);
+    await writeAtomic(join(path, "project.json"), json(project));
+    return project;
+  });
+  res.json(project);
+});
+
+app.get("/api/projects/:projectId/backup", async (req, res) => {
+  const backup = await withProjectLock(req.params.projectId, async () => {
+    const { path, project } = await projectMetadata(req.params.projectId, true);
+    const parent = join(path, "canvases");
+    const canvases = await listFolders(parent, "canvas.json");
+    const result = [];
+    for (const canvas of canvases) {
+      const canvasPath = folder(parent, canvas.id);
+      const entry = { name: canvas.name, archived: isArchived(canvas) };
+      try {
+        entry.board = validateBoard(await readJSON(join(canvasPath, "board.json")));
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error;
+      }
+      try {
+        entry.legacy = legacyText(await readFile(join(canvasPath, "drawing.excalidraw"), "utf8"));
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error;
+      }
+      if (!entry.board && entry.legacy === undefined) {
+        fail(500, "캔버스 백업을 만들지 못했습니다.");
+      }
+      result.push(entry);
+    }
+    return {
+      type: "mycanvas-project",
+      version: 1,
+      project: { name: project.name, description: await readFile(join(path, "description.md"), "utf8") },
+      canvases: result,
+    };
+  });
+  // Any backup we download must fit the import endpoint as the same JSON.
+  if (Buffer.byteLength(JSON.stringify(backup), "utf8") > 96 * 1024 * 1024) {
+    fail(413, "프로젝트가 백업 용량을 초과했습니다.");
+  }
+  res.attachment("mycanvas-project.json").json(backup);
 });
 
 app.put("/api/projects/:projectId/description", async (req, res) => {
-  const path = folder(projects, req.params.projectId);
   const note = description(req.body?.description);
-  await writeAtomic(join(path, "description.md"), note);
+  await withProjectLock(req.params.projectId, async () => {
+    const { path } = await projectMetadata(req.params.projectId);
+    await writeAtomic(join(path, "description.md"), note);
+  });
   res.sendStatus(204);
 });
 
 app.post("/api/projects/:projectId/canvases", async (req, res) => {
-  const parent = join(folder(projects, req.params.projectId), "canvases");
-  const canvas = {
-    id: randomUUID(),
-    name: title(req.body?.name),
-    createdAt: new Date().toISOString(),
-  };
-  const legacy = req.body?.legacy ?? req.body?.scene;
-  const drawing = legacy === undefined ? undefined : scene(legacy);
-  const board = req.body?.board === undefined
-    ? (drawing ? undefined : emptyBoard())
-    : validateBoard(req.body.board);
-  await createFolder(parent, canvas.id, async (path) => {
-    await writeFile(join(path, "canvas.json"), json(canvas));
-    if (board) await writeFile(join(path, "board.json"), json(board));
-    if (drawing) await writeFile(join(path, "drawing.excalidraw"), json(drawing));
+  const canvas = await withProjectLock(req.params.projectId, async () => {
+    const { path: projectPath } = await projectMetadata(req.params.projectId);
+    const parent = join(projectPath, "canvases");
+    const canvas = { id: randomUUID(), name: title(req.body?.name), createdAt: new Date().toISOString() };
+    const legacy = req.body?.legacy ?? req.body?.scene;
+    const drawing = legacy === undefined ? undefined : scene(legacy);
+    const board = req.body?.board === undefined ? (drawing ? undefined : emptyBoard()) : validateBoard(req.body.board);
+    await createFolder(parent, canvas.id, async (path) => {
+      await writeFile(join(path, "canvas.json"), json(canvas));
+      if (board) await writeFile(join(path, "board.json"), json(board));
+      if (drawing) await writeFile(join(path, "drawing.excalidraw"), json(drawing));
+    });
+    return { ...canvas, hasOriginal: Boolean(drawing) };
   });
-  res.status(201).json({ ...canvas, hasOriginal: Boolean(drawing) });
+  res.status(201).json(canvas);
 });
 
-function canvasFolder({ projectId, canvasId }) {
-  return folder(join(folder(projects, projectId), "canvases"), canvasId);
-}
-
 app.put("/api/projects/:projectId/canvases/:canvasId/name", async (req, res) => {
-  const path = join(canvasFolder(req.params), "canvas.json");
-  const canvas = await readJSON(path);
-  canvas.name = title(req.body?.name);
-  await writeAtomic(path, json(canvas));
-  res.json({ ...canvas, hasOriginal: await originalExists(dirname(path)) });
+  const name = title(req.body?.name);
+  const updated = await withProjectLock(req.params.projectId, async () => {
+    const { path, parent, canvas } = await canvasMetadata(req.params.projectId, req.params.canvasId);
+    canvas.name = name;
+    await writeAtomic(join(path, "canvas.json"), json(canvas));
+    return canvasWithOriginal(parent, canvas);
+  });
+  res.json(updated);
+});
+
+app.put("/api/projects/:projectId/canvases/:canvasId/archive", async (req, res) => {
+  const archived = archiveValue(req.body?.archived);
+  const updated = await withProjectLock(req.params.projectId, async () => {
+    const { path, parent, canvas } = await canvasMetadata(req.params.projectId, req.params.canvasId, true);
+    setArchived(canvas, archived);
+    await writeAtomic(join(path, "canvas.json"), json(canvas));
+    return canvasWithOriginal(parent, canvas);
+  });
+  res.json(updated);
 });
 
 app.get("/api/projects/:projectId/canvases/:canvasId", async (req, res) => {
-  const path = canvasFolder(req.params);
-  let document;
-  try {
-    document = await readFile(join(path, "board.json"), "utf8");
-  } catch (error) {
-    if (error.code !== "ENOENT") throw error;
-    document = await readFile(join(path, "drawing.excalidraw"), "utf8");
-  }
-  res.type("json").send(document);
+  const document = await withProjectLock(req.params.projectId, async () => {
+    const { path } = await canvasMetadata(req.params.projectId, req.params.canvasId);
+    return boardDocument(path);
+  });
+  res.set("ETag", revision(document)).type("json").send(document);
 });
 
 app.get("/api/projects/:projectId/canvases/:canvasId/original", async (req, res) => {
-  const drawing = await readFile(join(canvasFolder(req.params), "drawing.excalidraw"));
+  const drawing = await withProjectLock(req.params.projectId, async () => {
+    const { path } = await canvasMetadata(req.params.projectId, req.params.canvasId);
+    return readFile(join(path, "drawing.excalidraw"));
+  });
   res.attachment("original.excalidraw").type("json").send(drawing);
 });
 
 app.put("/api/projects/:projectId/canvases/:canvasId", async (req, res) => {
   const board = validateBoard(req.body);
-  await writeAtomic(join(canvasFolder(req.params), "board.json"), json(board));
-  res.sendStatus(204);
+  const match = req.get("If-Match");
+  if (!match) fail(428, "캔버스를 다시 열고 저장해 주세요.");
+  const newRevision = await withProjectLock(req.params.projectId, async () => {
+    const { path } = await canvasMetadata(req.params.projectId, req.params.canvasId);
+    const current = await boardDocument(path);
+    if (match !== revision(current)) fail(412, "다른 탭에서 캔버스가 변경되었습니다.");
+    const updated = json(board);
+    await writeAtomic(join(path, "board.json"), updated);
+    return revision(updated);
+  });
+  res.set("ETag", newRevision).sendStatus(204);
 });
 
 app.use("/api", (_req, res) => res.status(404).json({ error: "요청을 찾을 수 없습니다." }));
@@ -228,7 +425,7 @@ app.use((error, _req, res, _next) => {
     return res.status(404).json({ error: "프로젝트 또는 캔버스를 찾을 수 없습니다." });
   }
   if (error.status >= 400 && error.status < 500) {
-    const message = error.type === "entity.too.large" ? "캔버스 저장 용량을 초과했습니다." : error.message;
+    const message = error.type === "entity.too.large" ? "프로젝트 또는 캔버스 용량을 초과했습니다." : error.message;
     return res.status(error.status).json({ error: message });
   }
   console.error(error);
@@ -236,4 +433,6 @@ app.use((error, _req, res, _next) => {
 });
 
 await mkdir(projects, { recursive: true });
-app.listen(port, host, () => console.log(`MyCanvas is listening on ${host}:${port}`));
+app.listen(port, host, function () {
+  console.log(`MyCanvas is listening on ${host}:${this.address().port}`);
+});

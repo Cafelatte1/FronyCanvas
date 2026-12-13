@@ -1,19 +1,59 @@
 # MyCanvas
 
-MyCanvas는 자유 도형과 장면 카드를 한 화면에서 편집하는 개인용 캔버스입니다.
+A local-first visual workspace for story planning. Mix scene cards, handwritten shapes, text, images, and freehand strokes on one canvas, then play the story branches you connect.
 
-Docker Desktop을 실행하고 이 저장소 폴더에서 아래 명령을 실행한 뒤 [MyCanvas](http://127.0.0.1:5000)를 엽니다.
+[한국어 안내](docs/README.ko.md) · [Contributing](CONTRIBUTING.md) · [Release plan](docs/release-readiness.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)
 
-- macOS: `./start-mac.sh`
-- Windows PowerShell: `.\start-windows.bat`
-- Windows 명령 프롬프트: `start-windows.bat`
+## Start
 
-프로젝트를 만들고 캔버스를 추가한 뒤 장면, 텍스트, 도형, 펜선, 이미지를 함께 배치합니다. 장면 오른쪽에서 다른 장면으로 선을 끌면 스토리 연결이 되고, 빈 공간에 놓으면 새 장면이 생깁니다. 일반 연결은 도구 모음에서 **연결선**을 선택해 추가합니다. **스토리 재생**에서는 시작 장면에서 장면 연결을 따라갑니다.
+Install and start Docker Desktop, then clone this repository and run one of the following commands from its directory.
 
-컴포넌트를 우클릭하면 편집, 복제, 삭제 메뉴가 열립니다. 선택 상태에서 Backspace를 누르면 컴포넌트가 삭제됩니다. 왼쪽 사이드바에서 프로젝트와 컴포넌트 편집을 전환하고, 캔버스 이름 오른쪽의 설정에서 화면 테마를 선택할 수 있습니다.
+**macOS**
 
-캔버스는 자동 저장됩니다. **내보내기**에서 편집 가능한 `.mycanvas.json`이나 PNG/SVG로 저장할 수 있습니다. 프로젝트의 **캔버스 파일 가져오기**에서 `.mycanvas.json`과 기존 `.excalidraw`를 열 수 있습니다. 기존 Excalidraw 파일은 도형과 텍스트 등이 새 형식으로 변환되며, 보관된 Excalidraw 원본도 내보내기 메뉴에서 받을 수 있습니다.
+```sh
+./start-mac.sh
+```
 
-프로젝트 데이터는 저장소 폴더의 `data/projects/`에 저장됩니다. 각 프로젝트에 `project.json`, `description.md`, `canvases/`가 있습니다. 백업하거나 다른 컴퓨터로 옮길 때는 앱을 중지하고 `data/` 전체를 복사합니다. 같은 캔버스를 두 탭에서 동시에 편집하면 마지막 저장이 반영됩니다.
+**Windows PowerShell**
 
-자세한 실행 명령은 [AGENTS.md](AGENTS.md)에 있습니다.
+```powershell
+.\start-windows.bat
+```
+
+Open [http://127.0.0.1:5000](http://127.0.0.1:5000). Use `stop`, `status`, or `logs` as an argument to the same script. On Windows Command Prompt, run `start-windows.bat` without the `.\` prefix. The Windows launcher requires Docker Desktop with the Compose plugin. Its current implementation has not yet been verified on a Windows machine.
+
+The app is an early beta. It is intended for a single person running it locally. There is no account, hosted service, or real-time collaboration. The published port binds to loopback only.
+
+## Make a board
+
+Create a project and add a canvas. Use the toolbar to place a scene, rectangle, text, image, or pen stroke. Drag from a scene's right handle to another scene to connect them, or drop the connection on an empty area to create the next scene. Select **스토리 재생** to follow the story from its starting scene. The **연결선** tool creates a visual annotation that is separate from story playback.
+
+Select an object to edit it in the component tab in the left sidebar. Right-click a component to edit, duplicate, or delete it. Backspace removes the selected component when you are not editing text. The settings button beside the canvas title offers system, light, and dark themes.
+
+The current interface uses Korean labels. Canvas text and Markdown can be written in other languages.
+
+## Files and recovery
+
+Projects and their canvases live in the repository's `data/projects/` directory. Each project has a `description.md`, canvas metadata, and board data. The default Docker Compose bind mount maps this directory into the container. The directory is ignored by Git and Docker build context; do not commit personal content.
+
+Boards save automatically after changes. When editing the same board in two tabs, a conflicting save is reported so the unsaved version can be saved as a new canvas. Use the project backup action to download a portable project including board content, embedded images, and any preserved Excalidraw originals. Restoring a backup creates a new project. For a filesystem backup, stop the app and copy the whole `data/` directory.
+
+Canvas exports include PNG, SVG, and the editable `.mycanvas.json` format. Existing `.excalidraw` files can be imported; supported objects are converted and the original is retained. Some Excalidraw styling and objects do not have an exact equivalent. The canvas menu provides the original file when one is available.
+
+Ordinary board requests are limited to 48 MiB and project backup imports to 96 MiB. Very large images or projects may need smaller files. Use the project's export and backup features before moving to a different computer or removing application data.
+
+## Develop and test
+
+Use Node.js 24 and npm.
+
+```sh
+npm ci
+npm test
+npm run build
+npx playwright install --with-deps chromium webkit
+npm run test:e2e
+```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for isolated development and verification. For a second local instance, set `MYCANVAS_PORT=5001` and use a separate checkout and data directory. Detailed platform commands are in [AGENTS.md](AGENTS.md).
+
+The repository's existing [LICENSE](LICENSE) retains the upstream Excalidraw MIT notice. Bundled fonts and other components have their own attribution and license details in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
