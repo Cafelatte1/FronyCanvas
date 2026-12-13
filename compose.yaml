@@ -1,0 +1,12 @@
+services:
+  mycanvas:
+    build: .
+    ports:
+      - "127.0.0.1:5001:5001"
+    volumes:
+      - ./data:/data
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5001/api/projects').then(response => { if (!response.ok) process.exit(1); }).catch(() => process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 6
