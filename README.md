@@ -28,7 +28,7 @@ The app is an early beta. It is intended for a single person running it locally.
 
 Create a project and add a canvas. Use the toolbar to place a scene, rectangle, text, image, or pen stroke. Drag from a scene's right handle to another scene to connect them, or drop the connection on an empty area to create the next scene. Select **스토리 재생** to follow the story from its starting scene. The **연결선** tool creates a visual annotation that is separate from story playback.
 
-Select an object to edit it in the component tab in the left sidebar. Right-click a component to edit, duplicate, or delete it. Backspace removes the selected component when you are not editing text. The settings button beside the canvas title offers system, light, and dark themes.
+Double-click a scene card, a text component, or a shape to edit its content on the canvas. Open the Component tab in the left sidebar for its independent name, font, size, alignment, and colors. The Project and Component tabs share one row with the sidebar toggle. Right-click a component for actions, or use Backspace when focus is outside an editor. The settings button beside the canvas title offers system, light, and dark themes.
 
 The current interface uses Korean labels. Canvas text and Markdown can be written in other languages.
 

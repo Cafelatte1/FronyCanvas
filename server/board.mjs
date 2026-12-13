@@ -67,6 +67,9 @@ export function validateBoard(board) {
       !number(item.width, 0, 10_000_000) ||
       !number(item.height, 0, 10_000_000) ||
       (item.angle !== undefined && !number(item.angle, -360_000, 360_000)) ||
+      !optionalString(item.name, 120) ||
+      (item.fontFamily !== undefined && !["handwritten", "sans", "mono"].includes(item.fontFamily)) ||
+      (item.textAlign !== undefined && !["left", "center", "right"].includes(item.textAlign)) ||
       !optionalString(item.text, 500_000) || !optionalString(item.title, 500) ||
       !optionalString(item.markdown, 500_000) ||
       !optionalString(item.stroke, 100) || !optionalString(item.fill, 100) ||

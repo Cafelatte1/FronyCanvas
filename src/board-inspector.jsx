@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from "react";
+import React from "react";
 import ReactMarkdown from "react-markdown";
 
 const markdownComponents = {
@@ -20,66 +20,51 @@ function colorValue(value, fallback) {
 }
 
 export function BoardInspector({
-  item, link, board, focusId, updateItem, updateLink, setStart, pickImage, remove, close,
+  item, link, board, updateItem, updateLink, setStart, remove, close,
 }) {
-  const titleRef = useRef(null);
-  useEffect(() => {
-    if (item && item.id === focusId) {
-      titleRef.current?.focus();
-      titleRef.current?.select();
-    }
-  }, [item?.id, item?.type, focusId]);
-
   if (!item && !link) return null;
 
   const shapes = ["rect", "ellipse", "diamond"];
   const isShape = item && shapes.includes(item.type);
-  const editableText = item && (item.type === "text" || isShape);
+  const hasText = item && (item.type === "scene" || item.type === "text" || isShape);
+  const defaultFontSize = item?.type === "text" ? 22 : item?.type === "scene" ? 18 : 16;
+  const defaultAlignment = isShape ? "center" : "left";
+  const hasBorder = item && (item.type === "scene" || isShape || item.type === "stroke");
+  const hasFill = item && (item.type === "scene" || isShape);
   const label = item
     ? ({ scene: "장면", text: "텍스트", rect: "사각형", ellipse: "원", diamond: "마름모", image: "이미지", stroke: "선" }[item.type] || "요소")
     : "연결선";
 
   return (
-    <aside className="board-inspector" aria-label="선택 항목 편집">
+    <aside className="board-inspector" aria-label="컴포넌트 설정">
       <div className="board-inspector-head">
-        <strong>{label}</strong>
+        <strong>컴포넌트 설정 · {label}</strong>
         <button type="button" className="quiet" onClick={close} aria-label="편집 패널 닫기">닫기</button>
       </div>
 
-      {item?.type === "scene" && (
-        <>
-          <label className="board-field">
-            <span>장면 제목</span>
-            <input ref={titleRef} type="text" value={item.title || ""} maxLength={500}
-              onChange={(event) => updateItem(item.id, { title: event.target.value })} />
-          </label>
-          <label className="board-field">
-            <span>장면 설명 (Markdown)</span>
-            <textarea value={item.markdown || ""} rows={9} maxLength={500000}
-              onChange={(event) => updateItem(item.id, { markdown: event.target.value })} />
-          </label>
-          <button type="button" className="quiet" onClick={() => pickImage(item.id)}>
-            {item.fileId ? "대표 이미지 변경" : "대표 이미지 추가"}
-          </button>
-          <button type="button" className="quiet" onClick={() => setStart(item.id)}
-            disabled={board.startSceneId === item.id}>
-            {board.startSceneId === item.id ? "시작 장면" : "시작 장면으로 지정"}
-          </button>
-        </>
-      )}
-
-      {editableText && (
+      {item && (
         <label className="board-field">
-          <span>텍스트</span>
-          <textarea ref={item.type === "text" ? titleRef : undefined} value={item.text || ""} rows={4} maxLength={500000}
-            onChange={(event) => updateItem(item.id, { text: event.target.value })} />
+          <span>컴포넌트 이름</span>
+          <input type="text" value={item.name || ""} maxLength={120}
+            placeholder={label}
+            onChange={(event) => updateItem(item.id, { name: event.target.value })} />
         </label>
       )}
-      {item?.type === "text" && (
+
+      {hasText && (
         <>
           <label className="board-field">
+            <span>서체</span>
+            <select value={item.fontFamily || "handwritten"}
+              onChange={(event) => updateItem(item.id, { fontFamily: event.target.value })}>
+              <option value="handwritten">손글씨</option>
+              <option value="sans">산세리프</option>
+              <option value="mono">고정폭</option>
+            </select>
+          </label>
+          <label className="board-field">
             <span>글자 크기</span>
-            <input type="number" min="8" max="120" value={item.fontSize || 22}
+            <input type="number" min="8" max="120" value={item.fontSize ?? defaultFontSize}
               onChange={(event) => {
                 const value = Number(event.target.value);
                 if (Number.isFinite(value) && value >= 8 && value <= 120) {
@@ -89,27 +74,49 @@ export function BoardInspector({
           </label>
           <label className="board-field">
             <span>글자 색상</span>
-            <input type="color" value={colorValue(item.color, "#272034")}
+            <input type="color" value={colorValue(item.color, "#1e1e1e")}
               onChange={(event) => updateItem(item.id, { color: event.target.value })} />
+          </label>
+          <label className="board-field">
+            <span>텍스트 정렬</span>
+            <select value={item.textAlign || defaultAlignment}
+              onChange={(event) => updateItem(item.id, { textAlign: event.target.value })}>
+              <option value="left">왼쪽</option>
+              <option value="center">가운데</option>
+              <option value="right">오른쪽</option>
+            </select>
           </label>
         </>
       )}
-      {(isShape || item?.type === "stroke") && (
-        <label className="board-field">
-          <span>선 색상</span>
-          <input type="color" value={colorValue(item.stroke, "#423b50")}
-            onChange={(event) => updateItem(item.id, { stroke: event.target.value })} />
-        </label>
+      {hasBorder && (
+        <>
+          <label className="board-field">
+            <span>선 색상</span>
+            <input type="color" value={colorValue(item.stroke, "#1e1e1e")}
+              onChange={(event) => updateItem(item.id, { stroke: event.target.value })} />
+          </label>
+          <label className="board-field">
+            <span>선 두께</span>
+            <input type="number" min="0.5" max="24" step="0.5" value={item.strokeWidth ?? 2}
+              onChange={(event) => {
+                const value = Number(event.target.value);
+                if (value >= 0.5 && value <= 24) updateItem(item.id, { strokeWidth: value });
+              }} />
+          </label>
+        </>
       )}
-      {isShape && (
+      {hasFill && (
         <label className="board-field">
           <span>채우기 색상</span>
           <input type="color" value={colorValue(item.fill, "#ffffff")}
             onChange={(event) => updateItem(item.id, { fill: event.target.value })} />
         </label>
       )}
-      {item?.type === "image" && (
-        <button type="button" className="quiet" onClick={() => pickImage(item.id)}>이미지 변경</button>
+      {item?.type === "scene" && (
+        <button type="button" className="quiet" onClick={() => setStart(item.id)}
+          disabled={board.startSceneId === item.id}>
+          {board.startSceneId === item.id ? "시작 장면" : "시작 장면으로 지정"}
+        </button>
       )}
       {link && (
         <>

@@ -455,6 +455,14 @@ function App() {
         <div className={`project${sidebarOpen ? "" : " sidebar-collapsed"}`}>
           <aside className="sidebar" aria-label="프로젝트 탐색">
             <div className="sidebar-toolbar">
+              <div className="sidebar-tabs" role="tablist" aria-label="사이드바" hidden={!sidebarOpen}>
+                <button type="button" role="tab" aria-selected={sidebarTab === "project"}
+                  aria-controls="sidebar-project" id="sidebar-tab-project"
+                  onClick={() => setSidebarTab("project")}>프로젝트</button>
+                <button type="button" role="tab" aria-selected={sidebarTab === "component"}
+                  aria-controls="sidebar-component" id="sidebar-tab-component" disabled={!active}
+                  onClick={() => setSidebarTab("component")}>컴포넌트</button>
+              </div>
               <button type="button" className="sidebar-toggle quiet"
                 aria-label={sidebarOpen ? "사이드바 접기" : "사이드바 열기"}
                 title={sidebarOpen ? "사이드바 접기" : "사이드바 열기"}
@@ -468,14 +476,6 @@ function App() {
               </button>
             </div>
             <div id="sidebar-content" hidden={!sidebarOpen} className="sidebar-content">
-              <div className="sidebar-tabs" role="tablist" aria-label="사이드바">
-                <button type="button" role="tab" aria-selected={sidebarTab === "project"}
-                  aria-controls="sidebar-project" id="sidebar-tab-project"
-                  onClick={() => setSidebarTab("project")}>프로젝트</button>
-                <button type="button" role="tab" aria-selected={sidebarTab === "component"}
-                  aria-controls="sidebar-component" id="sidebar-tab-component" disabled={!active}
-                  onClick={() => setSidebarTab("component")}>컴포넌트 수정</button>
-              </div>
               <div id="sidebar-project" role="tabpanel" aria-labelledby="sidebar-tab-project"
                 hidden={sidebarTab !== "project"} className="sidebar-project">
             <button className="back quiet" onClick={home} disabled={busy}>← 프로젝트 목록</button>

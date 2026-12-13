@@ -57,6 +57,25 @@ function textLines(lines, x, y, { size = 16, color = "#272034", weight = 400, li
   return `<text x="${x}" y="${y}" fill="${escapeXml(color)}" font-size="${size}" font-weight="${weight}" font-family="${escapeXml(family)}" text-anchor="${anchor}">${lines.map((line, index) => `<tspan x="${x}" dy="${index === 0 ? 0 : size * lineHeight}">${escapeXml(line || " ")}</tspan>`).join("")}</text>`;
 }
 
+function fontFor(item) {
+  if (item.fontFamily === "sans") return "system-ui, -apple-system, sans-serif";
+  if (item.fontFamily === "mono") return "ui-monospace, monospace";
+  return sketchFontFamily;
+}
+
+function alignment(item, fallback, left, right) {
+  const align = item.textAlign || fallback;
+  if (align === "center") return { x: (left + right) / 2, anchor: "middle" };
+  if (align === "right") return { x: right, anchor: "end" };
+  return { x: left, anchor: "start" };
+}
+
+function sketchPaths(type, width, height, options) {
+  return sketchShape(type, width, height, options)
+    .map((path) => `<path d="${escapeXml(path.d)}" stroke="${escapeXml(safeColor(path.stroke, "none"))}" stroke-width="${Number(path.strokeWidth) || 0}" fill="${escapeXml(safeColor(path.fill, "none"))}"/>`)
+    .join("");
+}
+
 function boundsFor(item) {
   const x = Number(item.x) || 0;
   const y = Number(item.y) || 0;
@@ -128,13 +147,15 @@ function renderItem(item, board, index) {
   const fill = safeColor(item.fill, "none");
   const strokeWidth = Math.max(0.2, Math.min(50, Number(item.strokeWidth) || 2));
   const color = safeColor(item.color, "#1e1e1e");
-  const fontSize = Math.max(8, Math.min(120, Number(item.fontSize) || (item.type === "text" ? 22 : 16)));
+  const fontSize = Math.max(8, Math.min(120, Number(item.fontSize) || (item.type === "text" ? 22 : item.type === "scene" ? 18 : 16)));
+  const family = fontFor(item);
   let body = "";
 
   if (item.type === "scene") {
     const inset = Math.min(16, width / 8);
     const innerWidth = Math.max(1, width - inset * 2);
-    const titleSize = Math.min(17, Math.max(10, width / 12));
+    const titleSize = fontSize;
+    const bodySize = Math.max(9, titleSize - 3);
     const title = String(item.title || "장면");
     const markdown = plainMarkdown(item.markdown);
     const source = imageSource(board, item.fileId);
@@ -143,30 +164,43 @@ function renderItem(item, board, index) {
       ? `<text x="${width - inset}" y="25" text-anchor="end" font-family="system-ui, sans-serif" font-size="10" font-weight="700" fill="#6c4da1">시작</text>`
       : "";
     const titleWidth = Math.max(10, innerWidth - (isStart ? 35 : 0));
-    const titleMarkup = textLines(lineText(title, titleWidth, titleSize, 1), inset, 25, { size: titleSize, weight: 700 });
+    const textPosition = alignment(item, "left", inset, width - inset);
+    const titleMarkup = textLines(lineText(title, titleWidth, titleSize, 1), textPosition.x, inset + titleSize, {
+      size: titleSize, color, family, anchor: textPosition.anchor,
+    });
     const imageHeight = source ? Math.max(0, Math.min(110, height * 0.45)) : 0;
     const imageMarkup = imageHeight > 15
       ? `<image href="${escapeXml(source)}" x="${inset}" y="39" width="${innerWidth}" height="${imageHeight}" preserveAspectRatio="xMidYMid slice" clip-path="url(#image-${index})"/>`
       : "";
     const bodyY = imageHeight > 15 ? 55 + imageHeight : 49;
-    const count = Math.max(0, Math.floor((height - bodyY + 5) / 20));
+    const count = Math.max(0, Math.floor((height - bodyY + 5) / (bodySize * 1.45)));
     const preview = count && markdown
-      ? textLines(lineText(markdown, innerWidth, 13, count), inset, bodyY, { size: 13, color: "#6a6274" })
+      ? textLines(lineText(markdown, innerWidth, bodySize, count), textPosition.x, bodyY, {
+        size: bodySize, color, family, anchor: textPosition.anchor,
+      })
       : "";
-    body = `<defs><clipPath id="scene-${index}"><rect width="${width}" height="${height}" rx="10"/></clipPath><clipPath id="image-${index}"><rect x="${inset}" y="39" width="${innerWidth}" height="${imageHeight}" rx="5"/></clipPath></defs><rect width="${width}" height="${height}" rx="10" fill="#fdfbff" stroke="#cfc4df" stroke-width="1.5"/><g clip-path="url(#scene-${index})">${titleMarkup}${badge}${imageMarkup}${preview}</g>`;
+    const sceneFill = safeColor(item.fill, "#f6efff");
+    const outline = sketchPaths("rect", width, height, {
+      id: item.id, stroke: border, strokeWidth, roughness: item.roughness,
+    });
+    body = `<defs><clipPath id="scene-${index}"><rect width="${width}" height="${height}" rx="10"/></clipPath><clipPath id="image-${index}"><rect x="${inset}" y="39" width="${innerWidth}" height="${imageHeight}" rx="5"/></clipPath></defs><rect width="${width}" height="${height}" rx="10" fill="${escapeXml(sceneFill)}"/>${outline}<g clip-path="url(#scene-${index})">${titleMarkup}${badge}${imageMarkup}${preview}</g>`;
   } else if (item.type === "rect" || item.type === "ellipse" || item.type === "diamond") {
-    body = sketchShape(item.type, width, height, {
+    body = sketchPaths(item.type, width, height, {
       id: item.id, stroke: border, fill, strokeWidth, roughness: item.roughness,
-    }).map((path) => `<path d="${escapeXml(path.d)}" stroke="${escapeXml(safeColor(path.stroke, "none"))}" stroke-width="${Number(path.strokeWidth) || 0}" fill="${escapeXml(safeColor(path.fill, "none"))}"/>`).join("");
+    });
     if (item.text) {
       const maxLines = Math.max(1, Math.floor((height - 16) / (fontSize * 1.45)));
       const lines = lineText(item.text, width - 20, fontSize, maxLines);
       const y = height / 2 - (lines.length - 1) * fontSize * 1.45 / 2 + fontSize * 0.35;
-      body += textLines(lines, width / 2, y, { size: fontSize, color, family: sketchFontFamily, anchor: "middle" });
+      const textPosition = alignment(item, "center", 10, width - 10);
+      body += textLines(lines, textPosition.x, y, { size: fontSize, color, family, anchor: textPosition.anchor });
     }
   } else if (item.type === "text") {
     const maxLines = Math.max(1, Math.floor(height / (fontSize * 1.45)));
-    body = textLines(lineText(item.text, width, fontSize, maxLines), 0, fontSize, { size: fontSize, color, family: sketchFontFamily });
+    const textPosition = alignment(item, "left", 0, width);
+    body = textLines(lineText(item.text, width, fontSize, maxLines), textPosition.x, fontSize, {
+      size: fontSize, color, family, anchor: textPosition.anchor,
+    });
   } else if (item.type === "image") {
     const source = imageSource(board, item.fileId);
     body = source
@@ -251,8 +285,10 @@ export async function downloadBoard(board, name, format) {
   }
   if (format !== "svg" && format !== "png") throw new Error("지원하지 않는 내보내기 형식입니다.");
   const text = (board.items || [])
-    .filter((item) => ["text", "rect", "ellipse", "diamond"].includes(item.type))
-    .map((item) => item.text || "").join("");
+    .filter((item) => (!item.fontFamily || item.fontFamily === "handwritten") &&
+      ["scene", "text", "rect", "ellipse", "diamond"].includes(item.type))
+    .map((item) => item.type === "scene" ? `${item.title || "장면"}${plainMarkdown(item.markdown)}` : item.text || "")
+    .join("");
   const fontCss = text ? await embeddedSketchFontCss(text) : "";
   const svg = boardToSvg(board, fontCss);
   const blob = format === "svg"

@@ -14,7 +14,8 @@ async function open(page, project, canvas) {
 async function addText(page, text, x) {
   await tool(page, "텍스트").click();
   await page.locator(".board-placement").click({ position: { x, y: 140 } });
-  await page.locator("#sidebar-component textarea").fill(text);
+  await page.getByRole("textbox", { name: "캔버스 텍스트" }).fill(text);
+  await button(page, "편집 완료").click();
 }
 
 test("a stale tab keeps its own edits without replacing the original", async ({ page, context, request }, testInfo) => {
@@ -54,6 +55,10 @@ test("onboarding, branching preview, whole-project recovery and trash", async ({
   await expect(path.getByRole("heading", { name })).toBeVisible();
 
   await button(page, "이야기 흐름").click();
+  const firstScene = page.locator(".type-scene").first();
+  await firstScene.dblclick();
+  await expect(firstScene.getByRole("textbox", { name: "장면 제목" })).toHaveValue("낯선 편지");
+  await button(firstScene, "편집 완료").click();
   await tool(page, "스토리 재생").click();
   const preview = page.getByRole("dialog", { name: "이야기 미리보기" });
   await expect(preview.getByRole("heading", { name: "낯선 편지" })).toBeVisible();
@@ -112,4 +117,57 @@ test("dark outlines are readable, rounded, and exported in the artwork ink", asy
   await button(page, "SVG 이미지").click();
   const file = await exported;
   expect(await readFile(await file.path(), "utf8")).toContain('stroke="#101010"');
+});
+
+test("scene text edits in place and its separate settings persist", async ({ page, request }, info) => {
+  const name = "Inline test " + info.project.name;
+  const project = await (await request.post("/api/projects", { data: { name } })).json();
+  const path = `/api/projects/${project.id}/canvases`;
+  const canvas = await (await request.post(path, { data: { name: "Scene editing" } })).json();
+  await open(page, name, canvas.name);
+
+  for (const label of ["손", "장면", "텍스트", "사각형"]) {
+    const control = tool(page, label);
+    await expect(control.locator("svg")).toBeVisible();
+    expect(await control.textContent()).toBe("");
+  }
+  const row = page.locator(".sidebar-toolbar");
+  await expect(row.getByRole("tab", { name: "프로젝트" })).toBeVisible();
+  await expect(row.getByRole("tab", { name: "컴포넌트" })).toBeVisible();
+  await expect(button(row, "사이드바 접기")).toBeVisible();
+
+  await tool(page, "장면").click();
+  await page.locator(".board-placement").click({ position: { x: 185, y: 145 } });
+  const scene = page.locator(".type-scene");
+  await scene.getByRole("textbox", { name: "장면 제목" }).fill("지하철역");
+  await scene.getByRole("textbox", { name: "장면 설명 (Markdown)" }).fill("새벽에 **첫차**가 들어온다.");
+  await button(scene, "편집 완료").click();
+  await expect(scene.locator("svg.component-outline path")).toHaveAttribute("d", /C/);
+  await expect(scene.locator(".scene-card")).toHaveCSS("font-family", /MyCanvasSketch/);
+  await expect(scene.getByText("새벽에 첫차가 들어온다.")).toBeVisible();
+
+  await row.getByRole("tab", { name: "컴포넌트" }).click();
+  const settings = page.getByRole("complementary", { name: "컴포넌트 설정" });
+  await expect(settings.locator("textarea")).toHaveCount(0);
+  await settings.getByLabel("컴포넌트 이름").fill("오프닝 카드");
+  await settings.getByLabel("서체").selectOption("mono");
+  await settings.getByLabel("텍스트 정렬").selectOption("right");
+  await settings.getByLabel("글자 크기").fill("24");
+  await expect(scene.locator(".scene-card")).toHaveCSS("text-align", "right");
+  await expect(scene.locator(".scene-card")).toHaveCSS("font-family", /monospace/);
+  await expect(scene.locator(".scene-card")).toHaveCSS("font-size", "24px");
+
+  await scene.dblclick();
+  await expect(scene.getByRole("textbox", { name: "장면 제목" })).toHaveValue("지하철역");
+  await scene.getByRole("textbox", { name: "장면 제목" }).fill("막차");
+  await page.keyboard.press("Escape");
+  await expect(scene.getByRole("textbox")).toHaveCount(0);
+  const stored = async () => (await (await request.get(path + "/" + canvas.id)).json()).items[0];
+  await expect.poll(stored).toMatchObject({
+    title: "막차", markdown: "새벽에 **첫차**가 들어온다.",
+    name: "오프닝 카드", fontFamily: "mono", fontSize: 24, textAlign: "right",
+  });
+  await open(page, name, canvas.name);
+  await expect(scene.getByText("막차")).toBeVisible();
+  await expect(scene.locator(".scene-card")).toHaveCSS("text-align", "right");
 });
