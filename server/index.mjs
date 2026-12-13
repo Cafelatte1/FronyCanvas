@@ -175,6 +175,18 @@ app.put("/api/projects/:projectId/canvases/:canvasId", async (req, res) => {
 });
 
 app.use("/api", (_req, res) => res.status(404).json({ error: "요청을 찾을 수 없습니다." }));
+
+// Replace the old Excalidraw worker at its original URL so its offline page
+// cannot hide MyCanvas. Leave localStorage, IndexedDB, and caches untouched.
+app.get(["/sw.js", "/service-worker.js"], (_req, res) => {
+  res.set("Cache-Control", "no-store").type("js").send(`
+    self.addEventListener("install", (event) => event.waitUntil(self.skipWaiting()));
+    self.addEventListener("activate", (event) => {
+      event.waitUntil(self.clients.claim().then(() => self.registration.unregister()));
+    });
+  `);
+});
+
 app.use(express.static("dist"));
 app.use((error, _req, res, _next) => {
   if (error.code === "ENOENT") {
