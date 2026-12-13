@@ -69,7 +69,7 @@ body { margin: 0; }
 .sidebar { background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-width: 0; padding: 8px 10px 16px; overflow: auto; }
 .sidebar-collapsed .sidebar { padding: 8px 3px; overflow: hidden; }
 .sidebar-toolbar { display: flex; justify-content: flex-end; }
-.sidebar-toggle { width: 32px; height: 32px; padding: 0; font-size: 22px !important; line-height: 1; }
+.sidebar-toggle { width: 32px; height: 32px; padding: 0; display: grid; place-items: center; }
 .sidebar-content { min-width: 0; }
 .sidebar-content[hidden], .sidebar-project[hidden], .sidebar-component[hidden] { display: none; }
 .sidebar-tabs { display: flex; gap: 2px; padding: 3px; border-radius: 8px; background: #f1edf4; }
@@ -138,7 +138,6 @@ body { margin: 0; }
   .project, .project.sidebar-collapsed { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
   .sidebar { border-right: 0; border-bottom: 1px solid var(--line); padding: 8px 10px; max-height: 34dvh; }
   .sidebar-collapsed .sidebar { padding: 2px 10px; }
-  .sidebar-collapsed .sidebar-toggle span { display: inline-block; transform: rotate(90deg); }
   .sidebar h1 { margin: 4px 7px 5px; font-size: 19px; }
   .side-heading { display: none; }
   .canvas-list { flex-direction: row; flex-shrink: 0; overflow-x: auto; }
