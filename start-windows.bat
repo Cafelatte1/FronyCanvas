@@ -13,7 +13,7 @@ goto usage
 :start
 docker compose up --build --wait
 if errorlevel 1 goto finish
-echo MyCanvas: http://127.0.0.1:5001
+echo MyCanvas: http://127.0.0.1:5000
 goto finish
 
 :stop

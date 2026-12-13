@@ -2,7 +2,7 @@
 
 MyCanvas는 Excalidraw 편집기를 사용해 프로젝트별로 그림과 메모를 저장하는 개인용 웹앱입니다.
 
-Docker Desktop을 실행하고 이 저장소 폴더에서 아래 명령을 실행한 뒤 [MyCanvas](http://127.0.0.1:5001)를 엽니다.
+Docker Desktop을 실행하고 이 저장소 폴더에서 아래 명령을 실행한 뒤 [MyCanvas](http://127.0.0.1:5000)를 엽니다.
 
 - macOS: `./start-mac.sh`
 - Windows PowerShell: `.\start-windows.bat`

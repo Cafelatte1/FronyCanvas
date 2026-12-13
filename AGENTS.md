@@ -2,7 +2,7 @@
 
 ## Running locally
 
-Start Docker Desktop and wait for it to be ready. These scripts use Docker Compose, resolve the project directory from their own location, and serve MyCanvas at http://127.0.0.1:5001.
+Start Docker Desktop and wait for it to be ready. These scripts use Docker Compose, resolve the project directory from their own location, and serve MyCanvas at http://127.0.0.1:5000.
 
 On macOS, run from the repository directory:
 

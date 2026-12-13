@@ -11,7 +11,7 @@ fi
 case "${1:-start}" in
   start)
     docker compose up --build --wait
-    echo "MyCanvas: http://127.0.0.1:5001"
+    echo "MyCanvas: http://127.0.0.1:5000"
     ;;
   stop)
     docker compose stop
