@@ -1,7 +1,8 @@
 import express from "express";
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
+import { emptyBoard, validateBoard } from "./board.mjs";
 
 const app = express();
 const dataDir = resolve(process.env.MYCANVAS_DATA_DIR || "data");
@@ -79,6 +80,20 @@ async function listFolders(parent, metadata) {
   return records.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
 
+async function originalExists(path) {
+  try {
+    await access(join(path, "drawing.excalidraw"));
+    return true;
+  } catch (error) {
+    if (error.code === "ENOENT") return false;
+    throw error;
+  }
+}
+
+async function canvasWithOriginal(parent, canvas) {
+  return { ...canvas, hasOriginal: await originalExists(folder(parent, canvas.id)) };
+}
+
 app.disable("x-powered-by");
 app.use((req, res, next) => {
   const authority = req.get("host") || "";
@@ -124,7 +139,12 @@ app.get("/api/projects/:projectId", async (req, res) => {
     readFile(join(path, "description.md"), "utf8"),
     listFolders(join(path, "canvases"), "canvas.json"),
   ]);
-  res.json({ ...project, description: note, canvases });
+  const parent = join(path, "canvases");
+  res.json({
+    ...project,
+    description: note,
+    canvases: await Promise.all(canvases.map((canvas) => canvasWithOriginal(parent, canvas))),
+  });
 });
 
 app.put("/api/projects/:projectId/description", async (req, res) => {
@@ -141,14 +161,17 @@ app.post("/api/projects/:projectId/canvases", async (req, res) => {
     name: title(req.body?.name),
     createdAt: new Date().toISOString(),
   };
-  const drawing = req.body?.scene === undefined
-    ? { type: "excalidraw", version: 2, source: "project-mycanvas", elements: [], appState: {}, files: {} }
-    : scene(req.body.scene);
+  const legacy = req.body?.legacy ?? req.body?.scene;
+  const drawing = legacy === undefined ? undefined : scene(legacy);
+  const board = req.body?.board === undefined
+    ? (drawing ? undefined : emptyBoard())
+    : validateBoard(req.body.board);
   await createFolder(parent, canvas.id, async (path) => {
     await writeFile(join(path, "canvas.json"), json(canvas));
-    await writeFile(join(path, "drawing.excalidraw"), json(drawing));
+    if (board) await writeFile(join(path, "board.json"), json(board));
+    if (drawing) await writeFile(join(path, "drawing.excalidraw"), json(drawing));
   });
-  res.status(201).json(canvas);
+  res.status(201).json({ ...canvas, hasOriginal: Boolean(drawing) });
 });
 
 function canvasFolder({ projectId, canvasId }) {
@@ -160,17 +183,29 @@ app.put("/api/projects/:projectId/canvases/:canvasId/name", async (req, res) => 
   const canvas = await readJSON(path);
   canvas.name = title(req.body?.name);
   await writeAtomic(path, json(canvas));
-  res.json(canvas);
+  res.json({ ...canvas, hasOriginal: await originalExists(dirname(path)) });
 });
 
 app.get("/api/projects/:projectId/canvases/:canvasId", async (req, res) => {
-  const drawing = await readFile(join(canvasFolder(req.params), "drawing.excalidraw"), "utf8");
-  res.type("json").send(drawing);
+  const path = canvasFolder(req.params);
+  let document;
+  try {
+    document = await readFile(join(path, "board.json"), "utf8");
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+    document = await readFile(join(path, "drawing.excalidraw"), "utf8");
+  }
+  res.type("json").send(document);
+});
+
+app.get("/api/projects/:projectId/canvases/:canvasId/original", async (req, res) => {
+  const drawing = await readFile(join(canvasFolder(req.params), "drawing.excalidraw"));
+  res.attachment("original.excalidraw").type("json").send(drawing);
 });
 
 app.put("/api/projects/:projectId/canvases/:canvasId", async (req, res) => {
-  const drawing = scene(req.body);
-  await writeAtomic(join(canvasFolder(req.params), "drawing.excalidraw"), json(drawing));
+  const board = validateBoard(req.body);
+  await writeAtomic(join(canvasFolder(req.params), "board.json"), json(board));
   res.sendStatus(204);
 });
 

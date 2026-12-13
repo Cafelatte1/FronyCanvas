@@ -1,54 +1,10 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { Excalidraw, MainMenu, loadFromBlob } from "@excalidraw/excalidraw";
 import ReactMarkdown from "react-markdown";
-import "@excalidraw/excalidraw/index.css";
-import { drawingData, request, useCanvasSave } from "./storage.js";
+import { request } from "./storage.js";
+import { convertExcalidraw } from "./board-import.js";
+import { BoardEditor } from "./board-editor.jsx";
 import "./style.css";
-
-window.EXCALIDRAW_ASSET_PATH = "/mycanvas-sdk/";
-
-const uiOptions = {
-  canvasActions: { loadScene: false, saveToActiveFile: false, export: { saveFileToDisk: true } },
-};
-
-function Canvas({ active, busy, path, register }) {
-  const save = useCanvasSave(path);
-  useLayoutEffect(() => {
-    register(save.flush);
-    return () => register(null);
-  }, [register, save.flush]);
-  const initialData = useMemo(() => ({
-    ...active.drawing,
-    scrollToContent: active.drawing.appState?.scrollX == null,
-  }), [active.drawing]);
-
-  return (
-    <>
-      <div className="save-status" role="status">
-        <span className={save.error ? "error-text" : ""}>{save.error || save.status}</span>
-        {save.error && <button className="quiet" onClick={() => save.flush().catch(() => {})}>다시 저장</button>}
-      </div>
-      <div className="editor" inert={busy ? "" : undefined}>
-        <Excalidraw
-          initialData={initialData}
-          onChange={save.onChange}
-          name={active.name}
-          langCode="ko-KR"
-          UIOptions={uiOptions}
-        >
-          <MainMenu>
-            <MainMenu.DefaultItems.Export />
-            <MainMenu.DefaultItems.SaveAsImage />
-            <MainMenu.DefaultItems.Help />
-            <MainMenu.DefaultItems.ClearCanvas />
-            <MainMenu.DefaultItems.ChangeCanvasBackground />
-          </MainMenu>
-        </Excalidraw>
-      </div>
-    </>
-  );
-}
 
 const markdownComponents = {
   img: ({ alt }) => alt ? <span>[{alt}]</span> : null,
@@ -183,19 +139,22 @@ function App() {
     return run(async () => {
       if (active?.id === canvas.id) return;
       await saveBeforeLeaving();
-      const drawing = await request(`${base}/canvases/${canvas.id}`);
+      const document = await request(`${base}/canvases/${canvas.id}`);
+      const loaded = document.type === "excalidraw"
+        ? { ...convertExcalidraw(document), fit: true } : { board: document };
       setRenameValue(null);
-      setActive({ ...canvas, drawing });
+      setActive({ ...canvas, ...loaded });
     });
   }
 
-  async function addCanvas(name, drawing) {
-    const created = await request(base + "/canvases", "POST", { name, scene: drawing });
-    const saved = await request(`${base}/canvases/${created.id}`);
+  async function addCanvas(name, converted, legacy) {
+    const created = await request(base + "/canvases", "POST",
+      legacy ? { name, legacy } : { name, board: converted?.board });
+    const board = converted?.board ?? await request(`${base}/canvases/${created.id}`);
     setProject((current) => ({ ...current, canvases: [...current.canvases, created] }));
     setCanvasName("");
     setRenameValue(null);
-    setActive({ ...created, drawing: saved });
+    setActive({ ...created, board, skipped: converted?.skipped, fit: Boolean(legacy) });
   }
 
   function createCanvas(event) {
@@ -212,13 +171,16 @@ function App() {
     if (!file) return;
     return run(async () => {
       await saveBeforeLeaving();
-      const imported = await loadFromBlob(file, null, null);
-      const drawing = drawingData(imported.elements, imported.appState, imported.files ?? {});
-      delete drawing.appState.scrollX;
-      delete drawing.appState.scrollY;
-      delete drawing.appState.zoom;
-      const name = file.name.replace(/\.[^.]+$/, "").slice(0, 120) || "가져온 캔버스";
-      await addCanvas(name, drawing);
+      let document;
+      try {
+        document = JSON.parse(await file.text());
+      } catch {
+        throw new Error("읽을 수 있는 캔버스 파일이 아닙니다.");
+      }
+      const legacy = document?.type === "excalidraw" ? document : undefined;
+      const converted = legacy ? convertExcalidraw(legacy) : { board: document };
+      const name = file.name.replace(/(?:\.mycanvas)?\.[^.]+$/, "").slice(0, 120) || "가져온 캔버스";
+      await addCanvas(name, converted, legacy);
     });
   }
 
@@ -285,7 +247,7 @@ function App() {
             </form>
             <input ref={importInput} type="file" hidden accept=".excalidraw,.json" onChange={importCanvas} />
             <button className="quiet import" disabled={busy}
-              onClick={() => importInput.current.click()}>.excalidraw 가져오기</button>
+              onClick={() => importInput.current.click()}>캔버스 파일 가져오기</button>
           </aside>
           <main className="project-body">
             {active ? (
@@ -305,7 +267,7 @@ function App() {
                     </form>
                   )}
                 </header>
-                <Canvas key={active.id} active={active} busy={busy} path={`${base}/canvases/${active.id}`} register={register} />
+                <BoardEditor key={active.id} active={active} busy={busy} path={`${base}/canvases/${active.id}`} register={register} />
               </div>
             ) : (
               <Notes key={project.id} draft={draft} setDraft={setDraft} dirty={dirty} busy={busy} onSave={() => run(saveNotes)} />

@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { serializeAsJSON } from "@excalidraw/excalidraw";
 
 export async function request(path, method = "GET", data) {
   const response = await fetch("/api/projects" + path, {
@@ -16,20 +15,11 @@ export async function request(path, method = "GET", data) {
   if (response.status !== 204) return response.json();
 }
 
-export function drawingData(elements, appState, files) {
-  const { scrollX, scrollY, zoom } = appState;
-  const drawing = JSON.parse(
-    serializeAsJSON(elements.filter((element) => !element.isDeleted), appState, files, "local"),
-  );
-  Object.assign(drawing.appState, { scrollX, scrollY, zoom });
-  return drawing;
-}
-
-export function useCanvasSave(path) {
+export function useCanvasSave(path, initialBoard) {
   const pending = useRef(null);
   const inFlight = useRef(null);
   const timer = useRef(null);
-  const lastSaved = useRef(null);
+  const lastSaved = useRef(initialBoard);
   const [status, setStatus] = useState("저장됨");
   const [error, setError] = useState("");
 
@@ -44,11 +34,9 @@ export function useCanvasSave(path) {
       pending.current = null;
       inFlight.current = Promise.resolve().then(async () => {
         try {
-          const data = drawingData(...change);
-          const serialized = JSON.stringify(data);
-          if (serialized !== lastSaved.current) {
-            await request(path, "PUT", data);
-            lastSaved.current = serialized;
+          if (change !== lastSaved.current) {
+            await request(path, "PUT", change);
+            lastSaved.current = change;
           }
           setError("");
         } catch (failure) {
@@ -79,7 +67,7 @@ export function useCanvasSave(path) {
     };
   }, []);
 
-  const onChange = useCallback((...change) => {
+  const onChange = useCallback((change) => {
     pending.current = change;
     setStatus("저장 중…");
     clearTimeout(timer.current);
