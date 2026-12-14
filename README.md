@@ -98,7 +98,17 @@ FRONYCANVAS_DATA_DIR=/tmp/fronycanvas-mcp PORT=5531 FRONYCANVAS_MCP_PORT=5532 \
 claude mcp add --transport http fronycanvas http://127.0.0.1:5532/mcp --header "Authorization: Bearer frony_mock_api_key"
 ```
 
-The mock accepts `frony_mock_api_key` and `fbat_mock_oauth_token`. Publishing the MCP port to the internet (https://canvas.frony.app) is FCV-022; the default Compose file publishes no MCP port.
+The mock accepts `frony_mock_api_key` and `fbat_mock_oauth_token`. The default Compose file publishes no MCP port.
+
+### Home-server deployment
+
+`compose.prod.yaml` runs the app with the MCP listener on. Build it from a release tag checkout:
+
+```sh
+docker compose -f compose.prod.yaml -p fronycanvas-prod up -d --build --wait
+```
+
+It reads `FRONY_AUTH_URL` and `FRONY_SERVICE_KEY` from the server's env file (`FRONYCANVAS_ENV_FILE`, default `/srv/fronycanvas-prod/.env`) and keeps data in `FRONYCANVAS_DATA_DIR` (default `/srv/fronycanvas-prod/data`). The UI is published on `FRONYCANVAS_UI_PORT` (default 8690) and MCP on `FRONYCANVAS_MCP_PUBLISHED_PORT` (default 8691), both bound to `127.0.0.1` unless `FRONYCANVAS_UI_BIND` or `FRONYCANVAS_MCP_BIND` widen them. The UI has no authentication, so it should only be reachable on a private network; only `/mcp` and its metadata path belong on the public tunnel.
 
 ## Develop and test
 
