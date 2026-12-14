@@ -593,7 +593,7 @@ function App() {
             {active ? (
               <div className="canvas-page">
                 <BoardEditor key={active.id} active={active} busy={busy || settingsOpen}
-                  path={`${base}/canvases/${active.id}`} register={register}
+                  path={`${base}/canvases/${active.id}`} projectPath={base} register={register}
                   inspectorTarget={inspectorTarget} toolbarTarget={toolbarTarget} showInspector={showInspector} hideInspector={hideInspector}
                   colorMode={colorMode} saveCopy={saveCopy} />
               </div>

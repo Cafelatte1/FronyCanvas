@@ -79,3 +79,19 @@ test("pasting into an empty board takes the fragment's start", () => {
   const { board } = insertComponents(emptyBoard(), fragment, { x: 0, y: 0 });
   assert.equal(board.start, board.nodes[0].id);
 });
+
+test("a fragment that refers to stored images keeps its refs when pasted or duplicated", () => {
+  const stored = "c".repeat(64);
+  const board = {
+    ...emptyBoard(),
+    nodes: [node("a", { image: stored })],
+    decorations: [{ id: "pic", type: "image", x: 0, y: 0, width: 10, height: 10, fileId: stored }],
+    layout: { a: { x: 0, y: 0 } },
+  };
+  const fragment = selectedComponents(board, ["a", "pic"]);
+  assert.deepEqual(fragment.files, {});
+  const { board: next } = insertComponents(board, fragment, { x: 25, y: 25 });
+  assert.deepEqual(next.nodes.map((item) => item.image), [stored, stored]);
+  assert.deepEqual(next.decorations.map((item) => item.fileId), [stored, stored]);
+  assert.deepEqual(next.files, {});
+});

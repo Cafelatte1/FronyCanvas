@@ -93,6 +93,7 @@ export function insertComponents(board, components, offset) {
     ...components.nodes, ...components.containers, ...components.edges, ...components.decorations,
   ].map(({ id }) => [id, newId()]));
   const files = { ...board.files };
+  // Inline files may be renamed on a clash; a ref to the project's file store (FCV-023) stays as it is.
   const fileIds = new Map();
   for (const [id, file] of Object.entries(components.files)) {
     const existing = files[id];
@@ -103,7 +104,7 @@ export function insertComponents(board, components, offset) {
   const moved = (at) => ({ ...at, x: at.x + offset.x, y: at.y + offset.y });
 
   const nodes = components.nodes.map((node) => ({
-    ...node, id: ids.get(node.id), ...(node.image !== undefined && { image: fileIds.get(node.image) }),
+    ...node, id: ids.get(node.id), ...(node.image !== undefined && { image: fileIds.get(node.image) ?? node.image }),
   }));
   const containers = components.containers.map((container) => ({
     ...container, id: ids.get(container.id), nodes: container.nodes.map((id) => ids.get(id)),
@@ -111,7 +112,7 @@ export function insertComponents(board, components, offset) {
   const edges = components.edges.map((edge) => ({ ...edge, id: ids.get(edge.id), from: ids.get(edge.from), to: ids.get(edge.to) }));
   const decorations = components.decorations.map((item) => item.kind === "link"
     ? { ...item, id: ids.get(item.id), from: ids.get(item.from), to: ids.get(item.to) }
-    : { ...moved(item), id: ids.get(item.id), ...(item.fileId !== undefined && { fileId: fileIds.get(item.fileId) }) });
+    : { ...moved(item), id: ids.get(item.id), ...(item.fileId !== undefined && { fileId: fileIds.get(item.fileId) ?? item.fileId }) });
   const layout = { ...board.layout };
   for (const [id, entry] of Object.entries(components.layout)) {
     layout[ids.get(id)] = entry.x !== undefined && entry.y !== undefined ? moved(entry) : entry;

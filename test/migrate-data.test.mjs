@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { createHash } from "node:crypto";
 import { join, relative, sep } from "node:path";
+import sharp from "sharp";
 import { migrateBoard, validateBoardV2 } from "../shared/board.mjs";
 // The v1 sample project from before FCV-017.
 const v1 = {
@@ -107,6 +109,57 @@ test("migrate-data exits 0 when every board migrates and refuses bad arguments o
     assert.equal(run("--dryrun", root).status, 2);
     assert.equal(run(root, root).status, 2);
     assert.notEqual(run(join(root, "missing")).status, 0);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("migrate-data moves inline images of v1 and v2 boards into the project's file store", async () => {
+  const root = await mkdtemp(join(tmpdir(), "fronycanvas-migrate-files-"));
+  try {
+    const noise = (width, height) => sharp({
+      create: { width, height, channels: 3, noise: { type: "gaussian", mean: 128, sigma: 50 } },
+    }).png().toBuffer();
+    const [cover, sketch] = await Promise.all([noise(64, 40), noise(40, 64)]);
+    const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
+    const file = (bytes) => ({ mimeType: "image/png", name: "n.png", dataURL: "data:image/png;base64," + bytes.toString("base64") });
+    const inlineV2 = { ...v2, nodes: v2.nodes.map((node, index) => index ? node : { ...node, image: "cover" }), files: { cover: file(cover) } };
+    const inlineV1 = { ...v1, items: [...v1.items, { id: "pic", type: "image", x: 0, y: 0, width: 40, height: 64, fileId: "sketch" }], files: { sketch: file(sketch) } };
+    const files = {
+      "projects/p1/project.json": json({ id: "p1", name: "프로젝트" }),
+      "projects/p1/canvases/two/canvas.json": json({ id: "two", name: "v2" }),
+      "projects/p1/canvases/two/board.json": json(inlineV2),
+      "projects/p1/canvases/one/canvas.json": json({ id: "one", name: "v1" }),
+      "projects/p1/canvases/one/board.json": json(inlineV1),
+    };
+    for (const [path, text] of Object.entries(files)) {
+      await mkdir(join(root, path, ".."), { recursive: true });
+      await writeFile(join(root, path), text);
+    }
+
+    const dry = run(root, "--dry-run");
+    assert.equal(dry.status, 0, dry.stderr);
+    assert.match(dry.stdout, new RegExp(`two/board\\.json: v2 inline-files=1 -> refs, new stored files=1 \\(${sha(cover)}\\) \\(dry run, not written\\)`));
+    assert.match(dry.stdout, new RegExp(`one/board\\.json: v1 .* inline-files=1 -> refs, new stored files=1 \\(${sha(sketch)}\\) \\(dry run`));
+    assert.deepEqual(await snapshot(root), files);
+
+    const real = run(root);
+    assert.equal(real.status, 0, real.stderr);
+    const after = await snapshot(root);
+    const two = JSON.parse(after["projects/p1/canvases/two/board.json"]);
+    assert.equal(two.nodes[0].image, sha(cover));
+    assert.deepEqual(two.files, {});
+    const one = JSON.parse(after["projects/p1/canvases/one/board.json"]);
+    assert.equal(one.version, 2);
+    assert.equal(one.decorations.find((item) => item.id === "pic").fileId, sha(sketch));
+    assert.deepEqual(one.files, {});
+    for (const id of [sha(cover), sha(sketch)]) {
+      for (const suffix of [".webp", ".thumb.webp", ".json"]) assert.ok(`projects/p1/files/${id}${suffix}` in after, id + suffix);
+    }
+
+    const again = run(root);
+    assert.match(again.stdout, /two\/board\.json: already v2/);
+    assert.match(again.stdout, /one\/board\.json: already v2/);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

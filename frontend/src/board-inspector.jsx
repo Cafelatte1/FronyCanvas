@@ -1,19 +1,11 @@
 import React, { useEffect, useId, useState } from "react";
 import { nextChoices, propsError } from "../../shared/board-graph.js";
 import { defaultLinkColor } from "./board-model.js";
+import { imageSrc } from "./image-files.js";
 import { colorsFor } from "./palette.js";
 import { MarkdownText } from "./markdown.jsx";
 
 const decorationLabels = { text: "텍스트", rect: "사각형", ellipse: "원", diamond: "마름모", image: "이미지", stroke: "선" };
-
-function previewImage(board, fileId) {
-  const file = fileId && board.files?.[fileId];
-  if (!file || !["image/png", "image/jpeg", "image/webp", "image/gif"].includes(file.mimeType)) {
-    return null;
-  }
-  const prefix = `data:${file.mimeType};base64,`;
-  return typeof file.dataURL === "string" && file.dataURL.startsWith(prefix) ? file.dataURL : null;
-}
 
 function colorValue(value, fallback) {
   return /^#[0-9a-f]{6}$/i.test(value || "") ? value : fallback;
@@ -307,9 +299,9 @@ export function BoardInspector({ id, kind, board, update, setStart, setEnd, move
   );
 }
 
-export function StoryPreview({ board, nodeId, history, choose, previous, restart, close }) {
+export function StoryPreview({ board, projectPath, nodeId, history, choose, previous, restart, close }) {
   const node = board.nodes.find((item) => item.id === nodeId);
-  const image = previewImage(board, node?.image);
+  const image = node ? imageSrc(board, projectPath, node.image) : null;
   const choices = node ? nextChoices(board, node.id) : [];
   const end = node && board.ends.includes(node.id);
 

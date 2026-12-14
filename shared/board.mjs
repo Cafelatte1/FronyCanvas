@@ -21,6 +21,12 @@ function number(value, min, max) {
   return typeof value === "number" && Number.isFinite(value) && value >= min && value <= max;
 }
 
+// An image ref: a key of the board's inline `files`, or the sha256 id of a file in the project's store (FCV-023).
+const fileRef = /^[0-9a-f]{64}$/;
+function imageRef(value, files) {
+  return id(value) && (Object.hasOwn(files, value) || fileRef.test(value));
+}
+
 function optionalString(value, maxLength) {
   return value === undefined || (typeof value === "string" && value.length <= maxLength);
 }
@@ -57,7 +63,7 @@ function validateItem(item, files) {
     (item.strokeWidth !== undefined && !number(item.strokeWidth, 0, 1000)) ||
     (item.roughness !== undefined && !number(item.roughness, 0, 2)) ||
     (item.arrowhead !== undefined && typeof item.arrowhead !== "boolean") ||
-    (item.fileId !== undefined && (!id(item.fileId) || !Object.hasOwn(files, item.fileId)))
+    (item.fileId !== undefined && !imageRef(item.fileId, files))
   ) invalid();
   if (item.type === "image" && !id(item.fileId)) invalid();
   if (item.points !== undefined) {
@@ -207,7 +213,7 @@ export function validateBoardV2(board) {
     if (
       typeof node.title !== "string" || node.title.length > 500 ||
       typeof node.body !== "string" || node.body.length > 500_000 ||
-      (node.image !== undefined && (!id(node.image) || !Object.hasOwn(board.files, node.image)))
+      (node.image !== undefined && !imageRef(node.image, board.files))
     ) invalid();
     nodes.add(node.id);
   }

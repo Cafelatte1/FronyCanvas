@@ -1,11 +1,21 @@
 import { test, expect } from "@playwright/test";
-import { readFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { readFile, readdir } from "node:fs/promises";
+import { join } from "node:path";
+import sharp from "sharp";
 import { exampleProject } from "../../frontend/src/project-files.js";
 
 const button = (page, name) => page.getByRole("button", { name, exact: true });
 const tool = (page, name) => button(page.getByRole("toolbar"), name);
 const creationTools = ["선택", "장면", "텍스트", "사각형", "원", "연결선", "펜", "이미지"];
 const pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a/pkAAAAASUVORK5CYII=";
+// Stored images are named by the sha256 of the uploaded bytes (FCV-023).
+const pixelId = createHash("sha256").update(Buffer.from(pixel, "base64")).digest("hex");
+// A procedurally made noise PNG for the image checks (FCV-023); the 1×1 `pixel` stays in the older fixtures.
+const noisePng = sharp({ create: { width: 96, height: 64, channels: 3, noise: { type: "gaussian", mean: 128, sigma: 50 } } })
+  .png().toBuffer();
+const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+const filesOf = (projectId) => readdir(join(process.env.FRONYCANVAS_E2E_DATA_DIR, "projects", projectId, "files"));
 
 async function open(page, project, canvas) {
   await page.goto("/");
@@ -55,7 +65,7 @@ async function dragTo(page, locator, flow, from) {
   await page.mouse.up();
 }
 
-async function dropImage(page, x, y) {
+async function dropImage(page, x, y, data = pixel) {
   await page.evaluate(({ x, y, data }) => {
     const bytes = Uint8Array.from(atob(data), (char) => char.charCodeAt(0));
     const dataTransfer = new DataTransfer();
@@ -64,7 +74,7 @@ async function dropImage(page, x, y) {
     for (const type of ["dragover", "drop"]) {
       target.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, dataTransfer }));
     }
-  }, { x, y, data: pixel });
+  }, { x, y, data });
 }
 
 test("a stale tab keeps its own edits without replacing the original", async ({ page, context, request }, testInfo) => {
@@ -530,6 +540,8 @@ test("copy and paste carry components, attachments, and their links across canva
     return clipboardData.getData("text/plain");
   });
   expect(text).toContain("FronyCanvas selection v1");
+  // What leaves the app carries the stored image inline.
+  expect(JSON.parse(text.slice(text.indexOf("\n") + 1)).files[pixelId].dataURL).toMatch(/^data:image\/webp;base64,/);
 
   await button(page, target.name).click();
   await expect(page.locator(".react-flow__node")).toHaveCount(0);
@@ -552,7 +564,10 @@ test("copy and paste carry components, attachments, and their links across canva
   expect(copy.edges).toEqual([expect.objectContaining({
     from: copy.nodes[0].id, to: copy.nodes[1].id, title: "이어가기", props: [{ key: "메모", value: "분기 메모" }],
   })]);
-  expect(copy.files[copy.nodes[0].image]).toEqual(image);
+  // The pasted image is the stored file again, not a second copy.
+  expect(copy.nodes[0].image).toBe(pixelId);
+  expect(copy.files).toEqual({});
+  expect((await filesOf(project.id)).toSorted()).toEqual([`${pixelId}.json`, `${pixelId}.thumb.webp`, `${pixelId}.webp`]);
   expect(copy.start).toBe(copy.nodes[1].id);
 
   await tool(page, "실행 취소").click();
@@ -715,7 +730,9 @@ test("node cards come from the canvas menu, the empty-canvas button and image dr
   await page.keyboard.press("Escape");
 
   const stored = async () => (await (await request.get(path + "/" + canvas.id)).json());
-  await dropImage(page, box.x + 60, box.y + 260);
+  const png = await noisePng;
+  const pngId = sha256(png);
+  await dropImage(page, box.x + 60, box.y + 260, png.toString("base64"));
   await expect(scenes).toHaveCount(3);
   await expect(page.locator(".scene-card img")).toHaveCount(1);
   await expect(page.locator(".scene-card img")).toBeVisible();
@@ -727,14 +744,89 @@ test("node cards come from the canvas menu, the empty-canvas button and image dr
   }).toEqual([1, 0]);
 
   const target = await page.locator(".type-node").filter({ hasText: "우클릭 노드" }).boundingBox();
-  await dropImage(page, target.x + target.width / 2, target.y + target.height / 2);
+  await dropImage(page, target.x + target.width / 2, target.y + target.height / 2, png.toString("base64"));
   await expect(page.locator(".scene-card img")).toHaveCount(2);
   await expect(scenes).toHaveCount(3);
   await expect.poll(async () => {
     const board = await stored();
-    const scene = board.nodes.find((item) => item.title === "우클릭 노드");
-    return Boolean(scene.image && board.files[scene.image]);
-  }).toBe(true);
+    return board.nodes.find((item) => item.title === "우클릭 노드").image;
+  }).toBe(pngId);
+  // board.json holds refs only; the store holds the WebP, its thumbnail and the metadata.
+  const board = await stored();
+  expect(board.files).toEqual({});
+  expect(board.nodes.filter((item) => item.image).map((item) => item.image)).toEqual([pngId, pngId]);
+  expect((await filesOf(project.id)).toSorted()).toEqual([`${pngId}.json`, `${pngId}.thumb.webp`, `${pngId}.webp`]);
+  await page.reload();
+  await button(page, name).click();
+  await button(page, canvas.name).click();
+  await expect(page.locator(".scene-card img")).toHaveCount(2);
+  for (const image of await page.locator(".scene-card img").all()) {
+    await expect(image).toHaveAttribute("src", `/api/projects/${project.id}/files/${pngId}/thumb`);
+    await expect.poll(() => image.evaluate((element) => element.complete && element.naturalWidth)).toBe(96);
+  }
+
+  // A duplicate refers to the same stored image.
+  await page.locator(".type-node").filter({ hasText: "우클릭 노드" }).click();
+  await page.keyboard.press("ControlOrMeta+d");
+  await expect(page.locator(".scene-card img")).toHaveCount(3);
+  await expect.poll(async () => (await stored()).nodes.filter((item) => item.image === pngId).length).toBe(3);
+  expect((await filesOf(project.id)).length).toBe(3);
+});
+
+test("a legacy clipboard with an inline image pastes, stores the image and keeps showing it", async ({ page, request }, info) => {
+  const name = "Legacy paste " + info.project.name;
+  const { project, canvas, stored } = await canvasWith(request, name, boardV2({}));
+  await open(page, project, canvas);
+  await expect(page.getByText("빈 곳을 우클릭해 노드를 만드세요.")).toBeVisible();
+  const png = await noisePng;
+  const text = "MyCanvas selection v1\n" + JSON.stringify({
+    type: "mycanvas-board", version: 1, startSceneId: "a", viewport: { x: 0, y: 0, zoom: 1 },
+    items: [{ id: "a", type: "scene", x: 0, y: 0, width: 244, height: 200, title: "옛 장면", fileId: "old" }],
+    links: [], files: { old: { mimeType: "image/png", dataURL: "data:image/png;base64," + png.toString("base64") } },
+  });
+  await page.evaluate((text) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", text);
+    document.activeElement.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }));
+  }, text);
+  const image = page.locator(".scene-card img");
+  await expect(image).toBeVisible();
+  // The save stores the image; the editor then shows the stored file instead of the inline copy.
+  await expect(image).toHaveAttribute("src", new RegExp(`/files/${sha256(png)}/thumb$`));
+  await expect.poll(async () => (await stored()).nodes[0]?.image).toBe(sha256(png));
+  const board = await stored();
+  expect(board.files).toEqual({});
+  await expect.poll(() => image.evaluate((element) => element.complete && element.naturalWidth)).toBe(96);
+});
+
+test("a JSON export carries its images inline and imports back into another project", async ({ page, request }, info) => {
+  const name = "Image export " + info.project.name;
+  const png = await noisePng;
+  const { project, canvas } = await canvasWith(request, name, boardV2({
+    nodes: [node("cover", "표지", { image: "pic" })], start: "cover",
+    files: { pic: { mimeType: "image/png", name: "noise.png", dataURL: "data:image/png;base64," + png.toString("base64") } },
+  }));
+  await open(page, project, canvas);
+  await expect(page.locator(".scene-card img")).toBeVisible();
+  const exported = page.waitForEvent("download");
+  await tool(page, "내보내기").click();
+  await button(page, "FronyCanvas 파일").click();
+  const raw = await readFile(await (await exported).path());
+  const board = JSON.parse(raw);
+  expect(board.nodes[0].image).toBe(sha256(png));
+  expect(board.files[sha256(png)].dataURL).toMatch(/^data:image\/webp;base64,/);
+
+  const other = "Image import " + info.project.name;
+  await request.post("/api/projects", { data: { name: other } });
+  await page.goto("/");
+  await button(page, other).click();
+  const [chooser] = await Promise.all([page.waitForEvent("filechooser"), button(page, "캔버스 파일 가져오기").click()]);
+  await chooser.setFiles({ name: "표지.fronycanvas.json", mimeType: "application/json", buffer: raw });
+  await expect(button(page, "표지")).toBeVisible();
+  const image = page.locator(".scene-card img");
+  await expect(image).toBeVisible();
+  await expect(image).toHaveAttribute("src", /\/files\/[0-9a-f]{64}\/thumb$/);
+  await expect.poll(() => image.evaluate((element) => element.complete && element.naturalWidth)).toBe(96);
 });
 
 for (const theme of ["light", "dark"]) {

@@ -1,9 +1,15 @@
 import { defineConfig, devices } from "@playwright/test";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const url = "http://127.0.0.1:5511";
+// The test server's data dir, made once here so workers (which inherit the variable) can check stored files.
+process.env.FRONYCANVAS_E2E_DATA_DIR ??= mkdtempSync(join(tmpdir(), "fronycanvas-e2e-"));
 
 export default defineConfig({
   testDir: "./test/e2e",
+  globalTeardown: "./test/e2e-teardown.mjs",
   timeout: 35_000,
   use: { baseURL: url, trace: "retain-on-failure" },
   projects: [

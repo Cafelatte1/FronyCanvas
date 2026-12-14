@@ -15,6 +15,10 @@ paths:
   - "backend/migrate-data.mjs"
   - "test/board-v2.test.mjs"
   - "test/board-graph.test.mjs"
+  - "backend/externalize.mjs"
+  - "backend/file-store.mjs"
+  - "shared/image-meta.mjs"
+  - "frontend/src/image-files.js"
 ---
 # Board, backup and clipboard formats
 - `validateBoard` in `shared/board.mjs` is the one gate for saves, canvas imports, backup restores and clipboard pastes: it accepts v1 (migrated through `migrateBoard`) or v2 and always returns v2 with `type: "fronycanvas-board"` (FCV-017).
@@ -26,3 +30,5 @@ paths:
 - `GET /api/projects/:id/canvases/:canvasId` returns `board.json` (or a legacy `drawing.excalidraw`) exactly as stored, v1 or v2, so the client converts on load (`loadBoard`) until the next save.
 - A downloaded project backup must re-import through `POST /api/projects/import` as the same JSON: backups stay within the 96 MiB import limit and boards within the 48 MiB save limit.
 - Tests keep fixtures in the old names to prove they still load; do not convert them.
+- Stored boards reference images by file-store id (sha256 of the uploaded bytes) with `files: {}`; only portable forms (clipboard, JSON export, backup) carry inline `files`, which the server externalizes after `validateBoard` on every write path (FCV-023).
+- Image metadata follows `shared/image-meta.mjs` (schema 1): known `generation` fields are typed and an unknown key is refused toward `extra`; add a field by raising the schema, never by loosening the check (FCV-023).

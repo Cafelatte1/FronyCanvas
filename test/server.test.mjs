@@ -5,7 +5,15 @@ import { spawn } from "node:child_process";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createHash } from "node:crypto";
+import sharp from "sharp";
 import { emptyBoard, validateBoard } from "../shared/board.mjs";
+
+// A procedurally made noise PNG, so every image check runs on real, decodable bytes.
+const noisePng = (width, height) => sharp({
+  create: { width, height, channels: 3, noise: { type: "gaussian", mean: 128, sigma: 50 } },
+}).png().toBuffer();
+const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 // A v1 board in the shape saved before FCV-017; saves and restores migrate it to v2.
 const v1Board = (fields) => ({
@@ -95,7 +103,8 @@ test("conflicting parallel saves cannot overwrite the newer canvas", async () =>
 
 test("backup and restore preserve scenes, images, legacy bytes and archived canvases", async () => {
   const project = await created("", { name: "영화", description: "# 메모\n사진과 이야기" });
-  const dataURL = "data:image/png;base64,iVBORw0KGgo=";
+  const png = await noisePng(40, 30);
+  const dataURL = "data:image/png;base64," + png.toString("base64");
   const board = v1Board({
     items: [{ id: "pic", type: "image", x: 10, y: 20, width: 80, height: 60, fileId: "file1" }],
     files: { file1: { mimeType: "image/png", dataURL } },
@@ -104,6 +113,10 @@ test("backup and restore preserve scenes, images, legacy bytes and archived canv
     name: "현재", board,
     legacy: { type: "excalidraw", version: 2, elements: [], appState: {}, files: {} },
   });
+  // Stored boards hold a ref to the converted file, not the inline image (FCV-023).
+  const stored = await (await request(`/${project.id}/canvases/${canvas.id}`)).json();
+  assert.equal(stored.decorations[0].fileId, sha(png));
+  assert.deepEqual(stored.files, {});
   const archived = await created(`/${project.id}/canvases`, { name: "지난 작업" });
   const originalPath = `/${project.id}/canvases/${canvas.id}/original`;
   const original = await (await request(originalPath)).text();
@@ -119,16 +132,24 @@ test("backup and restore preserve scenes, images, legacy bytes and archived canv
   assert.equal(backup.project.description, "# 메모\n사진과 이야기");
   assert.equal(backup.canvases.find((c) => c.name === "현재").legacy, original);
   assert.equal(backup.canvases.find((c) => c.name === "현재").board.version, 2);
-  assert.equal(backup.canvases.find((c) => c.name === "현재").board.files.file1.dataURL, dataURL);
+  // A backup inlines the stored WebP under its id, so it is self-contained.
+  const backedUp = backup.canvases.find((c) => c.name === "현재").board;
+  assert.equal(backedUp.decorations[0].fileId, sha(png));
+  assert.match(backedUp.files[sha(png)].dataURL, /^data:image\/webp;base64,/);
   assert.equal(backup.canvases.find((c) => c.name === "지난 작업").archived, true);
   const restored = await created("/import", backup);
   assert.notEqual(restored.id, project.id);
   assert.equal(restored.canvases.length, 1);
   assert.equal(restored.archivedCanvases.length, 1);
   const restoredPath = `/${restored.id}/canvases/${restored.canvases[0].id}`;
+  // The restored project stores the backup's WebP again, under the sha256 of those bytes.
+  const webp = Buffer.from(backedUp.files[sha(png)].dataURL.split(",")[1], "base64");
   const migrated = validateBoard(board);
   assert.deepEqual(migrated.decorations, board.items);
-  assert.deepEqual(await (await request(restoredPath)).json(), migrated);
+  assert.deepEqual(await (await request(restoredPath)).json(), {
+    ...migrated, files: {}, decorations: [{ ...board.items[0], fileId: sha(webp) }],
+  });
+  assert.equal((await request(`/${restored.id}/files/${sha(webp)}`)).status, 200);
   assert.equal(await (await request(restoredPath + "/original")).text(), original);
   assert.equal((await request(`/${restored.id}/canvases/${restored.archivedCanvases[0].id}/archive`, "PUT", { archived: false })).status, 200);
   assert.equal((await (await request(`/${restored.id}`)).json()).canvases.length, 2);
@@ -218,4 +239,99 @@ test("MYCANVAS_ environment variables still configure the server", async () => {
     await stopServer(legacy?.child);
     await rm(legacyDir, { recursive: true, force: true });
   }
+});
+
+test("images upload, convert to WebP with a thumbnail and carry metadata", async () => {
+  const project = await created("", { name: "Images" });
+  const files = `/${project.id}/files`;
+  const png = await noisePng(1200, 600);
+  const generation = {
+    model: "gpt-image-1", provider: "OpenAI", tool: "Codex CLI", toolVersion: "0.171.0",
+    createdAt: "2026-12-14T09:30:00Z", prompt: "눈 덮인 산장", negativePrompt: "text", seed: 48213,
+    size: "1200x600", quality: "high", style: "watercolor", upscale: 2, references: ["a".repeat(64)],
+  };
+  const upload = { data: png.toString("base64"), mimeType: "image/png", name: "cabin.png", generation, extra: { scene: 3 } };
+  const first = await request(files, "POST", upload);
+  assert.equal(first.status, 201, await first.clone().text());
+  const { id, meta } = await first.json();
+  assert.equal(id, sha(png));
+  assert.equal(meta.schema, 1);
+  assert.deepEqual({ ...meta.stored, bytes: 0, storedAt: "" }, {
+    mimeType: "image/webp", width: 1200, height: 600, bytes: 0, quality: 90, storedAt: "",
+  });
+  assert.deepEqual({ ...meta.thumb, bytes: 0 }, { mimeType: "image/webp", width: 480, height: 240, bytes: 0 });
+  assert.deepEqual(meta.original, { mimeType: "image/png", bytes: png.length, name: "cabin.png" });
+  assert.deepEqual(meta.generation, generation);
+  assert.deepEqual(meta.extra, { scene: 3 });
+
+  for (const [path, width] of [[`${files}/${id}`, 1200], [`${files}/${id}/thumb`, 480]]) {
+    const response = await request(path);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("content-type"), "image/webp");
+    assert.equal(response.headers.get("cache-control"), "public, max-age=31536000, immutable");
+    const info = await sharp(Buffer.from(await response.arrayBuffer())).metadata();
+    assert.deepEqual([info.format, info.width], ["webp", width]);
+  }
+  assert.deepEqual(await (await request(`${files}/${id}/meta`)).json(), meta);
+
+  const patched = await request(`${files}/${id}/meta`, "PATCH", { extra: { approved: true } });
+  assert.equal(patched.status, 200);
+  assert.deepEqual((await patched.json()).extra, { scene: 3, approved: true });
+
+  const again = await request(files, "POST", { ...upload, generation: { seed: 7 } });
+  assert.equal(again.status, 200);
+  const merged = (await again.json()).meta;
+  assert.equal(merged.generation.seed, 7);
+  assert.equal(merged.generation.model, "gpt-image-1");
+  assert.equal(merged.history.length, 2);
+  assert.equal(merged.history[1].generation.seed, 48213);
+  const names = await readdir(join(dataDir, "projects", project.id, "files"));
+  assert.deepEqual(names.toSorted(), [`${id}.json`, `${id}.thumb.webp`, `${id}.webp`]);
+});
+
+test("image requests answer 400, 404 and 415 with a reason", async () => {
+  const project = await created("", { name: "Image errors" });
+  const files = `/${project.id}/files`;
+  const png = (await noisePng(8, 8)).toString("base64");
+  const status = async (...args) => (await request(...args)).status;
+  assert.equal(await status(`${files}/${"0".repeat(64)}`), 404);
+  assert.equal(await status(`${files}/${"0".repeat(64)}/thumb`), 404);
+  assert.equal(await status(`${files}/${"0".repeat(64)}/meta`), 404);
+  assert.equal(await status(`${files}/${"0".repeat(64)}/meta`, "PATCH", { extra: {} }), 404);
+  assert.equal(await status(`${files}/not-a-sha`), 400);
+  assert.equal(await status(`${files}/${"A".repeat(64)}/meta`), 400);
+  assert.equal(await status(files, "POST", { data: png, mimeType: "image/jpeg" }), 400);
+  assert.equal(await status(files, "POST", { data: png, mimeType: "image/svg+xml" }), 400);
+  assert.equal(await status(files, "POST", { data: "not base64!", mimeType: "image/png" }), 400);
+  assert.equal(await status(files, "POST", { data: png, mimeType: "image/png", generation: { seed: 1.5 } }), 400);
+  const unknown = await request(files, "POST", { data: png, mimeType: "image/png", generation: { mood: "calm" } });
+  assert.equal(unknown.status, 400);
+  assert.match((await unknown.json()).error, /"mood".*extra/);
+  assert.equal(await status(`/${"0".repeat(8)}-0000-0000-0000-${"0".repeat(12)}/files`, "POST", { data: png, mimeType: "image/png" }), 404);
+  const patch = await fetch(`${base}${files}/${"0".repeat(64)}/meta`, { method: "PATCH", body: "{}" });
+  assert.equal(patch.status, 415);
+});
+
+test("a saved board stores its inline images and refuses a ref the store does not have", async () => {
+  const project = await created("", { name: "Refs" });
+  const canvas = await created(`/${project.id}/canvases`, { name: "Board" });
+  const path = `/${project.id}/canvases/${canvas.id}`;
+  const png = await noisePng(20, 10);
+  const node = { id: "a", title: "가", body: "", props: [], image: "local" };
+  const board = { ...emptyBoard(), nodes: [node], files: { local: { mimeType: "image/png", dataURL: "data:image/png;base64," + png.toString("base64") } } };
+  let tag = (await request(path)).headers.get("etag");
+  const saved = await request(path, "PUT", board, { "If-Match": tag });
+  assert.equal(saved.status, 200);
+  assert.deepEqual(await saved.json(), { files: { local: sha(png) } });
+  const stored = await (await request(path)).json();
+  assert.deepEqual(stored, { ...board, nodes: [{ ...node, image: sha(png) }], files: {} });
+  tag = saved.headers.get("etag");
+  // Saving the ref form again changes nothing in the store.
+  const plain = await request(path, "PUT", stored, { "If-Match": tag });
+  assert.equal(plain.status, 204);
+  tag = plain.headers.get("etag");
+  const missing = await request(path, "PUT", { ...stored, nodes: [{ ...node, image: "f".repeat(64) }] }, { "If-Match": tag });
+  assert.equal(missing.status, 400);
+  assert.match((await missing.json()).error, /이미지 1개/);
+  assert.deepEqual(await (await request(path)).json(), stored);
 });
