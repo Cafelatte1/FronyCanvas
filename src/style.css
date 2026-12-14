@@ -119,6 +119,12 @@ body { margin: 0; }
 .markdown > :first-child { margin-top: 0; }
 .markdown pre { overflow: auto; padding: 12px; background: var(--paper); }
 .markdown a { color: var(--accent); }
+:is(.markdown, .canvas-markdown) table { width: 100%; border-collapse: collapse; }
+:is(.markdown, .canvas-markdown) :is(th, td) {
+  border: 1px solid var(--line); padding: .3em .55em;
+  text-align: start; vertical-align: top; overflow-wrap: anywhere;
+}
+:is(.markdown, .canvas-markdown) th { background: var(--accent-light); }
 .canvas-page { position: relative; display: flex; flex-direction: column; height: 100%; background: #fff; }
 .canvas-header { flex: 0 0 auto; min-height: 46px; display: flex; align-items: center; gap: 6px; padding: 4px 12px; border-bottom: 1px solid var(--line); background: var(--panel); }
 .canvas-header h2 { min-width: 0; margin: 0; font-size: 16px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

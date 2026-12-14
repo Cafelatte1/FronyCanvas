@@ -227,6 +227,46 @@ test("standalone text and shape captions render Markdown outside editing", async
   }).toBe("**수정한 제목**\n다음 줄");
 });
 
+test("Markdown pipe tables render with readable cells in a dark canvas", async ({ page, request }, info) => {
+  const name = "Markdown tables " + info.project.name;
+  const project = await (await request.post("/api/projects", { data: { name } })).json();
+  const markdown = [
+    "## 카메라 각도", "",
+    "| 용어 | 영문 키워드 | 화면 특징 |",
+    "| --- | :---: | --- |",
+    "| **탑뷰** | Top-down view | 90도 위에서 테이블의 소품과 인물의 위치를 보여준다. |",
+    "| 쿼터뷰 | Isometric | 약 30~45도 위에서 아래로 내려다본다. |",
+  ].join("\n");
+  const board = {
+    type: "mycanvas-board", version: 1, files: {}, links: [], startSceneId: null,
+    viewport: { x: 0, y: 0, zoom: 1 },
+    items: [{ id: "angles", type: "rect", x: 75, y: 100, width: 310, height: 300, text: markdown }],
+  };
+  await request.post("/api/projects/" + project.id + "/canvases", { data: { name: "Markdown", board } });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await open(page, name, "Markdown");
+
+  const item = page.locator(".type-rect");
+  const table = item.getByRole("table");
+  await expect(table.getByRole("columnheader")).toHaveText(["용어", "영문 키워드", "화면 특징"]);
+  await expect(table.getByRole("row")).toHaveCount(3);
+  await expect(table.getByRole("columnheader").first()).toHaveCSS("background-color", "rgb(73, 54, 95)");
+  await expect(table.getByRole("cell", { name: "Top-down view" })).toHaveCSS("text-align", "center");
+  await expect(table.getByRole("cell", { name: /30~45도/ })).toBeVisible();
+  expect(await table.evaluate((element) => element.offsetWidth)).toBeLessThanOrEqual(296);
+  const longCell = table.getByRole("cell", { name: /90도 위에서/ });
+  expect(await longCell.evaluate((cell) => {
+    const range = document.createRange();
+    range.selectNodeContents(cell);
+    return range.getClientRects().length;
+  })).toBeGreaterThan(1);
+
+  await item.dblclick();
+  await expect(item.getByRole("textbox", { name: "캔버스 텍스트" })).toHaveValue(markdown);
+  await button(item, "편집 완료").click();
+  await expect(table.getByRole("row")).toHaveCount(3);
+});
+
 test("selection, panning, and zoom share the default tool", async ({ page, request }, info) => {
   const name = "Navigation " + info.project.name;
   const project = await (await request.post("/api/projects", { data: { name } })).json();
