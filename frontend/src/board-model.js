@@ -182,24 +182,3 @@ export function makeNode(fields = {}) {
 export function makeContainer(fields = {}) {
   return { id: newId(), title: "새 컨테이너", nodes: [], props: [], ...fields };
 }
-
-
-export async function readImage(file) {
-  if (!["image/png", "image/jpeg", "image/gif", "image/webp"].includes(file.type)) {
-    throw new Error("PNG, JPEG, GIF 또는 WebP 이미지를 선택하세요.");
-  }
-  if (file.size > 12 * 1024 * 1024) throw new Error("이미지 한 장은 12MB까지 추가할 수 있습니다.");
-  const dataURL = await new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result);
-    reader.onerror = () => reject(new Error("이미지 파일을 읽을 수 없습니다."));
-    reader.readAsDataURL(file);
-  });
-  await new Promise((resolve, reject) => {
-    const img = new Image();
-    img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error("이미지를 열 수 없습니다."));
-    img.src = dataURL;
-  });
-  return { id: newId(), file: { dataURL, mimeType: file.type, name: file.name.slice(0, 300) } };
-}

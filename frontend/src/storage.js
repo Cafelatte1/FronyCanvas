@@ -18,7 +18,8 @@ export async function request(path, method = "GET", data, { details = false, hea
   return details ? { data: result, etag: response.headers.get("ETag") } : result;
 }
 
-export function useCanvasSave(path, initialBoard, initialEtag) {
+// `onStored(files)` hears which inline images a save stored, as { key: id } (FCV-023).
+export function useCanvasSave(path, initialBoard, initialEtag, onStored) {
   const pending = useRef(null);
   const inFlight = useRef(null);
   const timer = useRef(null);
@@ -48,6 +49,7 @@ export function useCanvasSave(path, initialBoard, initialEtag) {
             });
             revision.current = saved.etag;
             lastSaved.current = change;
+            if (saved.data?.files) onStored?.(saved.data.files);
           }
           setError("");
         } catch (failure) {
@@ -71,7 +73,7 @@ export function useCanvasSave(path, initialBoard, initialEtag) {
       await inFlight.current;
     }
     setStatus("저장됨");
-  }, [path]);
+  }, [path, onStored]);
 
   useEffect(() => {
     function warn(event) {

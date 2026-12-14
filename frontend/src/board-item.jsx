@@ -97,7 +97,7 @@ function FlowHandles({ connectable, children }) {
 
 // A story node: an index card with its type chip, first props and Markdown body.
 export const NodeCard = memo(function NodeCard({ data, selected, isConnectable }) {
-  const { node, look, file, role, dark, editing, update, finish, pickImage, fixedWidth } = data;
+  const { node, look, src, role, dark, editing, update, finish, pickImage, fixedWidth } = data;
   const { id } = node;
   const { width, height, roughness, strokeWidth } = look;
   const connectable = isConnectable && !editing;
@@ -148,8 +148,8 @@ export const NodeCard = memo(function NodeCard({ data, selected, isConnectable }
                 <PropRows props={node.props} />
               </div>
             )}
-            {(file || editing || node.body) && <hr className="scene-divider" aria-hidden="true" />}
-            {file && <img src={file.dataURL} alt="" draggable={false} />}
+            {(src || editing || node.body) && <hr className="scene-divider" aria-hidden="true" />}
+            {src && <img src={src} alt="" draggable={false} />}
             {editing ? (
               <textarea className="node-inline-body nodrag nopan nowheel" aria-label="노드 설명 (Markdown)"
                 placeholder="노드 설명" value={node.body} maxLength={500000}
@@ -162,7 +162,7 @@ export const NodeCard = memo(function NodeCard({ data, selected, isConnectable }
         {editing && (
           <InlineActions>
             <button type="button" className="board-tool icon-tool"
-              aria-label={file ? "대표 이미지 변경" : "대표 이미지 추가"} title={file ? "대표 이미지 변경" : "대표 이미지 추가"}
+              aria-label={src ? "대표 이미지 변경" : "대표 이미지 추가"} title={src ? "대표 이미지 변경" : "대표 이미지 추가"}
               onClick={() => pickImage(id)}><BoardIcon icon="image" size={16} /></button>
             <button type="button" className="board-tool icon-tool" aria-label="편집 완료" title="편집 완료"
               onClick={finish}><BoardIcon icon="check" size={16} /></button>
@@ -202,7 +202,7 @@ export const ContainerCard = memo(function ContainerCard({ data, selected, isCon
 
 // Legacy v1 decorations: drawn, selectable, movable and deletable, never created.
 export const CanvasItem = memo(function CanvasItem({ data, selected }) {
-  const { item, file, dark, editing, update, finish } = data;
+  const { item, src, name, dark, editing, update, finish } = data;
   const { id, type, width, height, roughness, fill, strokeWidth } = item;
   const isShape = shapes.has(type);
   const visual = {
@@ -237,7 +237,7 @@ export const CanvasItem = memo(function CanvasItem({ data, selected }) {
         handleClassName="board-resize-handle" lineClassName="board-resize-edge" />
       <FlowHandles connectable={false}>
         {type === "image" ? (
-          <img className="board-image" src={file?.dataURL} alt={file?.name || "첨부 이미지"} style={visual} draggable={false} />
+          <img className="board-image" src={src ?? undefined} alt={name || "첨부 이미지"} style={visual} draggable={false} />
         ) : type === "stroke" ? (
           <svg className="board-stroke" viewBox="0 0 100 100" preserveAspectRatio="none" style={visual} aria-hidden="true">
             {item.arrowhead && <defs><marker id={`arrow-${id}`} markerWidth="8" markerHeight="7" refX="7" refY="3.5" orient="auto" markerUnits="userSpaceOnUse">

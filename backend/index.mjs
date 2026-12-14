@@ -3,6 +3,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { access, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { emptyBoard, validateBoard } from "../shared/board.mjs";
+import { externalize, inline } from "./externalize.mjs";
+import { isFileId, meta as fileMeta, patchMeta, put, read as readFileBytes } from "./file-store.mjs";
 
 const app = express();
 // MYCANVAS_* names from before the rename still work when the new name is unset.
@@ -12,6 +14,7 @@ const projects = join(dataDir, "projects");
 const port = Number(process.env.PORT ?? 5001);
 const host = setting("HOST") || "127.0.0.1";
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
+const base64 = /^[A-Za-z0-9+/]*={0,2}$/;
 const loopback = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]+)?$/i;
 
 function fail(status, message) {
@@ -211,7 +214,7 @@ app.use((req, res, next) => {
 });
 app.use("/api", (req, res, next) => {
   res.set("Cache-Control", "no-store");
-  if (["POST", "PUT"].includes(req.method) && !req.is("application/json")) {
+  if (["POST", "PUT", "PATCH"].includes(req.method) && !req.is("application/json")) {
     return res.status(415).json({ error: "JSON 요청만 허용됩니다." });
   }
   next();
@@ -239,9 +242,11 @@ app.post("/api/projects/import", async (req, res) => {
     for (const item of backup.canvases) {
       const canvas = { id: randomUUID(), name: item.name, createdAt: new Date().toISOString() };
       setArchived(canvas, item.archived);
+      // Images go into the staging project's store, so a failed restore leaves none behind.
+      const board = item.board && (await externalize(path, item.board)).board;
       await createFolder(parent, canvas.id, async (canvasPath) => {
         await writeFile(join(canvasPath, "canvas.json"), json(canvas));
-        if (item.board) await writeFile(join(canvasPath, "board.json"), json(item.board));
+        if (board) await writeFile(join(canvasPath, "board.json"), json(board));
         if (item.legacy !== undefined) await writeFile(join(canvasPath, "drawing.excalidraw"), item.legacy);
       });
     }
@@ -300,7 +305,7 @@ app.get("/api/projects/:projectId/backup", async (req, res) => {
       const canvasPath = folder(parent, canvas.id);
       const entry = { name: canvas.name, archived: isArchived(canvas) };
       try {
-        entry.board = validateBoard(await readJSON(join(canvasPath, "board.json")));
+        entry.board = await inline(path, validateBoard(await readJSON(join(canvasPath, "board.json"))));
       } catch (error) {
         if (error.code !== "ENOENT") throw error;
       }
@@ -344,7 +349,8 @@ app.post("/api/projects/:projectId/canvases", async (req, res) => {
     const canvas = { id: randomUUID(), name: title(req.body?.name), createdAt: new Date().toISOString() };
     const legacy = req.body?.legacy ?? req.body?.scene;
     const drawing = legacy === undefined ? undefined : scene(legacy);
-    const board = req.body?.board === undefined ? (drawing ? undefined : emptyBoard()) : validateBoard(req.body.board);
+    const imported = req.body?.board === undefined ? (drawing ? undefined : emptyBoard()) : validateBoard(req.body.board);
+    const board = imported && (await externalize(projectPath, imported)).board;
     await createFolder(parent, canvas.id, async (path) => {
       await writeFile(join(path, "canvas.json"), json(canvas));
       if (board) await writeFile(join(path, "board.json"), json(board));
@@ -397,15 +403,68 @@ app.put("/api/projects/:projectId/canvases/:canvasId", async (req, res) => {
   const board = validateBoard(req.body);
   const match = req.get("If-Match");
   if (!match) fail(428, "캔버스를 다시 열고 저장해 주세요.");
-  const newRevision = await withProjectLock(req.params.projectId, async () => {
+  const saved = await withProjectLock(req.params.projectId, async () => {
     const { path } = await canvasMetadata(req.params.projectId, req.params.canvasId);
     const current = await boardDocument(path);
     if (match !== revision(current)) fail(412, "다른 탭에서 캔버스가 변경되었습니다.");
-    const updated = json(board);
+    const { board: stored, files } = await externalize(folder(projects, req.params.projectId), board);
+    const updated = json(stored);
     await writeAtomic(join(path, "board.json"), updated);
-    return revision(updated);
+    return { etag: revision(updated), files };
   });
-  res.set("ETag", newRevision).sendStatus(204);
+  res.set("ETag", saved.etag);
+  // Inline images were stored: tell the client their ids, so it can drop the inline copies.
+  if (Object.keys(saved.files).length) res.json({ files: saved.files });
+  else res.sendStatus(204);
+});
+
+// Image files (FCV-023): uploads from the browser and from outside tools such as curl.
+function imageId(value) {
+  if (!isFileId(value)) fail(400, "이미지 id는 64자리 16진수(sha256)여야 합니다.");
+  return value;
+}
+
+function fileNotFound() {
+  fail(404, "이미지를 찾을 수 없습니다. 먼저 POST /api/projects/:id/files로 올리세요.");
+}
+
+app.post("/api/projects/:projectId/files", async (req, res) => {
+  const { data, mimeType, name, generation, extra } = req.body ?? {};
+  if (typeof data !== "string" || !data || !base64.test(data)) fail(400, "data에는 이미지 바이트를 base64로 넣으세요.");
+  if (typeof mimeType !== "string") fail(400, "mimeType에는 image/png, image/jpeg, image/webp 또는 image/gif를 넣으세요.");
+  const bytes = Buffer.from(data, "base64");
+  const result = await withProjectLock(req.params.projectId, async () => {
+    const { path } = await projectMetadata(req.params.projectId);
+    return put(path, bytes, mimeType, { name, generation, extra });
+  });
+  res.status(result.created ? 201 : 200).json({ id: result.id, meta: result.meta });
+});
+
+for (const [suffix, thumb] of [["", false], ["/thumb", true]]) {
+  app.get(`/api/projects/:projectId/files/:fileId${suffix}`, async (req, res) => {
+    const id = imageId(req.params.fileId);
+    const bytes = await readFileBytes(folder(projects, req.params.projectId), id, { thumb });
+    if (!bytes) fileNotFound();
+    res.set("Cache-Control", "public, max-age=31536000, immutable").type("image/webp").send(bytes);
+  });
+}
+
+app.get("/api/projects/:projectId/files/:fileId/meta", async (req, res) => {
+  const id = imageId(req.params.fileId);
+  const info = await fileMeta(folder(projects, req.params.projectId), id);
+  if (!info) fileNotFound();
+  res.json(info);
+});
+
+app.patch("/api/projects/:projectId/files/:fileId/meta", async (req, res) => {
+  const id = imageId(req.params.fileId);
+  const { generation, extra } = req.body ?? {};
+  const info = await withProjectLock(req.params.projectId, async () => {
+    const { path } = await projectMetadata(req.params.projectId);
+    return patchMeta(path, id, { generation, extra });
+  });
+  if (!info) fileNotFound();
+  res.json(info);
 });
 
 app.use("/api", (_req, res) => res.status(404).json({ error: "요청을 찾을 수 없습니다." }));

@@ -68,6 +68,25 @@ export function usedFiles(board) {
   return Object.fromEntries(Object.entries(board.files).filter(([fileId]) => used.has(fileId)));
 }
 
+// Every image ref of a v2 board: node `image` and decoration `fileId`.
+export function imageRefs(board) {
+  return [...new Set([
+    ...board.nodes.map((node) => node.image),
+    ...board.decorations.map((decoration) => decoration.fileId),
+  ].filter((ref) => ref !== undefined))];
+}
+
+// Rewrites image refs by `mapping` (inline file key -> store id) and drops the mapped inline files (FCV-023).
+export function withFileRefs(board, mapping) {
+  const mapped = (value) => value !== undefined && Object.hasOwn(mapping, value);
+  return {
+    ...board,
+    nodes: board.nodes.map((node) => mapped(node.image) ? { ...node, image: mapping[node.image] } : node),
+    decorations: board.decorations.map((item) => mapped(item.fileId) ? { ...item, fileId: mapping[item.fileId] } : item),
+    files: Object.fromEntries(Object.entries(board.files).filter(([key]) => !Object.hasOwn(mapping, key))),
+  };
+}
+
 export function removeElements(board, ids) {
   const removed = new Set(ids);
   const layout = { ...board.layout };

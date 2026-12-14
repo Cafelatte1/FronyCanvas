@@ -9,13 +9,14 @@ import {
 } from "./board-clipboard.js";
 import { downloadBoard } from "./board-export.js";
 import {
-  addEdge, childOffsets, containerPadding, defaultNodeHeight, groupNodes, moveEdge, placeInContainer,
-  releaseFromContainer, removeElements, setEnd, setStart,
+  addEdge, childOffsets, containerPadding, defaultNodeHeight, groupNodes, imageRefs, moveEdge, placeInContainer,
+  releaseFromContainer, removeElements, setEnd, setStart, withFileRefs,
 } from "../../shared/board-graph.js";
 import {
   containerOf, containerSize, containerWidth, defaultLinkColor, elementFrame, insertNode, makeContainer, makeNode,
-  nodeKind, nodeSize, readImage, safeColor, updateElement, withUsedFiles,
+  nodeKind, nodeSize, safeColor, updateElement, withUsedFiles,
 } from "./board-model.js";
+import { imageSrc, inlineCached, inlineImages, uploadImage, warmImages } from "./image-files.js";
 import { colorsFor } from "./palette.js";
 import { BoardInspector, StoryPreview } from "./board-inspector.jsx";
 import { useCanvasSave } from "./storage.js";
@@ -106,7 +107,13 @@ function useBoardDocument(initial, save) {
     apply({ ...entry, viewport: current.current.viewport });
   }
 
-  return { board, current, edit, history, canUndo: past.current.length > 0, canRedo: future.current.length > 0 };
+  // Swaps in a form of the same document (stored image refs for inline copies): no history, no save.
+  const replace = useCallback((transform) => {
+    current.current = transform(current.current);
+    setBoard(current.current);
+  }, []);
+
+  return { board, current, edit, history, replace, canUndo: past.current.length > 0, canRedo: future.current.length > 0 };
 }
 
 export function BoardEditor(props) {
@@ -186,9 +193,12 @@ function ComponentMenu({ position, actions, close }) {
   );
 }
 
-function BoardWorkspace({ active, busy, path, register, inspectorTarget, toolbarTarget, showInspector, hideInspector, colorMode, saveCopy }) {
-  const save = useCanvasSave(path, active.board, active.etag);
-  const { board, current, edit, history, canUndo, canRedo } = useBoardDocument(active.board, save.onChange);
+function BoardWorkspace({ active, busy, path, projectPath, register, inspectorTarget, toolbarTarget, showInspector, hideInspector, colorMode, saveCopy }) {
+  // A save that stored inline images answers with their ids; the editor then drops the inline copies.
+  const stored = useRef(null);
+  const save = useCanvasSave(path, active.board, active.etag, useCallback((files) => stored.current?.(files), []));
+  const { board, current, edit, history, replace, canUndo, canRedo } = useBoardDocument(active.board, save.onChange);
+  stored.current = (files) => replace((document) => withFileRefs(document, files));
   const flow = useReactFlow();
   const [selection, setSelection] = useState(emptySelection);
   const [editingId, setEditingId] = useState(null);
@@ -237,7 +247,10 @@ function BoardWorkspace({ active, busy, path, register, inspectorTarget, toolbar
         position: { x: item.x, y: item.y }, width: item.width, height: item.height,
         selected: selection.items.includes(item.id), draggable: !editing,
         ariaLabel: item.name || item.text || decorationNames[item.type],
-        data: { kind: "decoration", item, file: board.files[item.fileId], dark, editing, update, finish: finishEditing },
+        data: {
+          kind: "decoration", item, src: imageSrc(board, projectPath, item.fileId), name: board.files[item.fileId]?.name,
+          dark, editing, update, finish: finishEditing,
+        },
       };
     });
     const containers = board.containers.map((container) => {
@@ -272,14 +285,21 @@ function BoardWorkspace({ active, busy, path, register, inspectorTarget, toolbar
         selected: selection.items.includes(node.id), draggable: !editing,
         ariaLabel: node.title || "노드",
         data: {
-          kind: "node", node, look: { ...layout, width: at.width, height: at.height }, file: board.files[node.image],
+          kind: "node", node, look: { ...layout, width: at.width, height: at.height },
+          src: imageSrc(board, projectPath, node.image, { thumb: true }),
           role: nodeKind(board, node.id), dark, editing, update, finish: finishEditing, pickImage,
           fixedWidth: parent ? base.width : undefined,
         },
       };
     });
     return [...decorations, ...containers, ...cards];
-  }, [board, live, selection.items, colorMode, editingId, update, finishEditing, pickImage]);
+  }, [board, live, selection.items, colorMode, editingId, update, finishEditing, pickImage, projectPath]);
+
+  // Fetch the selection's stored images ahead, so a copy can put them inline at once.
+  useEffect(() => {
+    const fragment = selectedComponents(current.current, selection.items);
+    if (fragment) warmImages(projectPath, imageRefs(fragment)).catch(() => {});
+  }, [selection.items, projectPath, current]);
 
   const edges = useMemo(() => {
     const colors = colorsFor(colorMode);
@@ -380,9 +400,11 @@ function BoardWorkspace({ active, busy, path, register, inspectorTarget, toolbar
     insertCopy(components, { x: position.x - origin.x, y: position.y - origin.y });
   }
 
-  function copyFromMenu() {
+  async function copyFromMenu() {
     const components = selectedComponents(current.current, selection.items);
-    if (components) void copyToClipboard(components);
+    if (!components) return;
+    await warmImages(projectPath, imageRefs(components)).catch(() => {});
+    void copyToClipboard(inlineCached(components, projectPath));
   }
 
   async function pasteFromMenu(position) {
@@ -476,7 +498,7 @@ function BoardWorkspace({ active, busy, path, register, inspectorTarget, toolbar
       if (!handlesComponents(event) || window.getSelection()?.toString()) return;
       const components = selectedComponents(current.current, selection.items);
       if (!components) return;
-      event.clipboardData.setData("text/plain", clipboardText(components));
+      event.clipboardData.setData("text/plain", clipboardText(inlineCached(components, projectPath)));
       event.preventDefault();
     }
 
@@ -627,17 +649,16 @@ function BoardWorkspace({ active, busy, path, register, inspectorTarget, toolbar
     if (!file) return;
     setProblem("");
     try {
-      const image = await readImage(file);
+      const id = await uploadImage(projectPath, file);
       if (!mounted.current) return;
-      const withFile = (document) => ({ ...document, files: { ...document.files, [image.id]: image.file } });
       if (!target) {
-        addNode(makeNode({ image: image.id }), flow.screenToFlowPosition(at), withFile);
+        addNode(makeNode({ image: id }), flow.screenToFlowPosition(at));
         return;
       }
       edit((document) => {
         const kind = kindOf(document, target);
         if (kind !== "node" && kind !== "decoration") return document;
-        return withUsedFiles(updateElement(withFile(document), target, kind === "node" ? { image: image.id } : { fileId: image.id }));
+        return withUsedFiles(updateElement(document, target, kind === "node" ? { image: id } : { fileId: id }));
       });
     } catch (error) { if (mounted.current) setProblem(error.message); }
   }
@@ -645,7 +666,7 @@ function BoardWorkspace({ active, busy, path, register, inspectorTarget, toolbar
   async function exportAs(format) {
     setExportMenu(false);
     setProblem("");
-    try { await downloadBoard(current.current, active.name, format); }
+    try { await downloadBoard(await inlineImages(current.current, projectPath), active.name, format); }
     catch (error) { setProblem(error.message); }
   }
 
@@ -797,7 +818,7 @@ function BoardWorkspace({ active, busy, path, register, inspectorTarget, toolbar
       )}
 
       {preview && (
-        <StoryPreview board={board} nodeId={preview.nodeId} history={preview.history}
+        <StoryPreview board={board} projectPath={projectPath} nodeId={preview.nodeId} history={preview.history}
           choose={(id) => setPreview((previous) => ({ ...previous, nodeId: id, history: [...previous.history, previous.nodeId] }))}
           previous={() => setPreview((currentPreview) => ({
             ...currentPreview,
