@@ -26,7 +26,7 @@ The app is an early beta. It is intended for a single person running it locally.
 
 ## Make a board
 
-Create a project and add a canvas. Right-click an empty area and choose **장면 만들기** to add a scene card there; an empty canvas also shows a **장면 만들기** button. Drag from a card's right handle to another card to connect them, or drop the connection on an empty area to create the next card. To give a card an image, drop an image file onto it or use the image button while editing the card; dropping an image on an empty area creates a new card with that image. Select **스토리 재생** to follow the story from its starting scene. Text, shapes, images, pen strokes, and annotation links in older boards or Excalidraw imports still open and can be edited, moved, copied, and deleted, but new ones cannot be created.
+Create a project and add a canvas. Right-click an empty area and choose **노드 만들기** to add a node there, or **컨테이너 만들기** to add a container; an empty canvas also shows a **노드 만들기** button. Drag nodes into a container to stack them in order, or select several and choose **컨테이너로 묶기**. Drag from a handle to another node or container to connect them. Nodes, containers and connections each take a title, a type and key-value properties in the inspector, and a node can be marked 시작 노드 or 끝 노드. To give a node an image, drop an image file onto it; to collect and compare candidates, choose **이미지 고르기** from its menu (see below). Text, shapes, images, pen strokes, and annotation links in older boards or Excalidraw imports still open and can be edited, moved, copied, and deleted, but new ones cannot be created.
 
 Double-click a card to edit its title and body on the canvas. Open the Component tab in the left sidebar for its independent name, font, size, alignment, and colors. The Project and Component tabs share one row with the sidebar toggle. Right-click a component for actions, or use Backspace when focus is outside an editor. The settings button beside the canvas title offers system, light, and dark themes.
 
@@ -43,6 +43,38 @@ Canvas exports include PNG, SVG, and the editable `.fronycanvas.json` format. Ex
 FronyCanvas was previously named MyCanvas. Boards, project backups, and `.mycanvas.json` files from that version still open, and `MYCANVAS_*` environment variables are still read when the matching `FRONYCANVAS_*` variable is unset.
 
 Ordinary board requests are limited to 48 MiB and project backup imports to 96 MiB. Very large images or projects may need smaller files. Use the project's export and backup features before moving to a different computer or removing application data.
+
+## 이미지 후보 넣기 (API)
+
+Each scene card can collect image candidates: up to 20 **Retrieval** images, up to 2 of them picked (찜), and up to 5 **Refine** images per pick. Choose **이미지 고르기** from a card's menu (or double-click its image) to compare them and pick the **최종** image, which becomes the card's image. FronyCanvas makes no images itself; outside tools add them over the local API. `<p>` and `<c>` are the project and canvas ids from the app's URLs or from `GET /api/projects`, and `<node>` is the card's id in the saved board.
+
+Upload an image and add it to Retrieval in one call, with what made it in `generation` (known keys only: `model`, `provider`, `tool`, `toolVersion`, `createdAt`, `prompt`, `negativePrompt`, `seed`, `size`, `quality`, `style`, `upscale`, `references`) and anything else in `extra`:
+
+```sh
+curl -X POST http://127.0.0.1:5000/api/projects/<p>/canvases/<c>/images/<node>/retrieval \
+  -H 'Content-Type: application/json' \
+  -d '{"data": "iVBORw0KGgo...", "mimeType": "image/png", "name": "cabin-01.png",
+       "generation": {"model": "gpt-image-1", "provider": "OpenAI", "tool": "Codex CLI", "toolVersion": "0.171.0",
+                      "createdAt": "2026-12-14T09:30:00Z", "prompt": "눈 덮인 산장, 창가의 불빛", "seed": 48213,
+                      "size": "1536x1024", "quality": "high", "style": "watercolor"},
+       "extra": {"batch": 1}}'
+```
+
+`data` is the image file as base64 (PNG, JPEG, WebP or GIF, up to 32 MiB). An image already in the project can be added by id instead: `-d '{"file": "<sha256>"}'`. Every call answers `{ "set": …, "meta": { "<sha256>": … } }`.
+
+Pick a Retrieval image, then add a refined version of it:
+
+```sh
+curl -X PUT http://127.0.0.1:5000/api/projects/<p>/canvases/<c>/images/<node>/retrieval/<sha256>/picked \
+  -H 'Content-Type: application/json' -d '{"picked": true}'
+
+curl -X POST http://127.0.0.1:5000/api/projects/<p>/canvases/<c>/images/<node>/refine/<picked sha256> \
+  -H 'Content-Type: application/json' \
+  -d '{"data": "iVBORw0KGgo...", "mimeType": "image/png",
+       "generation": {"model": "gpt-image-1", "upscale": 2, "references": ["<picked sha256>"]}}'
+```
+
+`GET …/images/<node>` reads the set, `DELETE …/retrieval/<sha256>` and `DELETE …/refine/<parent>/<sha256>` take an image out of it (the stored file stays). An error answers `{ "code": …, "message": … }`: `retrieval_full`, `picks_full`, `refine_full`, `not_picked`, `has_refines` (take the Refine images out first), `duplicate`, `unknown_file`, `file_not_found` or `node_not_found` (save the canvas first).
 
 ## Develop and test
 

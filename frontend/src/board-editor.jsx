@@ -19,7 +19,8 @@ import {
 import { imageSrc, inlineCached, inlineImages, uploadImage, warmImages } from "./image-files.js";
 import { colorsFor } from "./palette.js";
 import { BoardInspector, StoryPreview } from "./board-inspector.jsx";
-import { useCanvasSave } from "./storage.js";
+import { request, useCanvasSave } from "./storage.js";
+import { ImageCuration, imageStatus } from "./image-curation.jsx";
 import { CanvasItem, ContainerCard, NodeCard, isTextDecoration } from "./board-item.jsx";
 import "./board.css";
 
@@ -175,6 +176,7 @@ function ComponentMenu({ position, actions, close }) {
       onKeyDown={navigate} onContextMenu={(event) => event.preventDefault()}>
       {target ? <>
         {target.kind !== "container" && item("내용 편집", actions.edit)}
+        {target.kind === "node" && item("이미지 고르기", actions.images)}
         {item("컴포넌트 설정", actions.settings)}
         {item("복사", actions.copy, { kbd: "⌘/Ctrl+C" })}
         {item("붙여넣기", actions.paste, { kbd: "⌘/Ctrl+V" })}
@@ -207,6 +209,9 @@ function BoardWorkspace({ active, busy, path, projectPath, register, inspectorTa
   const [problem, setProblem] = useState("");
   const [exportMenu, setExportMenu] = useState(false);
   const [componentMenu, setComponentMenu] = useState(null);
+  // Image candidates (FCV-024): the node whose view is open, and every node's set for the card line.
+  const [curation, setCuration] = useState(null);
+  const [imageSets, setImageSets] = useState({});
   const closeComponentMenu = useCallback(() => setComponentMenu(null), []);
   const surface = useRef(null);
   const pointer = useRef(null);
@@ -223,6 +228,18 @@ function BoardWorkspace({ active, busy, path, projectPath, register, inspectorTa
   const update = useCallback((id, patch) => {
     edit((document) => updateElement(document, id, patch));
   }, [edit]);
+  // The view reads the stored board, so a node made a moment ago is saved first.
+  const openImages = useCallback((id) => {
+    setEditingId(null);
+    setComponentMenu(null);
+    save.flush().catch(() => {}).finally(() => { if (mounted.current) setCuration(id); });
+  }, [save.flush]);
+
+  useEffect(() => {
+    let live = true;
+    request(`${path}/images`).then(({ sets }) => { if (live) setImageSets(sets); }).catch(() => {});
+    return () => { live = false; };
+  }, [path]);
 
   useLayoutEffect(() => {
     register(save.flush);
@@ -287,13 +304,13 @@ function BoardWorkspace({ active, busy, path, projectPath, register, inspectorTa
         data: {
           kind: "node", node, look: { ...layout, width: at.width, height: at.height },
           src: imageSrc(board, projectPath, node.image, { thumb: true }),
-          role: nodeKind(board, node.id), dark, editing, update, finish: finishEditing, pickImage,
-          fixedWidth: parent ? base.width : undefined,
+          role: nodeKind(board, node.id), dark, editing, update, finish: finishEditing, pickImage, openImages,
+          imageStatus: imageStatus(imageSets[node.id]), fixedWidth: parent ? base.width : undefined,
         },
       };
     });
     return [...decorations, ...containers, ...cards];
-  }, [board, live, selection.items, colorMode, editingId, update, finishEditing, pickImage, projectPath]);
+  }, [board, live, selection.items, colorMode, editingId, update, finishEditing, pickImage, openImages, imageSets, projectPath]);
 
   // Fetch the selection's stored images ahead, so a copy can put them inline at once.
   useEffect(() => {
@@ -458,7 +475,8 @@ function BoardWorkspace({ active, busy, path, projectPath, register, inspectorTa
 
   useEffect(() => {
     function keyboard(event) {
-      if (busy || event.isComposing || (!preview && event.target.closest?.("dialog,[role=dialog]"))) return;
+      // The image view handles its own keys; with it open nothing reaches the canvas behind.
+      if (busy || curation || event.isComposing || (!preview && event.target.closest?.("dialog,[role=dialog]"))) return;
       if (event.key === "Escape") {
         if (preview) setPreview(null);
         else if (componentMenu) closeComponentMenu();
@@ -490,7 +508,7 @@ function BoardWorkspace({ active, busy, path, projectPath, register, inspectorTa
 
   useEffect(() => {
     function handlesComponents(event) {
-      return !event.defaultPrevented && !busy && !preview && event.clipboardData &&
+      return !event.defaultPrevented && !busy && !preview && !curation && event.clipboardData &&
         !event.target.closest?.("input,textarea,select,[contenteditable],[role=dialog]");
     }
 
@@ -680,6 +698,7 @@ function BoardWorkspace({ active, busy, path, projectPath, register, inspectorTa
   const empty = !board.nodes.length && !board.containers.length && !board.decorations.length;
   const menuActions = componentMenu && (componentMenu.target ? {
     edit: () => editContent(componentMenu.target.id),
+    images: () => openImages(componentMenu.target.id),
     settings: () => openSettings(componentMenu.target.id),
     copy: copyFromMenu,
     paste: () => pasteFromMenu(componentMenu),
@@ -748,7 +767,10 @@ function BoardWorkspace({ active, busy, path, projectPath, register, inspectorTa
           onNodeDragStart={startDrag} onNodeDragStop={finishDrag}
           onConnect={connect} onConnectEnd={connectEnd}
           isValidConnection={({ source, target }) => addEdge(current.current, { from: source, to: target }) !== current.current}
-          onNodeDoubleClick={(_event, node) => editContent(node.id)}
+          onNodeDoubleClick={(event, node) => {
+            if (node.data.kind === "node" && event.target.closest?.(".scene-card img, .scene-image-status")) openImages(node.id);
+            else editContent(node.id);
+          }}
           onNodeClick={(event, node) => {
             if (node.id === editingId) return;
             event.currentTarget.focus({ preventScroll: true });
@@ -816,6 +838,17 @@ function BoardWorkspace({ active, busy, path, projectPath, register, inspectorTa
         </div>,
         inspectorTarget,
       )}
+
+      {curation && board.nodes.some((node) => node.id === curation) && (() => {
+        const node = board.nodes.find((item) => item.id === curation);
+        return (
+          <ImageCuration path={path} projectPath={projectPath} node={node}
+            finalSrc={imageSrc(board, projectPath, node.image)}
+            choose={(id) => edit((document) => withUsedFiles(updateElement(document, node.id, { image: id })))}
+            onSet={(set) => setImageSets((previous) => ({ ...previous, [node.id]: set }))}
+            close={() => setCuration(null)} />
+        );
+      })()}
 
       {preview && (
         <StoryPreview board={board} projectPath={projectPath} nodeId={preview.nodeId} history={preview.history}

@@ -97,7 +97,7 @@ function FlowHandles({ connectable, children }) {
 
 // A story node: an index card with its type chip, first props and Markdown body.
 export const NodeCard = memo(function NodeCard({ data, selected, isConnectable }) {
-  const { node, look, src, role, dark, editing, update, finish, pickImage, fixedWidth } = data;
+  const { node, look, src, role, dark, editing, update, finish, pickImage, openImages, imageStatus, fixedWidth } = data;
   const { id } = node;
   const { width, height, roughness, strokeWidth } = look;
   const connectable = isConnectable && !editing;
@@ -148,8 +148,9 @@ export const NodeCard = memo(function NodeCard({ data, selected, isConnectable }
                 <PropRows props={node.props} />
               </div>
             )}
-            {(src || editing || node.body) && <hr className="scene-divider" aria-hidden="true" />}
+            {(src || imageStatus || editing || node.body) && <hr className="scene-divider" aria-hidden="true" />}
             {src && <img src={src} alt="" draggable={false} />}
+            {imageStatus && <p className="scene-image-status" title="두 번 클릭해 이미지 고르기">{imageStatus}</p>}
             {editing ? (
               <textarea className="node-inline-body nodrag nopan nowheel" aria-label="노드 설명 (Markdown)"
                 placeholder="노드 설명" value={node.body} maxLength={500000}
@@ -164,6 +165,8 @@ export const NodeCard = memo(function NodeCard({ data, selected, isConnectable }
             <button type="button" className="board-tool icon-tool"
               aria-label={src ? "대표 이미지 변경" : "대표 이미지 추가"} title={src ? "대표 이미지 변경" : "대표 이미지 추가"}
               onClick={() => pickImage(id)}><BoardIcon icon="image" size={16} /></button>
+            <button type="button" className="board-tool icon-tool" aria-label="이미지 고르기" title="이미지 고르기"
+              onClick={() => openImages(id)}><BoardIcon icon="images" size={16} /></button>
             <button type="button" className="board-tool icon-tool" aria-label="편집 완료" title="편집 완료"
               onClick={finish}><BoardIcon icon="check" size={16} /></button>
           </InlineActions>

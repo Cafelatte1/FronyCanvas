@@ -65,13 +65,16 @@ export async function inlineImages(board, projectPath) {
   return inlined;
 }
 
-// Uploads a picked or dropped image file and returns its id in the store.
-export async function uploadImage(projectPath, file) {
+// The upload body of POST /files (and of the image candidate adds) for a picked or dropped file.
+export async function uploadBody(file) {
   if (!imageTypes.includes(file.type)) throw new Error("PNG, JPEG, GIF 또는 WebP 이미지를 선택하세요.");
   if (file.size > maxBytes) throw new Error("이미지 한 장은 32MB까지 추가할 수 있습니다.");
   const dataURL = await readAsDataURL(file);
-  const { id } = await request(`${projectPath}/files`, "POST", {
-    data: dataURL.slice(dataURL.indexOf(",") + 1), mimeType: file.type, name: file.name.slice(0, 300),
-  });
+  return { data: dataURL.slice(dataURL.indexOf(",") + 1), mimeType: file.type, name: file.name.slice(0, 300) };
+}
+
+// Uploads a picked or dropped image file and returns its id in the store.
+export async function uploadImage(projectPath, file) {
+  const { id } = await request(`${projectPath}/files`, "POST", await uploadBody(file));
   return id;
 }

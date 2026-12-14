@@ -1,12 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { crc32, deflateSync } from "node:zlib";
 import sharp from "sharp";
 import { has, imageSize, list, meta, patchMeta, put, read, unused } from "../backend/file-store.mjs";
+import { readSet, updateSet } from "../backend/image-sets.mjs";
+import { addRefine, addRetrieval, emptySet, setPicked } from "../shared/image-set.mjs";
 
 // Header-only fixtures for the header reader. Non-square, so a width/height swap fails. Sizes checked outside this parser: `file` for PNG,
 // JPEG, VP8 and GIF; `sips` and `ffprobe` for VP8L. For VP8X, `sips` read 300x200 from this exact file,
@@ -255,6 +257,33 @@ test("unused lists the files that no board's nodes or decorations refer to", () 
   assert.deepEqual((await unused(dir, [boards[0]])).toSorted(), [decoration, orphan].toSorted());
   assert.equal((await unused(dir, [])).length, 3);
   assert.equal((await list(dir)).length, 3);
+}));
+
+test("unused counts the files in image candidate sidecars, which outlive their node", () => withProject(async (dir) => {
+  const [kept, refined, orphan] = await Promise.all([[5, 5], [6, 5], [7, 5]].map(async ([w, h]) =>
+    (await put(dir, await encoded["image/png"](w, h), "image/png")).id));
+  const canvas = join(dir, "canvases", "c1");
+  await mkdir(canvas, { recursive: true });
+  await updateSet(canvas, "gone-node", (set) => addRefine(setPicked(addRetrieval(set, kept), kept, true), kept, refined));
+  // The node is no longer on any board; its sidecar still holds both files.
+  assert.deepEqual(await unused(dir, []), [orphan]);
+}));
+
+test("updateSet runs one change at a time per sidecar, so parallel adds stop at the limit", () => withProject(async (dir) => {
+  const canvas = join(dir, "canvases", "c1");
+  await mkdir(canvas, { recursive: true });
+  const id = (n) => n.toString(16).padStart(64, "0");
+  const results = await Promise.allSettled(Array.from({ length: 25 }, (_, n) =>
+    updateSet(canvas, "node", async (set) => {
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      return addRetrieval(set, id(n + 1));
+    })));
+  assert.equal(results.filter((result) => result.status === "fulfilled").length, 20);
+  assert.ok(results.filter((result) => result.status === "rejected").every((result) => result.reason.code === "retrieval_full"));
+  assert.equal((await readSet(canvas, "node")).retrieval.length, 20);
+  assert.deepEqual(await readSet(canvas, "other"), emptySet("other"));
+  assert.deepEqual((await readdir(join(canvas, "images"))).toSorted(), ["node.json"]);
+  await assert.rejects(readSet(canvas, "../escape"), (error) => error.status === 404);
 }));
 
 test("size check: a 1024×1024 PNG of noise and of a smooth gradient, before and after conversion", (t) => withProject(async (dir) => {
