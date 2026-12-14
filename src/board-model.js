@@ -1,3 +1,4 @@
+import { newId } from "./board-graph.js";
 import { colorsFor } from "./palette.js";
 
 export const itemSize = {
@@ -31,7 +32,7 @@ export function plainMarkdown(markdown) {
 export function makeItem(type, position, fields = {}) {
   const [width, height] = itemSize[type];
   return {
-    id: crypto.randomUUID(),
+    id: newId(),
     type,
     ...position,
     width,
@@ -92,5 +93,5 @@ export async function readImage(file) {
     img.onerror = () => reject(new Error("이미지를 열 수 없습니다."));
     img.src = dataURL;
   });
-  return { id: crypto.randomUUID(), file: { dataURL, mimeType: file.type, name: file.name.slice(0, 300) } };
+  return { id: newId(), file: { dataURL, mimeType: file.type, name: file.name.slice(0, 300) } };
 }

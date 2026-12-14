@@ -1,0 +1,100 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, relative, sep } from "node:path";
+import { migrateBoard, validateBoardV2 } from "../server/board.mjs";
+import { exampleProject } from "../src/project-files.js";
+
+const v1 = exampleProject.canvases[0].board;
+const v2 = migrateBoard({ ...v1, startSceneId: "read" });
+const json = (value) => JSON.stringify(value, null, 2) + "\n";
+
+async function dataDir() {
+  const root = await mkdtemp(join(tmpdir(), "fronycanvas-migrate-"));
+  const files = {
+    "projects/p1/project.json": json({ id: "p1", name: "프로젝트" }),
+    "projects/p1/description.md": "# 설명\n",
+    "projects/p1/canvases/old/canvas.json": json({ id: "old", name: "v1" }),
+    "projects/p1/canvases/old/board.json": json(v1),
+    "projects/p1/canvases/new/canvas.json": json({ id: "new", name: "v2" }),
+    // Compact on purpose: a v2 board must keep its exact bytes.
+    "projects/p1/canvases/new/board.json": JSON.stringify(v2),
+    // p0 sorts first, so the v1 board in p1 proves a failure does not stop the run.
+    "projects/p0/project.json": json({ id: "p0", name: "둘" }),
+    "projects/p0/canvases/bad/canvas.json": json({ id: "bad", name: "broken" }),
+    "projects/p0/canvases/bad/board.json": json({ ...v1, startSceneId: "box" }),
+    "projects/p0/canvases/legacy/canvas.json": json({ id: "legacy", name: "excalidraw" }),
+    "projects/p0/canvases/legacy/drawing.excalidraw": json({ type: "excalidraw", elements: [] }),
+  };
+  for (const [path, text] of Object.entries(files)) {
+    await mkdir(join(root, path, ".."), { recursive: true });
+    await writeFile(join(root, path), text);
+  }
+  return { root, files };
+}
+
+async function snapshot(root) {
+  const entries = await readdir(root, { recursive: true, withFileTypes: true });
+  const files = {};
+  for (const entry of entries.filter((item) => item.isFile())) {
+    const path = join(entry.parentPath, entry.name);
+    files[relative(root, path).split(sep).join("/")] = await readFile(path, "utf8");
+  }
+  return files;
+}
+
+const run = (...args) => spawnSync(process.execPath, ["server/migrate-data.mjs", ...args], { encoding: "utf8" });
+
+test("migrate-data rewrites v1 boards only, skips failures and leaves every other file alone", async () => {
+  const { root, files } = await dataDir();
+  try {
+    const result = run(root);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stdout, /projects\/p1\/canvases\/old\/board\.json: v1 items=5 links=2 -> v2 nodes=3 edges=2/);
+    assert.match(result.stdout, /projects\/p1\/canvases\/new\/board\.json: already v2/);
+    assert.match(result.stderr, /projects\/p0\/canvases\/bad\/board\.json: FAILED/);
+    const after = await snapshot(root);
+    assert.deepEqual(Object.keys(after).sort(), Object.keys(files).sort());
+    for (const [path, text] of Object.entries(files)) {
+      if (path !== "projects/p1/canvases/old/board.json") assert.equal(after[path], text, path);
+    }
+    const migrated = JSON.parse(after["projects/p1/canvases/old/board.json"]);
+    assert.deepEqual(migrated, migrateBoard(v1));
+    validateBoardV2(migrated);
+    assert.equal(after["projects/p1/canvases/old/board.json"], json(migrated));
+
+    const again = run(root);
+    assert.match(again.stdout, /old\/board\.json: already v2/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("migrate-data --dry-run reports but writes nothing", async () => {
+  const { root, files } = await dataDir();
+  try {
+    const result = run(root, "--dry-run");
+    assert.notEqual(result.status, 0);
+    assert.match(result.stdout, /old\/board\.json: v1 .* \(dry run, not written\)/);
+    assert.deepEqual(await snapshot(root), files);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("migrate-data exits 0 when every board migrates and refuses bad arguments or a missing data directory", async () => {
+  const { root } = await dataDir();
+  try {
+    await rm(join(root, "projects/p0"), { recursive: true });
+    assert.equal(run(root).status, 0);
+    assert.equal(run().status, 2);
+    assert.equal(run(root, "--dryrun").status, 2);
+    assert.equal(run("--dryrun", root).status, 2);
+    assert.equal(run(root, root).status, 2);
+    assert.notEqual(run(join(root, "missing")).status, 0);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

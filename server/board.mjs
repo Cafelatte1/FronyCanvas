@@ -37,6 +37,40 @@ function validateFiles(files) {
   }
 }
 
+// The v1 rules for one canvas item; v2 reuses them for legacy decorations.
+function validateItem(item, files) {
+  if (
+    !record(item) || !id(item.id) || !itemTypes.has(item.type) ||
+    !number(item.x, -10_000_000, 10_000_000) ||
+    !number(item.y, -10_000_000, 10_000_000) ||
+    !number(item.width, 0, 10_000_000) ||
+    !number(item.height, 0, 10_000_000) ||
+    (item.angle !== undefined && !number(item.angle, -360_000, 360_000)) ||
+    !optionalString(item.name, 120) ||
+    (item.fontFamily !== undefined && !["handwritten", "sans", "mono"].includes(item.fontFamily)) ||
+    (item.textAlign !== undefined && !["left", "center", "right"].includes(item.textAlign)) ||
+    !optionalString(item.text, 500_000) || !optionalString(item.title, 500) ||
+    !optionalString(item.markdown, 500_000) ||
+    !optionalString(item.stroke, 100) || !optionalString(item.fill, 100) ||
+    !optionalString(item.color, 100) ||
+    (item.fontSize !== undefined && !number(item.fontSize, 1, 10_000)) ||
+    (item.strokeWidth !== undefined && !number(item.strokeWidth, 0, 1000)) ||
+    (item.roughness !== undefined && !number(item.roughness, 0, 2)) ||
+    (item.arrowhead !== undefined && typeof item.arrowhead !== "boolean") ||
+    (item.fileId !== undefined && (!id(item.fileId) || !Object.hasOwn(files, item.fileId)))
+  ) invalid();
+  if (item.type === "image" && !id(item.fileId)) invalid();
+  if (item.points !== undefined) {
+    if (
+      !Array.isArray(item.points) || item.points.length > 50_000 ||
+      item.points.some((point) =>
+        !Array.isArray(point) || point.length !== 2 ||
+        !number(point[0], -10_000_000, 10_000_000) ||
+        !number(point[1], -10_000_000, 10_000_000))
+    ) invalid();
+  }
+}
+
 export function emptyBoard() {
   return {
     type: boardType,
@@ -63,36 +97,8 @@ export function validateBoard(board) {
   validateFiles(board.files);
   const items = new Map();
   for (const item of board.items) {
-    if (
-      !record(item) || !id(item.id) || items.has(item.id) || !itemTypes.has(item.type) ||
-      !number(item.x, -10_000_000, 10_000_000) ||
-      !number(item.y, -10_000_000, 10_000_000) ||
-      !number(item.width, 0, 10_000_000) ||
-      !number(item.height, 0, 10_000_000) ||
-      (item.angle !== undefined && !number(item.angle, -360_000, 360_000)) ||
-      !optionalString(item.name, 120) ||
-      (item.fontFamily !== undefined && !["handwritten", "sans", "mono"].includes(item.fontFamily)) ||
-      (item.textAlign !== undefined && !["left", "center", "right"].includes(item.textAlign)) ||
-      !optionalString(item.text, 500_000) || !optionalString(item.title, 500) ||
-      !optionalString(item.markdown, 500_000) ||
-      !optionalString(item.stroke, 100) || !optionalString(item.fill, 100) ||
-      !optionalString(item.color, 100) ||
-      (item.fontSize !== undefined && !number(item.fontSize, 1, 10_000)) ||
-      (item.strokeWidth !== undefined && !number(item.strokeWidth, 0, 1000)) ||
-      (item.roughness !== undefined && !number(item.roughness, 0, 2)) ||
-      (item.arrowhead !== undefined && typeof item.arrowhead !== "boolean") ||
-      (item.fileId !== undefined && (!id(item.fileId) || !Object.hasOwn(board.files, item.fileId)))
-    ) invalid();
-    if (item.type === "image" && !id(item.fileId)) invalid();
-    if (item.points !== undefined) {
-      if (
-        !Array.isArray(item.points) || item.points.length > 50_000 ||
-        item.points.some((point) =>
-          !Array.isArray(point) || point.length !== 2 ||
-          !number(point[0], -10_000_000, 10_000_000) ||
-          !number(point[1], -10_000_000, 10_000_000))
-      ) invalid();
-    }
+    if (!record(item) || items.has(item.id)) invalid();
+    validateItem(item, board.files);
     items.set(item.id, item);
   }
 
@@ -112,4 +118,194 @@ export function validateBoard(board) {
     linkIds.add(link.id);
   }
   return { ...board, type: boardType };
+}
+
+// Board format v2 (FCV-017): not wired into the app yet.
+const nodeLayoutFields = new Set([
+  "x", "y", "width", "height", "fill", "stroke", "color", "fontSize", "fontFamily", "textAlign", "roughness", "strokeWidth", "angle",
+]);
+const containerLayoutFields = new Set(["x", "y", "width", "fill", "stroke", "color"]);
+const edgeLayoutFields = new Set(["color"]);
+const sceneStyleFields = [...nodeLayoutFields].slice(4);
+
+function trimmedName(value, maxLength) {
+  return typeof value === "string" && value.length >= 1 && value.length <= maxLength && value === value.trim();
+}
+
+function validateProps(props) {
+  if (!Array.isArray(props) || props.length > 200) invalid();
+  const keys = new Set();
+  for (const prop of props) {
+    if (
+      !record(prop) || !trimmedName(prop.key, 120) || keys.has(prop.key) ||
+      typeof prop.value !== "string" || prop.value.length > 10_000
+    ) invalid();
+    keys.add(prop.key);
+  }
+}
+
+function validateElement(element, ids) {
+  if (!record(element) || !id(element.id) || ids.has(element.id)) invalid();
+  if (element.type !== undefined && !trimmedName(element.type, 60)) invalid();
+  validateProps(element.props);
+  ids.add(element.id);
+}
+
+function validateLayoutEntry(entry, fields) {
+  if (!record(entry)) invalid();
+  for (const [field, value] of Object.entries(entry)) {
+    if (!fields.has(field)) invalid();
+    const valid = {
+      x: () => number(value, -10_000_000, 10_000_000),
+      y: () => number(value, -10_000_000, 10_000_000),
+      width: () => number(value, 0, 10_000_000),
+      height: () => number(value, 0, 10_000_000),
+      angle: () => number(value, -360_000, 360_000),
+      fontSize: () => number(value, 1, 10_000),
+      strokeWidth: () => number(value, 0, 1000),
+      roughness: () => number(value, 0, 2),
+      fontFamily: () => ["handwritten", "sans", "mono"].includes(value),
+      textAlign: () => ["left", "center", "right"].includes(value),
+    }[field] ?? (() => typeof value === "string" && value.length <= 100);
+    if (!valid()) invalid();
+  }
+}
+
+export function validateBoardV2(board) {
+  if (
+    !record(board) || (board.type !== boardType && board.type !== legacyBoardType) || board.version !== 2 ||
+    !Array.isArray(board.nodes) || !Array.isArray(board.containers) || !Array.isArray(board.edges) ||
+    !Array.isArray(board.decorations) || !Array.isArray(board.ends) || !record(board.layout) ||
+    !record(board.viewport) ||
+    !number(board.viewport.x, -10_000_000, 10_000_000) ||
+    !number(board.viewport.y, -10_000_000, 10_000_000) ||
+    !number(board.viewport.zoom, 0.01, 100)
+  ) invalid();
+  const decorationLinks = board.decorations.filter((decoration) => record(decoration) && decoration.kind === "link");
+  if (
+    board.nodes.length + board.containers.length + board.decorations.length - decorationLinks.length > 10_000 ||
+    board.edges.length + decorationLinks.length > 20_000
+  ) invalid();
+  validateFiles(board.files);
+
+  const ids = new Set();
+  const nodes = new Set();
+  for (const node of board.nodes) {
+    validateElement(node, ids);
+    if (
+      typeof node.title !== "string" || node.title.length > 500 ||
+      typeof node.body !== "string" || node.body.length > 500_000 ||
+      (node.image !== undefined && (!id(node.image) || !Object.hasOwn(board.files, node.image)))
+    ) invalid();
+    nodes.add(node.id);
+  }
+  const containers = new Set();
+  const contained = new Set();
+  for (const container of board.containers) {
+    validateElement(container, ids);
+    if (typeof container.title !== "string" || container.title.length > 500 || !Array.isArray(container.nodes)) invalid();
+    for (const nodeId of container.nodes) {
+      if (!nodes.has(nodeId) || contained.has(nodeId)) invalid();
+      contained.add(nodeId);
+    }
+    containers.add(container.id);
+  }
+  const edges = new Set();
+  for (const edge of board.edges) {
+    validateElement(edge, ids);
+    const endpoint = (value) => nodes.has(value) || containers.has(value);
+    if (
+      !endpoint(edge.from) || !endpoint(edge.to) || edge.from === edge.to ||
+      typeof edge.title !== "string" || edge.title.length > 5000 ||
+      (edge.directed !== undefined && edge.directed !== false)
+    ) invalid();
+    edges.add(edge.id);
+  }
+  const decorationItems = new Set();
+  for (const decoration of board.decorations) {
+    if (!record(decoration)) invalid();
+    if (decoration.kind === "link") continue;
+    if (ids.has(decoration.id) || decoration.type === "scene") invalid();
+    validateItem(decoration, board.files);
+    ids.add(decoration.id);
+    decorationItems.add(decoration.id);
+  }
+  for (const link of decorationLinks) {
+    const endpoint = (value) => nodes.has(value) || decorationItems.has(value);
+    if (
+      !id(link.id) || ids.has(link.id) || !endpoint(link.from) || !endpoint(link.to) ||
+      !optionalString(link.label, 5000) || !optionalString(link.color, 100) ||
+      !optionalString(link.name, 120) || !optionalString(link.note, 2000)
+    ) invalid();
+    ids.add(link.id);
+  }
+
+  if (board.start !== null && !nodes.has(board.start)) invalid();
+  if (board.ends.some((end) => !nodes.has(end)) || new Set(board.ends).size !== board.ends.length) invalid();
+  for (const [key, entry] of Object.entries(board.layout)) {
+    if (nodes.has(key)) validateLayoutEntry(entry, nodeLayoutFields);
+    else if (containers.has(key)) validateLayoutEntry(entry, containerLayoutFields);
+    else if (edges.has(key)) validateLayoutEntry(entry, edgeLayoutFields);
+    else invalid();
+  }
+  return { ...board, type: boardType };
+}
+
+// Takes a board that passes validateBoard and returns its v2 form; validateBoardV2
+// still rejects the v1 boards v2 cannot express (an item id equal to a link id,
+// a story link from a scene to itself).
+export function migrateBoard(v1) {
+  const nodes = [];
+  const decorations = [];
+  const layout = {};
+  const scenes = new Set();
+  for (const item of v1.items) {
+    if (item.type !== "scene") {
+      decorations.push(item);
+      continue;
+    }
+    scenes.add(item.id);
+    nodes.push({
+      id: item.id,
+      title: item.title ?? "",
+      body: item.markdown ?? "",
+      ...(item.fileId !== undefined && { image: item.fileId }),
+      props: item.name ? [{ key: "이름", value: item.name }] : [],
+    });
+    layout[item.id] = { x: item.x, y: item.y, width: item.width, height: item.height };
+    for (const field of sceneStyleFields) if (item[field] !== undefined) layout[item.id][field] = item[field];
+  }
+  const story = v1.links.filter((link) => link.kind === "story")
+    .toSorted((a, b) => (a.order ?? 10_000) - (b.order ?? 10_000));
+  const edges = story.map((link) => {
+    if (link.color !== undefined) layout[link.id] = { color: link.color };
+    return {
+      id: link.id,
+      from: link.from,
+      to: link.to,
+      title: link.label ?? "",
+      props: [
+        ...(link.note !== undefined ? [{ key: "메모", value: link.note }] : []),
+        ...(link.name !== undefined ? [{ key: "이름", value: link.name }] : []),
+      ],
+    };
+  });
+  for (const link of v1.links) {
+    if (link.kind !== "annotation") continue;
+    const { kind, order, ...fields } = link;
+    decorations.push({ kind: "link", ...fields });
+  }
+  return {
+    type: boardType,
+    version: 2,
+    nodes,
+    containers: [],
+    edges,
+    start: v1.startSceneId,
+    ends: [...new Set(Array.isArray(v1.endSceneIds) ? v1.endSceneIds.filter((sceneId) => scenes.has(sceneId)) : [])],
+    layout,
+    decorations,
+    files: v1.files,
+    viewport: v1.viewport,
+  };
 }

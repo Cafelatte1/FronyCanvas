@@ -1,0 +1,276 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { migrateBoard, validateBoard, validateBoardV2 } from "../server/board.mjs";
+import { exampleProject } from "../src/project-files.js";
+
+const png = { mimeType: "image/png", name: "cover.png", dataURL: "data:image/png;base64,iVBORw0KGgo=" };
+
+function v1Board(fields = {}) {
+  return { type: "fronycanvas-board", version: 1, items: [], links: [], files: {}, startSceneId: null, viewport: { x: 0, y: 0, zoom: 1 }, ...fields };
+}
+
+function v2Board(fields = {}) {
+  return {
+    type: "fronycanvas-board", version: 2, nodes: [], containers: [], edges: [], start: null, ends: [],
+    layout: {}, decorations: [], files: {}, viewport: { x: 0, y: 0, zoom: 1 }, ...fields,
+  };
+}
+
+const node = (id, fields = {}) => ({ id, title: id, body: "", props: [], ...fields });
+const rejects = (board) => assert.throws(() => validateBoardV2(board), (error) => error.status === 400);
+
+const scene = {
+  id: "scene", type: "scene", x: 10, y: 20, width: 244, height: 165, title: "산장 발견", markdown: "### Beats",
+  fileId: "cover", name: "산장", fill: "#fff", stroke: "#000", color: "#111", fontSize: 18, fontFamily: "sans",
+  textAlign: "center", roughness: 1, strokeWidth: 2, angle: 5,
+};
+const decorationsV1 = [
+  { id: "text", type: "text", x: 1, y: 2, width: 3, height: 4, text: "메모", fontSize: 20, fontFamily: "mono", name: "t" },
+  { id: "rect", type: "rect", x: 1, y: 2, width: 3, height: 4, text: "", stroke: "#101010", roughness: 0, fill: "#eee" },
+  { id: "ellipse", type: "ellipse", x: 1, y: 2, width: 3, height: 4, angle: 30, strokeWidth: 3 },
+  { id: "diamond", type: "diamond", x: 1, y: 2, width: 3, height: 4, textAlign: "right", color: "#222" },
+  { id: "image", type: "image", x: 1, y: 2, width: 3, height: 4, fileId: "photo" },
+  { id: "stroke", type: "stroke", x: 1, y: 2, width: 3, height: 4, points: [[0, 0], [1, 1]], arrowhead: true },
+];
+const fullV1 = v1Board({
+  files: { cover: png, photo: png },
+  startSceneId: "scene",
+  endSceneIds: ["other", "rect", "other", "missing"],
+  items: [scene, { id: "other", type: "scene", x: 0, y: 0, width: 1, height: 1 }, ...decorationsV1],
+  links: [
+    { id: "late", from: "scene", to: "other", kind: "story", label: "늦게", order: 9 },
+    { id: "plain", from: "other", to: "scene", kind: "story" },
+    { id: "story", from: "scene", to: "other", kind: "story", label: "들어간다", note: "메모", name: "선택", color: "#23395B", order: 2 },
+    { id: "note-link", from: "text", to: "scene", kind: "annotation", label: "주석", color: "#888", name: "n", note: "x", order: 3 },
+  ],
+});
+
+test("migration maps every v1 field and the result passes v2 validation", () => {
+  const before = structuredClone(fullV1);
+  const migrated = migrateBoard(validateBoard(fullV1));
+  assert.deepEqual(fullV1, before);
+  assert.deepEqual(validateBoardV2(migrated), migrated);
+  assert.equal(migrated.type, "fronycanvas-board");
+  assert.equal(migrated.version, 2);
+  assert.deepEqual(migrated.nodes[0], {
+    id: "scene", title: "산장 발견", body: "### Beats", image: "cover", props: [{ key: "이름", value: "산장" }],
+  });
+  assert.deepEqual(migrated.layout.scene, {
+    x: 10, y: 20, width: 244, height: 165, fill: "#fff", stroke: "#000", color: "#111", fontSize: 18,
+    fontFamily: "sans", textAlign: "center", roughness: 1, strokeWidth: 2, angle: 5,
+  });
+  assert.deepEqual(migrated.nodes[1], { id: "other", title: "", body: "", props: [] });
+  assert.deepEqual(migrated.layout.other, { x: 0, y: 0, width: 1, height: 1 });
+  assert.deepEqual(migrated.decorations.slice(0, 6), decorationsV1);
+  assert.deepEqual(migrated.decorations[6], { kind: "link", id: "note-link", from: "text", to: "scene", label: "주석", color: "#888", name: "n", note: "x" });
+  assert.deepEqual(migrated.edges, [
+    { id: "story", from: "scene", to: "other", title: "들어간다", props: [{ key: "메모", value: "메모" }, { key: "이름", value: "선택" }] },
+    { id: "late", from: "scene", to: "other", title: "늦게", props: [] },
+    { id: "plain", from: "other", to: "scene", title: "", props: [] },
+  ]);
+  assert.deepEqual(migrated.layout.story, { color: "#23395B" });
+  assert.equal(migrated.layout.late, undefined);
+  assert.equal(migrated.start, "scene");
+  assert.deepEqual(migrated.ends, ["other"]);
+  assert.deepEqual(migrated.containers, []);
+  assert.equal(migrated.files, fullV1.files);
+  assert.deepEqual(migrated.viewport, fullV1.viewport);
+});
+
+test("story edges keep their relative order when orders tie or are missing", () => {
+  const links = ["a", "b", "c", "d"].map((linkId, index) => ({
+    id: linkId, from: "one", to: "two", kind: "story", ...(index % 2 === 0 ? {} : { order: 10_000 - 1 }),
+  }));
+  links.push({ id: "first", from: "two", to: "one", kind: "story", order: 1 });
+  const board = v1Board({
+    items: [{ id: "one", type: "scene", x: 0, y: 0, width: 1, height: 1 }, { id: "two", type: "scene", x: 0, y: 0, width: 1, height: 1 }],
+    links,
+  });
+  assert.deepEqual(migrateBoard(board).edges.map((edge) => edge.id), ["first", "b", "d", "a", "c"]);
+});
+
+test("a board without endSceneIds and an empty scene name migrate to no ends and no props", () => {
+  const migrated = migrateBoard(v1Board({ items: [{ id: "s", type: "scene", x: 0, y: 0, width: 1, height: 1, name: "" }] }));
+  assert.deepEqual(migrated.ends, []);
+  assert.deepEqual(migrated.nodes[0].props, []);
+  validateBoardV2(migrated);
+});
+
+test("legacy mycanvas-board boards migrate and v2 validation rewrites the legacy type", () => {
+  const legacy = v1Board({ type: "mycanvas-board", items: [{ id: "note", type: "text", x: 80, y: 80, width: 220, height: 64, text: "옛 메모" }] });
+  const migrated = migrateBoard(validateBoard(legacy));
+  assert.equal(migrated.type, "fronycanvas-board");
+  validateBoardV2(migrated);
+  assert.equal(validateBoardV2({ ...v2Board(), type: "mycanvas-board" }).type, "fronycanvas-board");
+});
+
+// Copied from test/e2e/workspace.spec.mjs.
+const e2eBoards = [
+  v1Board({ type: "mycanvas-board", items: [{ id: "note", type: "text", x: 80, y: 80, width: 220, height: 64, text: "옛 메모" }] }),
+  v1Board({ items: [{ id: "rect", type: "rect", x: 120, y: 130, width: 420, height: 220, stroke: "#101010", roughness: 0 }] }),
+  v1Board({
+    items: ["text", "rect", "ellipse", "diamond"].map((type, index) => ({
+      id: type, type, x: 60 + index % 2 * 300, y: 95 + Math.floor(index / 2) * 200,
+      width: 220, height: 155, text: "## 제목", textAlign: type === "text" ? "right" : "center",
+    })),
+  }),
+  v1Board({
+    startSceneId: "scene",
+    items: [
+      { id: "scene", type: "scene", x: 40, y: 30, width: 320, height: 300, title: "장면", markdown: "### Assets" },
+      { id: "hand", type: "text", x: 400, y: 30, width: 220, height: 330, text: "1. 하나" },
+      { id: "mono", type: "text", x: 660, y: 30, width: 220, height: 330, text: "1. 하나", fontFamily: "mono" },
+    ],
+  }),
+  v1Board({
+    files: { cover: { mimeType: "image/png", name: "cover.png", dataURL: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a/pkAAAAASUVORK5CYII=" } },
+    startSceneId: "two",
+    items: [
+      { id: "one", type: "scene", x: 50, y: 100, width: 155, height: 90, title: "선택 장면", fileId: "cover" },
+      { id: "two", type: "scene", x: 275, y: 100, width: 155, height: 90, title: "이동 장면" },
+      { id: "outside", type: "scene", x: 530, y: 100, width: 155, height: 90, title: "나머지 장면" },
+    ],
+    links: [
+      { id: "inside", from: "one", to: "two", kind: "story", label: "이어가기", note: "분기 메모" },
+      { id: "outside-link", from: "two", to: "outside", kind: "story", label: "다른 길" },
+    ],
+  }),
+  v1Board({
+    items: [
+      { id: "one", type: "rect", x: 120, y: 160, width: 100, height: 80 },
+      { id: "two", type: "rect", x: 320, y: 160, width: 100, height: 80 },
+    ],
+  }),
+];
+
+test("the sample project and the e2e fixture boards validate after migration", () => {
+  for (const board of [exampleProject.canvases[0].board, ...e2eBoards]) {
+    const migrated = migrateBoard(validateBoard(board));
+    assert.deepEqual(validateBoardV2(migrated), migrated);
+  }
+  const sample = migrateBoard(exampleProject.canvases[0].board);
+  assert.deepEqual(sample.edges.map((edge) => edge.title), ["열어 본다", "그대로 둔다"]);
+  assert.equal(sample.start, "opening");
+});
+
+test("v1 boards v2 cannot express fail v2 validation instead of being repaired", () => {
+  const items = [{ id: "a", type: "scene", x: 0, y: 0, width: 1, height: 1 }, { id: "b", type: "scene", x: 0, y: 0, width: 1, height: 1 }];
+  rejects(migrateBoard(validateBoard(v1Board({ items, links: [{ id: "a", from: "a", to: "b", kind: "story" }] }))));
+  rejects(migrateBoard(validateBoard(v1Board({ items, links: [{ id: "loop", from: "a", to: "a", kind: "story" }] }))));
+});
+
+test("v2 accepts a board without layout entries and edges between any nodes and containers", () => {
+  const board = v2Board({
+    nodes: [node("n1"), node("n2"), node("n3")],
+    containers: [{ id: "c1", title: "1막", nodes: ["n2"], props: [] }, { id: "c2", title: "", type: "시퀀스", nodes: [], props: [] }],
+    edges: [
+      { id: "nn", from: "n1", to: "n3", title: "", props: [] },
+      { id: "nc", from: "n1", to: "c1", title: "", props: [], directed: false },
+      { id: "cn", from: "c1", to: "n3", title: "", props: [] },
+      { id: "cc", from: "c1", to: "c2", title: "", type: "선택", props: [{ key: "조건", value: "" }] },
+    ],
+    start: "n1",
+    ends: ["n1"],
+  });
+  assert.deepEqual(validateBoardV2(board), board);
+  validateBoardV2({
+    ...board,
+    layout: {
+      n1: { x: 1, y: 2, width: 3, height: 4, fill: "#fff", stroke: "#000", color: "#111", fontSize: 18, fontFamily: "mono", textAlign: "left", roughness: 2, strokeWidth: 1, angle: 0 },
+      c1: { x: 1, y: 2, width: 300, fill: "#fff", stroke: "#000", color: "#111" },
+      nn: { color: "#23395B" },
+      n2: {},
+    },
+  });
+});
+
+const base = () => v2Board({
+  nodes: [node("n1"), node("n2")],
+  containers: [{ id: "c1", title: "", nodes: [], props: [] }, { id: "c2", title: "", nodes: [], props: [] }],
+  edges: [{ id: "e1", from: "n1", to: "n2", title: "", props: [] }],
+  decorations: [{ id: "d1", type: "rect", x: 0, y: 0, width: 1, height: 1 }],
+});
+
+test("v2 rejects a container that lists a container", () => {
+  validateBoardV2(base());
+  const board = base();
+  board.containers[0].nodes = ["c2"];
+  rejects(board);
+});
+
+test("v2 rejects a node in two containers", () => {
+  const board = base();
+  board.containers[0].nodes = ["n1"];
+  board.containers[1].nodes = ["n1"];
+  rejects(board);
+});
+
+test("v2 rejects a node listed twice in one container", () => {
+  const board = base();
+  board.containers[0].nodes = ["n1", "n1"];
+  rejects(board);
+});
+
+test("v2 rejects an id used by two kinds of element", () => {
+  rejects({ ...base(), containers: [{ id: "n1", title: "", nodes: [], props: [] }] });
+  rejects({ ...base(), edges: [{ id: "c1", from: "n1", to: "n2", title: "", props: [] }] });
+  rejects({ ...base(), decorations: [{ id: "e1", type: "rect", x: 0, y: 0, width: 1, height: 1 }] });
+  rejects({ ...base(), decorations: [...base().decorations, { kind: "link", id: "n2", from: "d1", to: "n1" }] });
+});
+
+test("v2 rejects an edge with a missing endpoint", () => {
+  rejects({ ...base(), edges: [{ id: "e1", from: "n1", to: "gone", title: "", props: [] }] });
+  rejects({ ...base(), edges: [{ id: "e1", from: "d1", to: "n1", title: "", props: [] }] });
+});
+
+test("v2 rejects an edge from an element to itself", () => {
+  rejects({ ...base(), edges: [{ id: "e1", from: "c1", to: "c1", title: "", props: [] }] });
+});
+
+test("v2 rejects directed: true", () => {
+  rejects({ ...base(), edges: [{ id: "e1", from: "n1", to: "n2", title: "", props: [], directed: true }] });
+});
+
+test("v2 rejects a duplicate prop key", () => {
+  const board = base();
+  board.nodes[0].props = [{ key: "장소", value: "a" }, { key: "장소", value: "b" }];
+  rejects(board);
+});
+
+test("v2 rejects an empty or untrimmed prop key", () => {
+  const board = base();
+  board.edges[0].props = [{ key: "", value: "a" }];
+  rejects(board);
+  board.edges[0].props = [{ key: " 장소", value: "a" }];
+  rejects(board);
+});
+
+test("v2 rejects more than 200 props", () => {
+  const board = base();
+  board.containers[0].props = Array.from({ length: 201 }, (_, index) => ({ key: "k" + index, value: "" }));
+  rejects(board);
+  board.containers[0].props.pop();
+  validateBoardV2(board);
+});
+
+test("v2 rejects a layout key with no element", () => {
+  rejects({ ...base(), layout: { gone: { x: 1 } } });
+  rejects({ ...base(), layout: { d1: { x: 1 } } });
+});
+
+test("v2 rejects an unknown layout field", () => {
+  rejects({ ...base(), layout: { n1: { x: 1, opacity: 1 } } });
+  rejects({ ...base(), layout: { c1: { height: 100 } } });
+  rejects({ ...base(), layout: { e1: { x: 1 } } });
+});
+
+test("v2 rejects start or ends pointing at a container", () => {
+  rejects({ ...base(), start: "c1" });
+  rejects({ ...base(), ends: ["c1"] });
+});
+
+test("v2 rejects an image that is not in files", () => {
+  const board = base();
+  board.nodes[0].image = "missing";
+  rejects(board);
+});

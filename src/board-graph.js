@@ -1,0 +1,199 @@
+// Pure helpers for board format v2 (FCV-017): playback and edits that return a new board.
+// No React or DOM imports, so `node --test` can load this file.
+
+export function newId() {
+  return crypto.randomUUID();
+}
+
+// Stacking inside a container, shared with the canvas so released nodes land where they were drawn.
+export const containerHeader = 56;
+export const containerPropRow = 20;
+export const containerPadding = 12;
+export const stackGap = 12;
+export const defaultNodeHeight = 165;
+
+// Offsets of each child from the container's top-left corner, in `container.nodes` order.
+export function childOffsets(board, container) {
+  let y = containerHeader + containerPropRow * Math.min(container.props?.length ?? 0, 4);
+  return container.nodes.map((nodeId) => {
+    const offset = { x: containerPadding, y };
+    y += (board.layout[nodeId]?.height ?? defaultNodeHeight) + stackGap;
+    return offset;
+  });
+}
+
+function outgoing(board, elementId, skipEdgeId) {
+  return board.edges.flatMap((edge) => {
+    if (edge.id === skipEdgeId) return [];
+    if (edge.from === elementId) return [{ edge, other: edge.to }];
+    if (edge.directed === false && edge.to === elementId) return [{ edge, other: edge.from }];
+    return [];
+  });
+}
+
+// Node ids an edge reaching `elementId` leads to; empty containers pass on through their own edges.
+function resolve(board, elementId, arrivedBy, visited) {
+  if (board.nodes.some((node) => node.id === elementId)) return [elementId];
+  const container = board.containers.find((item) => item.id === elementId);
+  if (!container) return [];
+  if (container.nodes.length) return [container.nodes[0]];
+  if (visited.has(elementId)) return [];
+  const next = new Set(visited).add(elementId);
+  return outgoing(board, elementId, arrivedBy).flatMap(({ edge, other }) => resolve(board, other, edge.id, next));
+}
+
+function choicesFrom(board, elementId) {
+  return outgoing(board, elementId).flatMap(({ edge, other }) =>
+    resolve(board, other, edge.id, new Set([elementId])).map((target) => ({
+      label: edge.title || board.nodes.find((node) => node.id === target)?.title || "다음",
+      target,
+      edgeId: edge.id,
+    })));
+}
+
+export function nextChoices(board, nodeId) {
+  if (!board.nodes.some((node) => node.id === nodeId)) return [];
+  const choices = choicesFrom(board, nodeId);
+  const container = board.containers.find((item) => item.nodes.includes(nodeId));
+  if (!container) return choices;
+  const index = container.nodes.indexOf(nodeId);
+  if (index < container.nodes.length - 1) return [...choices, { label: "다음", target: container.nodes[index + 1] }];
+  return [...choices, ...choicesFrom(board, container.id)];
+}
+
+function usedFiles(board) {
+  const used = new Set([
+    ...board.nodes.map((node) => node.image),
+    ...board.decorations.map((decoration) => decoration.fileId),
+  ]);
+  return Object.fromEntries(Object.entries(board.files).filter(([fileId]) => used.has(fileId)));
+}
+
+export function removeElements(board, ids) {
+  const removed = new Set(ids);
+  const layout = { ...board.layout };
+  for (const container of board.containers) {
+    if (!removed.has(container.id)) continue;
+    const at = board.layout[container.id];
+    if (at?.x === undefined || at?.y === undefined) continue;
+    const offsets = childOffsets(board, container);
+    container.nodes.forEach((nodeId, index) => {
+      if (!removed.has(nodeId)) layout[nodeId] = { ...layout[nodeId], x: at.x + offsets[index].x, y: at.y + offsets[index].y };
+    });
+  }
+  const touches = (element) => removed.has(element.from) || removed.has(element.to);
+  for (const edge of board.edges) if (touches(edge)) removed.add(edge.id);
+  for (const key of removed) delete layout[key];
+  const next = {
+    ...board,
+    nodes: board.nodes.filter((node) => !removed.has(node.id)),
+    containers: board.containers.filter((container) => !removed.has(container.id))
+      .map((container) => ({ ...container, nodes: container.nodes.filter((nodeId) => !removed.has(nodeId)) })),
+    edges: board.edges.filter((edge) => !removed.has(edge.id)),
+    decorations: board.decorations.filter((decoration) =>
+      !removed.has(decoration.id) && !(decoration.kind === "link" && touches(decoration))),
+    start: removed.has(board.start) ? null : board.start,
+    ends: board.ends.filter((nodeId) => !removed.has(nodeId)),
+    layout,
+  };
+  return { ...next, files: usedFiles(next) };
+}
+
+const hasNode = (board, nodeId) => board.nodes.some((node) => node.id === nodeId);
+const withoutNode = (containers, nodeIds) =>
+  containers.map((container) => ({ ...container, nodes: container.nodes.filter((nodeId) => !nodeIds.includes(nodeId)) }));
+
+export function placeInContainer(board, nodeId, containerId, index) {
+  if (!hasNode(board, nodeId) || !board.containers.some((container) => container.id === containerId)) return board;
+  return {
+    ...board,
+    containers: withoutNode(board.containers, [nodeId]).map((container) => {
+      if (container.id !== containerId) return container;
+      const at = Math.min(Math.max(Math.trunc(index) || 0, 0), container.nodes.length);
+      return { ...container, nodes: container.nodes.toSpliced(at, 0, nodeId) };
+    }),
+  };
+}
+
+export function releaseFromContainer(board, nodeId, { x, y }) {
+  if (!hasNode(board, nodeId)) return board;
+  return {
+    ...board,
+    containers: withoutNode(board.containers, [nodeId]),
+    layout: { ...board.layout, [nodeId]: { ...board.layout[nodeId], x, y } },
+  };
+}
+
+// `container` holds the new container's fields (id, title, type, props); missing ones get defaults.
+// It is placed at the top-left of the grouped nodes when they have positions.
+export function groupNodes(board, nodeIds, container = {}) {
+  const ids = [...new Set(nodeIds)].filter((nodeId) => hasNode(board, nodeId));
+  const created = { id: newId(), title: "", props: [], ...container, nodes: [] };
+  const taken = [...board.nodes, ...board.containers, ...board.edges, ...board.decorations]
+    .some((element) => element.id === created.id);
+  if (!ids.length || taken) return board;
+  const position = (nodeId) => board.layout[nodeId] ?? {};
+  const value = (coordinate) => coordinate ?? Infinity;
+  created.nodes = ids.toSorted((a, b) =>
+    value(position(a).y) - value(position(b).y) || value(position(a).x) - value(position(b).x));
+  const placed = ids.map(position).filter((at) => at.x !== undefined && at.y !== undefined);
+  return {
+    ...board,
+    containers: [...withoutNode(board.containers, ids), created],
+    layout: placed.length
+      ? { ...board.layout, [created.id]: { x: Math.min(...placed.map((at) => at.x)), y: Math.min(...placed.map((at) => at.y)) } }
+      : board.layout,
+  };
+}
+
+export function setStart(board, nodeId) {
+  if (nodeId !== null && !hasNode(board, nodeId)) return board;
+  return { ...board, start: nodeId };
+}
+
+export function setEnd(board, nodeId, isEnd) {
+  if (!hasNode(board, nodeId)) return board;
+  const ends = board.ends.filter((end) => end !== nodeId);
+  return { ...board, ends: isEnd ? [...ends, nodeId] : ends };
+}
+
+// Returns the board unchanged when the edge is refused.
+export function addEdge(board, edge) {
+  const { directed, ...fields } = edge;
+  const created = { id: newId(), title: "", props: [], ...fields, ...(directed === false && { directed: false }) };
+  const endpoint = (value) => hasNode(board, value) || board.containers.some((container) => container.id === value);
+  const undirected = directed === false;
+  if (
+    created.from === created.to || !endpoint(created.from) || !endpoint(created.to) ||
+    board.edges.some((other) => other.from === created.from && other.to === created.to && (other.directed === false) === undirected) ||
+    [...board.nodes, ...board.containers, ...board.edges, ...board.decorations].some((element) => element.id === created.id)
+  ) return board;
+  return { ...board, edges: [...board.edges, created] };
+}
+
+// Moves an edge `delta` places among the edges that share its `from`, which sets the playback order.
+export function moveEdge(board, edgeId, delta) {
+  const edges = [...board.edges];
+  let index = edges.findIndex((edge) => edge.id === edgeId);
+  if (index < 0) return board;
+  const step = Math.sign(delta);
+  for (let moves = Math.abs(Math.trunc(delta)); moves > 0; moves -= 1) {
+    let other = index + step;
+    while (other >= 0 && other < edges.length && edges[other].from !== edges[index].from) other += step;
+    if (other < 0 || other >= edges.length) break;
+    [edges[index], edges[other]] = [edges[other], edges[index]];
+    index = other;
+  }
+  return { ...board, edges };
+}
+
+export function propsError(props) {
+  const keys = new Set();
+  for (const { key } of props) {
+    const name = String(key ?? "").trim();
+    if (!name) return "속성 이름을 입력하세요.";
+    if (keys.has(name)) return `"${name}" 속성이 이미 있습니다.`;
+    keys.add(name);
+  }
+  return null;
+}

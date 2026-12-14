@@ -1,3 +1,5 @@
+import { newId } from "./board-graph.js";
+
 const shapeTypes = {
   rectangle: "rect",
   ellipse: "ellipse",
@@ -12,10 +14,6 @@ function finite(value) {
 
 function inRange(value, min, max) {
   return finite(value) && value >= min && value <= max;
-}
-
-function newId() {
-  return crypto.randomUUID();
 }
 
 function dimensions(element) {
