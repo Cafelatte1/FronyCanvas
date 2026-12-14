@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { readFile } from "node:fs/promises";
-import { exampleProject } from "../../src/project-files.js";
+import { exampleProject } from "../../frontend/src/project-files.js";
 
 const button = (page, name) => page.getByRole("button", { name, exact: true });
 const tool = (page, name) => button(page.getByRole("toolbar"), name);

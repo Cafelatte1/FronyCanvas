@@ -4,7 +4,7 @@ import { fontFaceCss, inlineFont, matchesText } from "./sketch-fonts.js";
 
 // Locally bundled Google Fonts subsets of Gaegu Bold (card titles, headings)
 // and Gowun Dodum Regular (card body, interface text). Both are SIL OFL 1.1;
-// see src/fonts/gaegu/OFL.txt and src/fonts/gowun-dodum/OFL.txt.
+// see frontend/src/fonts/gaegu/OFL.txt and frontend/src/fonts/gowun-dodum/OFL.txt.
 export const titleFontFamily = "Gaegu";
 export const bodyFontFamily = "Gowun Dodum";
 

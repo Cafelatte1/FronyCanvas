@@ -1,4 +1,4 @@
-/* One token set per theme; src/palette.js mirrors the values JavaScript needs. */
+/* One token set per theme; frontend/src/palette.js mirrors the values JavaScript needs. */
 :root {
   --desk: #ECE6DA;
   --dot: #CFC5B4;

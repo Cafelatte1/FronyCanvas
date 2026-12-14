@@ -1,4 +1,4 @@
-import { newId } from "./board-graph.js";
+import { newId } from "../../shared/board-graph.js";
 
 const shapeTypes = {
   rectangle: "rect",

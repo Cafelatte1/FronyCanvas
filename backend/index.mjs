@@ -2,7 +2,7 @@ import express from "express";
 import { createHash, randomUUID } from "node:crypto";
 import { access, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import { emptyBoard, validateBoard } from "./board.mjs";
+import { emptyBoard, validateBoard } from "../shared/board.mjs";
 
 const app = express();
 // MYCANVAS_* names from before the rename still work when the new name is unset.

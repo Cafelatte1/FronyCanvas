@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { emptyBoard, validateBoardV2 } from "../server/board.mjs";
-import { childOffsets, containerPadding } from "../src/board-graph.js";
-import { containerSize, elementFrame, loadBoard, nodeKind, placeMissing, updateElement } from "../src/board-model.js";
+import { emptyBoard, validateBoardV2 } from "../shared/board.mjs";
+import { childOffsets, containerPadding } from "../shared/board-graph.js";
+import { containerSize, elementFrame, loadBoard, nodeKind, placeMissing, updateElement } from "../frontend/src/board-model.js";
 
 const node = (id, fields = {}) => ({ id, title: id, body: "", props: [], ...fields });
 

@@ -1,15 +1,15 @@
 // One-time migration of stored boards to format v2 (FCV-017, run in FCV-018).
-// Usage: node server/migrate-data.mjs <dataDir> [--dry-run]
+// Usage: node backend/migrate-data.mjs <dataDir> [--dry-run]
 import { randomUUID } from "node:crypto";
 import { readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
-import { migrateBoard, validateBoardV1, validateBoardV2 } from "./board.mjs";
+import { migrateBoard, validateBoardV1, validateBoardV2 } from "../shared/board.mjs";
 
 const args = process.argv.slice(2);
 const dryRun = args.includes("--dry-run");
 const positional = args.filter((arg) => !arg.startsWith("-"));
 if (positional.length !== 1 || args.some((arg) => arg.startsWith("-") && arg !== "--dry-run")) {
-  console.error("usage: node server/migrate-data.mjs <dataDir> [--dry-run]");
+  console.error("usage: node backend/migrate-data.mjs <dataDir> [--dry-run]");
   process.exit(2);
 }
 const [dataDir] = positional;

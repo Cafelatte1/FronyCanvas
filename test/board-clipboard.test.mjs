@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { emptyBoard } from "../server/board.mjs";
-import { clipboardText, insertComponents, readClipboardText, selectedComponents } from "../src/board-clipboard.js";
+import { emptyBoard } from "../shared/board.mjs";
+import { clipboardText, insertComponents, readClipboardText, selectedComponents } from "../frontend/src/board-clipboard.js";
 
 test("copied selections use the FronyCanvas prefix and MyCanvas copies still paste", () => {
   const board = emptyBoard();
