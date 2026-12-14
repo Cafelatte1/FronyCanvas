@@ -126,7 +126,8 @@ test("a theme and canvas file saved under the MyCanvas name still load", async (
   await tool(page, "내보내기").click();
   await button(page, "FronyCanvas 파일").click();
   const file = await exported;
-  expect(file.suggestedFilename().normalize("NFC")).toBe("옛 캔버스.fronycanvas.json");
+  // Browsers normalize suggested names differently (NFD on macOS WebKit, "_" for spaces on Linux WebKit).
+  expect(file.suggestedFilename()).toMatch(/\.fronycanvas\.json$/);
   expect(JSON.parse(await readFile(await file.path(), "utf8")).type).toBe("fronycanvas-board");
 });
 
