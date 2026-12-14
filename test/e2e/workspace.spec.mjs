@@ -7,6 +7,9 @@ import { exampleProject } from "../../frontend/src/project-files.js";
 
 const button = (page, name) => page.getByRole("button", { name, exact: true });
 const tool = (page, name) => button(page.getByRole("toolbar"), name);
+// Canvas rows live in the 캔버스 nav; 흐름 rows elsewhere in the sidebar may carry the same names.
+const canvasButton = (page, name) => button(page.getByRole("navigation", { name: "캔버스" }), name);
+const panelOf = (page) => page.getByRole("complementary", { name: "선택 정보" });
 const creationTools = ["선택", "장면", "텍스트", "사각형", "원", "연결선", "펜", "이미지"];
 const pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a/pkAAAAASUVORK5CYII=";
 // Stored images are named by the sha256 of the uploaded bytes (FCV-023).
@@ -34,7 +37,7 @@ const filesOf = (projectId) => readdir(join(process.env.FRONYCANVAS_E2E_DATA_DIR
 async function open(page, project, canvas) {
   await page.goto("/");
   await button(page, project).click();
-  await button(page, canvas).click();
+  await canvasButton(page, canvas).click();
   await page.getByRole("toolbar").waitFor();
 }
 
@@ -120,14 +123,15 @@ test("onboarding, branching preview, whole-project recovery and trash", async ({
   page.on("dialog", dialog => dialog.accept());
   await page.goto("/");
   await button(page, "예시 프로젝트 만들기").click();
-  const path = page.locator("#sidebar-project");
-  await button(path, "이름 변경").click();
+  const path = page.getByRole("complementary", { name: "프로젝트 탐색" });
+  await button(path, "프로젝트 메뉴").click();
+  await page.getByRole("menu", { name: "프로젝트 메뉴" }).getByRole("menuitem", { name: "이름 변경" }).click();
   const name = "백업 검증 " + info.project.name;
   await page.getByLabel("프로젝트 이름", { exact: true }).fill(name);
   await button(path, "저장").click();
   await expect(path.getByRole("heading", { name })).toBeVisible();
 
-  await button(page, "이야기 흐름").click();
+  await canvasButton(page, "이야기 흐름").click();
   const firstScene = page.locator(".type-node").first();
   await firstScene.dblclick();
   await expect(firstScene.getByRole("textbox", { name: "노드 제목" })).toHaveValue("낯선 편지");
@@ -139,21 +143,24 @@ test("onboarding, branching preview, whole-project recovery and trash", async ({
   await expect(preview.getByRole("heading", { name: "편지를 읽는다" })).toBeVisible();
   await button(preview, "닫기").click();
 
-  await button(page, "이야기 흐름 휴지통으로 이동").click();
+  await button(page, "이야기 흐름 메뉴").click();
+  await page.getByRole("menuitem", { name: "휴지통으로 이동" }).click();
+  await expect(canvasButton(page, "이야기 흐름")).toHaveCount(0);
   await button(page, "캔버스 휴지통").click();
-  await button(page.locator(".sidebar-project .trash-list"), "복원").click();
-  await expect(button(page, "이야기 흐름")).toBeVisible();
+  await button(page.locator(".sidebar .trash-list"), "복원").click();
+  await expect(canvasButton(page, "이야기 흐름")).toBeVisible();
 
-  await path.getByText("프로젝트 관리", { exact: true }).click();
+  await button(path, "프로젝트 메뉴").click();
   const backup = page.waitForEvent("download");
-  await button(page, "프로젝트 백업").click();
+  await page.getByRole("menuitem", { name: "프로젝트 백업" }).click();
   const file = await backup;
   expect(file.suggestedFilename()).toMatch(/\.fronycanvas-project\.json$/);
   const raw = await readFile(await file.path());
   expect(JSON.parse(raw).canvases[0].board).toMatchObject({ version: 2, containers: [{ title: "1막" }] });
   expect(JSON.parse(raw).canvases[0].board.edges).toHaveLength(5);
 
-  await button(page, "프로젝트 휴지통으로 이동").click();
+  await button(path, "프로젝트 메뉴").click();
+  await page.getByRole("menuitem", { name: "프로젝트 휴지통으로 이동" }).click();
   await button(page, "프로젝트 휴지통").click();
   await button(page.locator(".home .trash-row").filter({ hasText: name }), "복원").click();
   await expect(button(page, name)).toBeVisible();
@@ -165,8 +172,8 @@ test("onboarding, branching preview, whole-project recovery and trash", async ({
     name: "restore.mycanvas-project.json", mimeType: "application/json", buffer: raw,
   });
   await expect(path.getByRole("heading", { name: name + " (복원본)" })).toBeVisible();
-  await expect(button(page, "이야기 흐름")).toBeVisible();
-  await button(page, "이야기 흐름").click();
+  await expect(canvasButton(page, "이야기 흐름")).toBeVisible();
+  await canvasButton(page, "이야기 흐름").click();
   await expect(page.locator(".type-node")).toHaveCount(6);
   await expect(page.locator(".type-container")).toHaveCount(1);
 });
@@ -194,7 +201,7 @@ test("a theme and canvas file saved under the MyCanvas name still load", async (
   await chooser.setFiles({
     name: "옛 캔버스.mycanvas.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(board)),
   });
-  await expect(button(page, "옛 캔버스")).toBeVisible();
+  await expect(canvasButton(page, "옛 캔버스")).toBeVisible();
   await expect(page.locator(".type-text").getByText("옛 메모")).toBeVisible();
   const exported = page.waitForEvent("download");
   await tool(page, "내보내기").click();
@@ -240,8 +247,7 @@ test("scene text edits in place and its separate settings persist", async ({ pag
 
   for (const label of creationTools) await expect(tool(page, label)).toHaveCount(0);
   const row = page.locator(".sidebar-toolbar");
-  await expect(row.getByRole("tab", { name: "프로젝트" })).toBeVisible();
-  await expect(row.getByRole("tab", { name: "컴포넌트" })).toBeVisible();
+  await expect(page.getByRole("tab")).toHaveCount(0);
   await expect(button(row, "사이드바 접기")).toBeVisible();
 
   await page.locator(".board-surface").click({ button: "right", position: { x: 185, y: 145 } });
@@ -266,8 +272,8 @@ test("scene text edits in place and its separate settings persist", async ({ pag
     return line.getBoundingClientRect().bottom - container.getBoundingClientRect().bottom;
   })).toBeLessThanOrEqual(1);
 
-  await row.getByRole("tab", { name: "컴포넌트" }).click();
-  const settings = page.getByRole("complementary", { name: "컴포넌트 설정" });
+  const settings = panelOf(page);
+  await expect(settings.locator(".selection-kind")).toHaveText("노드");
   await expect(settings.locator("textarea")).toHaveCount(0);
   await expect(settings.getByLabel("컴포넌트 이름")).toHaveCount(0);
   await expect(settings.getByLabel("서체")).toBeHidden();
@@ -612,7 +618,8 @@ test("selection, panning, and zoom work without choosing a tool", async ({ page,
     const transform = new DOMMatrix(getComputedStyle(element).transform);
     return { x: transform.e, y: transform.f, scale: transform.a };
   });
-  const empty = { x: surface.x + surface.width - 150, y: surface.y + 50 };
+  // Left of the cards: the selection panel opens on the right once something is selected.
+  const empty = { x: surface.x + 40, y: surface.y + 50 };
   async function drag(x, y, targetX, targetY) {
     await page.mouse.move(x, y);
     await page.mouse.down();
@@ -654,9 +661,8 @@ test("connection settings persist and control choice order on a narrow screen", 
   const path = "/api/projects/" + project.id;
   const canvas = project.canvases[0];
   await open(page, project.name, canvas.name);
-  const row = page.locator(".sidebar-toolbar");
-  await expect(row.getByRole("tab", { name: "프로젝트" })).toBeVisible();
-  await expect(row.getByRole("tab", { name: "컴포넌트" })).toBeVisible();
+  await expect(page.getByRole("tab")).toHaveCount(0);
+  await expect(panelOf(page)).toHaveCount(0);
   await expect.poll(() => page.locator(".type-node").first().evaluate((node) => {
     const item = node.getBoundingClientRect();
     const board = node.closest(".board-surface").getBoundingClientRect();
@@ -670,14 +676,14 @@ test("connection settings persist and control choice order on a narrow screen", 
     return { x: screen.x, y: screen.y };
   });
   await page.mouse.click(point.x, point.y);
-  await expect(row.getByRole("tab", { name: "컴포넌트" })).toHaveAttribute("aria-selected", "true");
+  await expect(panelOf(page)).toBeVisible();
   await expect.poll(() => edge.locator(".react-flow__edge-path").evaluate((path) => {
     const source = path.getPointAtLength(0).matrixTransform(path.getScreenCTM());
     const handle = document.querySelector('[data-item-id="opening"] .handle-out').getBoundingClientRect();
     return Math.abs(source.y - (handle.top + handle.height / 2));
   })).toBeLessThan(2);
-  const settings = page.getByRole("complementary", { name: "컴포넌트 설정" });
-  await expect(settings.locator(".board-inspector-head strong")).toHaveText("연결");
+  const settings = panelOf(page);
+  await expect(settings.locator(".selection-kind")).toHaveText("연결");
   await expect(settings.getByLabel("연결 경로")).toContainText("낯선 편지");
   await expect(settings.getByLabel("연결 경로")).toContainText("일상 엔딩");
   await expect(settings.getByText("재생할 때 선택지 문구")).toBeVisible();
@@ -836,7 +842,7 @@ test("a JSON export carries its images inline and imports back into another proj
   await button(page, other).click();
   const [chooser] = await Promise.all([page.waitForEvent("filechooser"), button(page, "캔버스 파일 가져오기").click()]);
   await chooser.setFiles({ name: "표지.fronycanvas.json", mimeType: "application/json", buffer: raw });
-  await expect(button(page, "표지")).toBeVisible();
+  await expect(canvasButton(page, "표지")).toBeVisible();
   const image = page.locator(".scene-card img");
   await expect(image).toBeVisible();
   await expect(image).toHaveAttribute("src", /\/files\/[0-9a-f]{64}\/thumb$/);
@@ -878,7 +884,7 @@ for (const theme of ["light", "dark"]) {
     await button(settings, "설정 닫기").click();
     await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
     await button(page, name).click();
-    await button(page, "Look").click();
+    await canvasButton(page, "Look").click();
     await page.getByRole("toolbar").waitFor();
 
     await expect(page.locator('[data-item-id="start"] .scene-chip')).toHaveText("시작");
@@ -941,10 +947,28 @@ for (const theme of ["light", "dark"]) {
         "header button": text(".board-toolbar .board-tool:not(.board-primary):not(:disabled)"),
         "primary button": text(".board-toolbar .board-primary"),
         "sidebar text": text(".canvas-list .nav-item:not([aria-current])"),
-        "sidebar heading": text(".side-heading"),
+        "sidebar heading": text(".side-label"),
         "selected canvas pill": text('.canvas-list .nav-item[aria-current="page"]'),
-        "muted text on panel": text(".side-heading span"),
-        "muted summary on panel": text(".sidebar-project-actions summary"),
+        "muted text on panel": text(".side-count"),
+        "current canvas menu button": text(".canvas-list-row.is-current .more-button", ".canvas-list-row.is-current"),
+        "flow container row": text(".flow-container:not(.is-current) .flow-title"),
+        "flow container type chip": text(".flow-container .type-chip"),
+        "flow container count": text(".flow-count"),
+        "flow node row": text(".flow-node:not(.is-current) .flow-title"),
+        "flow selected row": text(".flow-node.is-current .flow-title"),
+        "flow selected number": text(".flow-node.is-current .flow-number"),
+        "flow start mark": text(".mark-start"),
+        "flow end mark": text(".mark-end"),
+        "sidebar footer action": text(".sidebar-file-actions .quiet"),
+        "panel kind": text(".selection-kind"),
+        "panel title": text(".selection-title h2"),
+        "panel close": text(".selection-head .quiet"),
+        "panel section label": text(".selection-body .inspector-section h3"),
+        "panel field label": text(".selection-body .board-field span"),
+        "panel image placeholder": text(".inspector-image-empty"),
+        "panel note": text(".selection-body .inspector-note"),
+        "panel image button": text(".inspector-image-open"),
+        "panel remove": text(".inspector-remove"),
         "status pill": text(".board-status > span"),
         "edge label": contrast(
           rgb(getComputedStyle(find(".react-flow__edge-text")).fill),
@@ -968,6 +992,21 @@ for (const theme of ["light", "dark"]) {
     }
 
     await page.keyboard.press("Escape");
+    // The sidebar's ⋯ menus, one per kind.
+    const menus = {};
+    for (const [trigger, name] of [["프로젝트 메뉴", "project"], ["Look 메뉴", "canvas"]]) {
+      await button(page, trigger).click();
+      Object.assign(menus, await contrastOf(page, [
+        [`${name} menu item`, ".action-menu button:not(.error-text)"],
+        [`${name} menu danger item`, ".action-menu button.error-text"],
+      ]));
+      await page.keyboard.press("Escape");
+      await expect(page.locator(".action-menu")).toHaveCount(0);
+    }
+    info.annotations.push({ type: "sidebar menu contrast", description: JSON.stringify(menus) });
+    for (const [label, ratio] of Object.entries(menus)) expect(ratio, label).toBeGreaterThanOrEqual(4.5);
+    await expect(panelOf(page)).toBeVisible();
+
     const zoom = page.locator(".board-zoom output");
     await expect(zoom).toHaveText("100%");
     await button(page, "확대").click();
@@ -1098,7 +1137,7 @@ test("a container comes from the canvas menu and shows its empty state", async (
   await savedPill(page);
   const folder = page.locator(".type-container");
   await expect(folder.getByText("노드를 끌어다 놓으세요")).toBeVisible();
-  await expect(page.getByRole("complementary", { name: "컴포넌트 설정" }).locator(".board-inspector-head strong")).toHaveText("컨테이너");
+  await expect(panelOf(page).locator(".selection-kind")).toHaveText("컨테이너");
   await page.reload();
   await open(page, board.project, board.canvas);
   await expect(page.locator(".type-container .container-title")).toHaveText("새 컨테이너");
@@ -1219,9 +1258,8 @@ test("props, type, and end node are edited in the inspector and shown on the car
   }));
   await open(page, board.project, board.canvas);
   await page.locator('[data-item-id="b"]').click();
-  await page.locator(".sidebar-toolbar").getByRole("tab", { name: "컴포넌트" }).click();
-  const settings = page.getByRole("complementary", { name: "컴포넌트 설정" });
-  await expect(settings.locator(".board-inspector-head strong")).toHaveText("노드");
+  const settings = panelOf(page);
+  await expect(settings.locator(".selection-kind")).toHaveText("노드");
   await expect(settings.getByText(/장면|컴포넌트/)).toHaveCount(0);
 
   await settings.getByLabel("유형").fill("엔딩 장면 ");
@@ -1283,7 +1321,7 @@ test("playback walks into a container, through its order and out by its own choi
   await button(preview, "산으로 떠난다").click();
   await heading("산장 엔딩");
   await expect(preview.locator(".scene-chip")).toHaveText("끝");
-  await button(preview, "이전 장면").click();
+  await button(preview, "이전 노드").click();
   await heading("길을 고른다");
   await button(preview, "처음부터").click();
   await heading("낯선 편지");
@@ -1403,7 +1441,7 @@ test("the image view opens from the card's edit actions, takes dropped files and
   }));
   await open(page, fixture.project, fixture.canvas);
   await page.locator('[data-item-id="cabin"] .canvas-markdown').dblclick();
-  await button(page, "이미지 고르기").click();
+  await button(page.locator('[data-item-id="cabin"]'), "이미지 고르기").click();
   const view = page.getByRole("dialog", { name: "이미지 고르기" });
   await expect(view).toBeVisible();
   const png = await noiseImage(72, 48);
@@ -1423,4 +1461,209 @@ test("the image view opens from the card's edit actions, takes dropped files and
   await page.keyboard.press("Escape");
   await expect(page.locator(".react-flow__node")).toHaveCount(1);
   await expect(page.locator('[data-item-id="cabin"] .scene-card img')).toHaveAttribute("src", new RegExp(`/files/${sha256(png)}/thumb$`));
+});
+
+// FCV-019: the sidebar is navigation only, the selection's details open on the right.
+test("a canvas is added with ＋ and Enter, renamed and trashed from its ⋯ menu, and restored", async ({ page, request }, info) => {
+  page.on("dialog", (dialog) => dialog.accept());
+  const name = "Canvas menu " + info.project.name;
+  const project = await (await request.post("/api/projects", { data: { name } })).json();
+  const stored = async () => (await request.get(`/api/projects/${project.id}`)).json();
+  await page.goto("/");
+  await button(page, name).click();
+  const sidebar = page.getByRole("complementary", { name: "프로젝트 탐색" });
+  await expect(sidebar.getByRole("tab")).toHaveCount(0);
+  await expect(sidebar.getByText("프로젝트 관리")).toHaveCount(0);
+  await expect(page.getByLabel("새 캔버스 이름")).toHaveCount(0);
+
+  // Esc, or leaving the field empty, cancels the new row.
+  await button(sidebar, "캔버스 추가").click();
+  await expect(page.getByLabel("새 캔버스 이름")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.getByLabel("새 캔버스 이름")).toHaveCount(0);
+  await button(sidebar, "캔버스 추가").click();
+  await button(sidebar, "캔버스 휴지통").click();
+  await expect(page.getByLabel("새 캔버스 이름")).toHaveCount(0);
+
+  await button(sidebar, "캔버스 추가").click();
+  await page.getByLabel("새 캔버스 이름").fill("첫 장");
+  await page.keyboard.press("Enter");
+  await expect(canvasButton(page, "첫 장")).toHaveAttribute("aria-current", "page");
+  await expect(page.locator(".crumbs h2")).toHaveText("첫 장");
+  await expect(page.getByText("빈 곳을 우클릭해 노드를 만드세요.")).toBeVisible();
+  expect((await stored()).canvases.map((canvas) => canvas.name)).toEqual(["첫 장"]);
+
+  await button(sidebar, "첫 장 메뉴").click();
+  const menu = page.getByRole("menu", { name: "첫 장 메뉴" });
+  await expect(menu.getByRole("menuitem")).toHaveText(["이름 변경", "휴지통으로 이동"]);
+  await menu.getByRole("menuitem", { name: "이름 변경" }).click();
+  await expect(page.getByLabel("캔버스 이름 변경")).toBeFocused();
+  // Esc cancels the row rename without saving.
+  await page.getByLabel("캔버스 이름 변경").fill("버릴 이름");
+  await page.keyboard.press("Escape");
+  await expect(page.getByLabel("캔버스 이름 변경")).toHaveCount(0);
+  await expect(canvasButton(page, "첫 장")).toBeVisible();
+  await savedPill(page);
+  expect((await stored()).canvases.map((canvas) => canvas.name)).toEqual(["첫 장"]);
+  await button(sidebar, "첫 장 메뉴").click();
+  await menu.getByRole("menuitem", { name: "이름 변경" }).click();
+  await page.getByLabel("캔버스 이름 변경").fill("둘째 장");
+  await page.keyboard.press("Enter");
+  await expect(canvasButton(page, "둘째 장")).toBeVisible();
+  await expect(page.locator(".crumbs h2")).toHaveText("둘째 장");
+  expect((await stored()).canvases.map((canvas) => canvas.name)).toEqual(["둘째 장"]);
+
+  await button(sidebar, "둘째 장 메뉴").click();
+  await page.getByRole("menuitem", { name: "휴지통으로 이동" }).click();
+  await expect(canvasButton(page, "둘째 장")).toHaveCount(0);
+  await expect(page.getByRole("toolbar")).toHaveCount(0);
+  await expect.poll(async () => (await stored()).canvases.length).toBe(0);
+  await button(sidebar, "캔버스 휴지통").click();
+  await button(sidebar.locator(".trash-row").filter({ hasText: "둘째 장" }), "복원").click();
+  await expect(canvasButton(page, "둘째 장")).toBeVisible();
+  await expect.poll(async () => (await stored()).canvases.map((canvas) => canvas.name)).toEqual(["둘째 장"]);
+});
+
+test("the project ⋯ menu renames the project and closes with Esc", async ({ page, request }, info) => {
+  const name = "Project menu " + info.project.name;
+  await request.post("/api/projects", { data: { name } });
+  await page.goto("/");
+  await button(page, name).click();
+  const sidebar = page.getByRole("complementary", { name: "프로젝트 탐색" });
+  await expect(button(sidebar, "이름 변경")).toHaveCount(0);
+  const trigger = button(sidebar, "프로젝트 메뉴");
+  await trigger.click();
+  const menu = page.getByRole("menu", { name: "프로젝트 메뉴" });
+  await expect(menu.getByRole("menuitem")).toHaveText(["이름 변경", "프로젝트 백업", "프로젝트 휴지통으로 이동"]);
+  await expect(menu.getByRole("menuitem").first()).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+
+  await trigger.click();
+  await menu.getByRole("menuitem", { name: "이름 변경" }).click();
+  await page.getByLabel("프로젝트 이름", { exact: true }).fill(name + " 개정");
+  await page.keyboard.press("Enter");
+  await expect(sidebar.getByRole("heading", { name: name + " 개정" })).toBeVisible();
+  await expect(page.locator(".crumb-link")).toHaveText(name + " 개정");
+});
+
+const flowBoard = () => boardV2({
+  start: "s", ends: ["e"],
+  nodes: [node("s", "시작점"), node("a", "가"), node("b", "나"), node("e", "끝점"), node("rel", "관계"), node("far", "멀리")],
+  containers: [container("act", "1막", ["b", "a"], { type: "시퀀스" })],
+  edges: [
+    { id: "in", from: "s", to: "act", title: "", props: [] },
+    { id: "out", from: "a", to: "e", title: "", props: [] },
+    { id: "tie", from: "s", to: "rel", title: "", props: [], directed: false },
+  ],
+  layout: {
+    s: { x: 40, y: 60 }, act: { x: 360, y: 40 }, e: { x: 700, y: 60 },
+    rel: { x: -400, y: 60 }, far: { x: 1900, y: 900 },
+  },
+});
+
+test("흐름 lists a container with its children in order; a row selects and centres, and Esc closes the panel", async ({ page, request }, info) => {
+  const fixture = await canvasWith(request, "Flow outline " + info.project.name, flowBoard());
+  await open(page, fixture.project, fixture.canvas);
+  const flow = page.getByRole("list", { name: "흐름" });
+  await expect(flow.locator(".flow-title")).toHaveText(["시작점", "1막", "나", "가", "끝점", "관계", "멀리"]);
+  const act = flow.locator(".flow-container");
+  await expect(act.locator(".type-chip")).toHaveText("시퀀스");
+  await expect(act.locator(".flow-count")).toHaveText("2");
+  await expect(flow.locator(".flow-children .flow-number")).toHaveText(["1", "2"]);
+  await expect(flow.getByRole("button", { name: "시작점 시작" }).locator(".mark-start")).toBeVisible();
+  await expect(flow.getByRole("button", { name: "끝점 끝" }).locator(".mark-end")).toBeVisible();
+  await expect(panelOf(page)).toHaveCount(0);
+
+  await button(flow, "1막 접기").click();
+  await expect(flow.locator(".flow-title")).toHaveText(["시작점", "1막", "끝점", "관계", "멀리"]);
+  await button(flow, "1막 펼치기").click();
+
+  // 멀리 sits far outside the view; its row selects it, opens the panel and centres it.
+  const row = button(flow, "멀리");
+  await row.click();
+  await expect(row).toHaveAttribute("aria-current", "true");
+  await expect(page.locator(".flow-item.is-selected")).toHaveCount(1);
+  await expect(page.locator('[data-item-id="far"].is-selected')).toHaveCount(1);
+  const panel = panelOf(page);
+  await expect(panel.locator(".selection-kind")).toHaveText("노드");
+  await expect(panel.getByRole("heading", { name: "멀리" })).toBeVisible();
+  await expect.poll(async () => {
+    const card = await page.locator('[data-item-id="far"]').boundingBox();
+    const area = await page.locator(".board-surface").boundingBox();
+    return Math.round(Math.abs(card.x + card.width / 2 - (area.x + area.width / 2)) + Math.abs(card.y + card.height / 2 - (area.y + area.height / 2)));
+  }).toBeLessThan(3);
+  const panelBox = await panel.boundingBox();
+  const surfaceBox = await page.locator(".board-surface").boundingBox();
+  expect(Math.round(panelBox.width)).toBe(320);
+  expect(surfaceBox.x + surfaceBox.width).toBeLessThanOrEqual(panelBox.x + 1);
+
+  // The highlight and the titles follow the canvas.
+  await button(flow, "끝점 끝").click();
+  await expect(button(flow, "끝점 끝")).toHaveAttribute("aria-current", "true");
+  await expect(row).not.toHaveAttribute("aria-current", "true");
+  await panel.getByLabel("제목").fill("마지막");
+  await expect(button(flow, "마지막 끝")).toBeVisible();
+
+  // Esc in a text field stays in the field; elsewhere it closes the panel and clears the selection.
+  await page.keyboard.press("Escape");
+  await expect(panel).toBeVisible();
+  await button(flow, "1막").click();
+  await expect(panel.locator(".selection-kind")).toHaveText("컨테이너");
+  await expect(act).toHaveClass(/is-current/);
+  await page.keyboard.press("Escape");
+  await expect(panel).toHaveCount(0);
+  await expect(page.locator(".flow-item.is-selected")).toHaveCount(0);
+  await expect(flow.locator("[aria-current]")).toHaveCount(0);
+
+  await button(flow, "관계").click();
+  await button(panel, "선택 정보 닫기").click();
+  await expect(panel).toHaveCount(0);
+});
+
+test("an empty canvas says how its 흐름 appears", async ({ page, request }, info) => {
+  const fixture = await canvasWith(request, "Flow empty " + info.project.name, boardV2({}));
+  await open(page, fixture.project, fixture.canvas);
+  await expect(page.getByText("노드를 만들면 여기에 흐름이 보입니다.")).toBeVisible();
+  await addNode(page, "첫 노드", 120);
+  await expect(page.getByRole("list", { name: "흐름" }).locator(".flow-title")).toHaveText(["첫 노드"]);
+});
+
+test("two selected nodes show 2개 선택됨, and the panel groups them into a container", async ({ page, request }, info) => {
+  const fixture = await canvasWith(request, "Multi select " + info.project.name, boardV2({
+    nodes: [node("a", "가"), node("b", "나")],
+    layout: { a: { x: 40, y: 40, height: 100 }, b: { x: 40, y: 200, height: 100 } },
+  }));
+  await open(page, fixture.project, fixture.canvas);
+  await page.locator('[data-item-id="a"]').click();
+  await page.locator('[data-item-id="b"]').click({ modifiers: ["Shift"] });
+  const panel = panelOf(page);
+  await expect(panel.getByRole("heading", { name: "2개 선택됨" })).toBeVisible();
+  await expect(panel.locator(".selection-body").getByRole("button")).toHaveText(["컨테이너로 묶기", "삭제"]);
+  await button(panel, "컨테이너로 묶기").click();
+  await expect.poll(async () => (await fixture.stored()).containers.map((item) => item.nodes)).toEqual([["a", "b"]]);
+  await expect(panel.locator(".selection-kind")).toHaveText("컨테이너");
+  await expect(page.getByRole("list", { name: "흐름" }).locator(".flow-title")).toHaveText(["새 컨테이너", "가", "나"]);
+});
+
+test("a node's final image shows in the panel and its 흐름 row, and 이미지 고르기 opens the image view", async ({ page, request }, info) => {
+  const png = await noisePng;
+  const fixture = await canvasWith(request, "Panel image " + info.project.name, boardV2({
+    nodes: [node("cover", "표지", { image: "pic" }), node("plain", "본문")],
+    layout: { cover: { x: 40, y: 40 }, plain: { x: 400, y: 40 } },
+    files: { pic: { mimeType: "image/png", name: "noise.png", dataURL: "data:image/png;base64," + png.toString("base64") } },
+  }));
+  await open(page, fixture.project, fixture.canvas);
+  const flow = page.getByRole("list", { name: "흐름" });
+  await expect(flow.locator(".flow-thumb")).toHaveCount(1);
+  await expect(button(flow, "표지").locator(".flow-thumb")).toHaveAttribute("src", new RegExp(`/files/${sha256(png)}/thumb$`));
+  const panel = panelOf(page);
+  await button(flow, "본문").click();
+  await expect(panel.getByText("최종 미정")).toBeVisible();
+  await expect(panel.getByText("후보 없음")).toBeVisible();
+  await button(flow, "표지").click();
+  await expect(panel.getByRole("img", { name: "최종 이미지" })).toHaveAttribute("src", new RegExp(`/files/${sha256(png)}/thumb$`));
+  await button(panel, "이미지 고르기").click();
+  await expect(page.getByRole("dialog", { name: "이미지 고르기" })).toBeVisible();
 });

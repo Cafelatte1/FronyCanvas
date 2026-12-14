@@ -10,7 +10,7 @@ import {
 import { downloadBoard } from "./board-export.js";
 import {
   addEdge, childOffsets, containerPadding, defaultNodeHeight, groupNodes, imageRefs, moveEdge, placeInContainer,
-  releaseFromContainer, removeElements, setEnd, setStart, withFileRefs,
+  outline, releaseFromContainer, removeElements, setEnd, setStart, withFileRefs,
 } from "../../shared/board-graph.js";
 import {
   containerOf, containerSize, containerWidth, defaultLinkColor, elementFrame, insertNode, makeContainer, makeNode,
@@ -18,7 +18,8 @@ import {
 } from "./board-model.js";
 import { imageSrc, inlineCached, inlineImages, uploadImage, warmImages } from "./image-files.js";
 import { colorsFor } from "./palette.js";
-import { BoardInspector, StoryPreview } from "./board-inspector.jsx";
+import { BoardInspector, StoryPreview, selectionHeading } from "./board-inspector.jsx";
+import { FlowOutline } from "./flow-outline.jsx";
 import { request, useCanvasSave } from "./storage.js";
 import { ImageCuration, imageStatus } from "./image-curation.jsx";
 import { CanvasItem, ContainerCard, NodeCard, isTextDecoration } from "./board-item.jsx";
@@ -172,12 +173,11 @@ function ComponentMenu({ position, actions, close }) {
     </button>
   );
   return (
-    <div className="board-component-menu" role="menu" aria-label={target ? "컴포넌트 메뉴" : "캔버스 메뉴"} ref={menu}
+    <div className="board-component-menu" role="menu" aria-label={target ? "선택 메뉴" : "캔버스 메뉴"} ref={menu}
       onKeyDown={navigate} onContextMenu={(event) => event.preventDefault()}>
       {target ? <>
         {target.kind !== "container" && item("내용 편집", actions.edit)}
         {target.kind === "node" && item("이미지 고르기", actions.images)}
-        {item("컴포넌트 설정", actions.settings)}
         {item("복사", actions.copy, { kbd: "⌘/Ctrl+C" })}
         {item("붙여넣기", actions.paste, { kbd: "⌘/Ctrl+V" })}
         {item("복제", actions.duplicate)}
@@ -195,7 +195,7 @@ function ComponentMenu({ position, actions, close }) {
   );
 }
 
-function BoardWorkspace({ active, busy, path, projectPath, register, inspectorTarget, toolbarTarget, showInspector, hideInspector, colorMode, saveCopy }) {
+function BoardWorkspace({ active, busy, path, projectPath, register, outlineTarget, toolbarTarget, colorMode, saveCopy }) {
   // A save that stored inline images answers with their ids; the editor then drops the inline copies.
   const stored = useRef(null);
   const save = useCanvasSave(path, active.board, active.etag, useCallback((files) => stored.current?.(files), []));
@@ -220,6 +220,8 @@ function BoardWorkspace({ active, busy, path, projectPath, register, inspectorTa
   const mounted = useRef(true);
   // Positions React Flow reports during a pointer drag, committed once on drop.
   const dragging = useRef(null);
+  // The element `focus` centres once the render that selected it (and opened the panel) is laid out.
+  const [focusing, setFocusing] = useState(null);
   const finishEditing = useCallback(() => setEditingId(null), []);
   const pickImage = useCallback((id) => {
     imageTarget.current = id;
@@ -241,16 +243,36 @@ function BoardWorkspace({ active, busy, path, projectPath, register, inspectorTa
     return () => { live = false; };
   }, [path]);
 
+  // Selects one element and centres it in the canvas at the current zoom; the 흐름 outline calls it.
+  const focus = useCallback((id) => {
+    if (!kindOf(current.current, id)) return;
+    setEditingId(null);
+    setComponentMenu(null);
+    setSelection({ items: [id], links: [] });
+    setFocusing({ id });
+  }, [current]);
   useLayoutEffect(() => {
-    register(save.flush);
+    const frame = focusing && elementFrame(current.current, focusing.id);
+    if (!frame) return;
+    // Measured after the panel has opened, so the centre is the canvas that is left beside it.
+    const area = surface.current.getBoundingClientRect();
+    const { zoom } = flow.getViewport();
+    flow.setViewport({
+      x: area.width / 2 - (frame.x + frame.width / 2) * zoom, y: area.height / 2 - (frame.y + frame.height / 2) * zoom, zoom,
+    }, { duration: 160 });
+  }, [focusing, flow, current]);
+
+  useLayoutEffect(() => {
+    register({ flush: save.flush, focus });
     return () => register(null);
-  }, [register, save.flush]);
+  }, [register, save.flush, focus]);
   useEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
 
-  const activeId = selection.items.length + selection.links.length === 1 ? selection.items[0] ?? selection.links[0] : null;
+  const selectedCount = selection.items.length + selection.links.length;
+  const activeId = selectedCount === 1 ? selection.items[0] ?? selection.links[0] : null;
   const activeKind = activeId ? kindOf(board, activeId) : null;
 
   const nodes = useMemo(() => {
@@ -349,10 +371,9 @@ function BoardWorkspace({ active, busy, path, projectPath, register, inspectorTa
     return [...storyEdges, ...annotations];
   }, [board.edges, board.decorations, board.layout, selection.links, colorMode]);
 
-  function openSettings(id) {
+  function selectOne(id) {
     setSelection({ items: [id], links: [] });
     finishEditing();
-    showInspector();
   }
 
   function editContent(id) {
@@ -361,7 +382,7 @@ function BoardWorkspace({ active, busy, path, projectPath, register, inspectorTa
     const decoration = kind === "decoration" && current.current.decorations.find((item) => item.id === id);
     if (kind === "node" || (decoration && isTextDecoration(decoration))) setEditingId(id);
     else if (decoration?.type === "image") pickImage(id);
-    else openSettings(id);
+    else selectOne(id);
   }
 
   // Adds a node at a flow position, inside the container under it when there is one.
@@ -481,7 +502,11 @@ function BoardWorkspace({ active, busy, path, projectPath, register, inspectorTa
         if (preview) setPreview(null);
         else if (componentMenu) closeComponentMenu();
         else if (editingId) finishEditing();
-        else setExportMenu(false);
+        else if (exportMenu) setExportMenu(false);
+        // The panel closes with the selection, unless the key belongs to a text field or a menu.
+        else if (selectedCount && !event.target.closest?.("input,textarea,select,[contenteditable],[role=menu]")) {
+          setSelection(emptySelection);
+        }
         return;
       }
       if (preview) {
@@ -621,7 +646,6 @@ function BoardWorkspace({ active, busy, path, projectPath, register, inspectorTa
     if (after === before) return;
     edit(() => after);
     setSelection({ items: [], links: [after.edges.at(-1).id] });
-    showInspector();
   }
 
   function connectEnd(event, connection) {
@@ -630,7 +654,7 @@ function BoardWorkspace({ active, busy, path, projectPath, register, inspectorTa
     const point = event.changedTouches?.[0] ?? event;
     const area = surface.current.getBoundingClientRect();
     if (point.clientX < area.left || point.clientX > area.right || point.clientY < area.top || point.clientY > area.bottom) return;
-    if (document.elementFromPoint(point.clientX, point.clientY)?.closest(".react-flow__node, .board-inspector, .react-flow__panel")) return;
+    if (document.elementFromPoint(point.clientX, point.clientY)?.closest(".react-flow__node, .selection-panel, .react-flow__panel")) return;
     const node = makeNode();
     addNode(node, flow.screenToFlowPosition({ x: point.clientX, y: point.clientY }));
     edit((document) => addEdge(document, { from: connection.fromNode.id, to: node.id }), false);
@@ -648,7 +672,7 @@ function BoardWorkspace({ active, busy, path, projectPath, register, inspectorTa
       containers: [...document.containers, container],
       layout: { ...document.layout, [container.id]: { x: at.x, y: at.y, width: containerWidth } },
     }));
-    openSettings(container.id);
+    selectOne(container.id);
   }
 
   function createNodeInView() {
@@ -695,11 +719,11 @@ function BoardWorkspace({ active, busy, path, projectPath, register, inspectorTa
     setPreview({ first, nodeId: first, history: [] });
   }
 
+  const units = useMemo(() => outline(board), [board]);
   const empty = !board.nodes.length && !board.containers.length && !board.decorations.length;
   const menuActions = componentMenu && (componentMenu.target ? {
     edit: () => editContent(componentMenu.target.id),
     images: () => openImages(componentMenu.target.id),
-    settings: () => openSettings(componentMenu.target.id),
     copy: copyFromMenu,
     paste: () => pasteFromMenu(componentMenu),
     duplicate,
@@ -750,6 +774,7 @@ function BoardWorkspace({ active, busy, path, projectPath, register, inspectorTa
       )}
       {problem && <div className="board-notice error-text" role="alert">{problem}</div>}
 
+      <div className="board-main">
       <div className="board-surface" ref={surface}
         onPointerMove={(event) => { pointer.current = { x: event.clientX, y: event.clientY }; }}
         onPointerLeave={() => { pointer.current = null; }}
@@ -782,7 +807,6 @@ function BoardWorkspace({ active, busy, path, projectPath, register, inspectorTa
             finishEditing();
             if (event.shiftKey) return;
             setSelection({ items: [], links: [edge.id] });
-            showInspector();
           }}
           onPaneClick={() => { setSelection(emptySelection); finishEditing(); setExportMenu(false); }}
           defaultViewport={board.viewport ?? defaultViewport}
@@ -825,18 +849,45 @@ function BoardWorkspace({ active, busy, path, projectPath, register, inspectorTa
         </div>
       </div>
 
-      {inspectorTarget && createPortal(
+      {selectedCount > 0 && (!activeId || activeKind) && (
+        <aside className="selection-panel" aria-label="선택 정보" inert={busy ? "" : undefined}>
+          <header className="selection-head">
+            {activeKind ? (() => {
+              const [kindLabel, title] = selectionHeading(board, activeId, activeKind);
+              return <div className="selection-title"><span className="selection-kind">{kindLabel}</span><h2>{title}</h2></div>;
+            })() : <div className="selection-title"><h2>{selectedCount}개 선택됨</h2></div>}
+            <button type="button" className="quiet" aria-label="선택 정보 닫기" onClick={() => setSelection(emptySelection)}>닫기</button>
+          </header>
+          <div className="selection-body">
+            {activeKind ? (
+              <BoardInspector key={activeId} id={activeId} kind={activeKind} board={board} colorMode={colorMode}
+                update={update}
+                images={activeKind === "node" && {
+                  src: imageSrc(board, projectPath, board.nodes.find((node) => node.id === activeId).image, { thumb: true }),
+                  status: imageStatus(imageSets[activeId]),
+                  open: () => openImages(activeId),
+                }}
+                setStart={(id, on) => edit((document) => setStart(document, on ? id : (document.start === id ? null : document.start)))}
+                setEnd={(id, on) => edit((document) => setEnd(document, id, on))}
+                moveEdge={(id, delta) => edit((document) => moveEdge(document, id, delta))}
+                remove={removeSelection} />
+            ) : (
+              <div className="selection-actions">
+                {selection.items.filter((id) => kindOf(board, id) === "node").length >= 2 &&
+                  <button type="button" className="quiet" onClick={groupSelection}>컨테이너로 묶기</button>}
+                <button type="button" className="quiet error-text" onClick={removeSelection}>삭제</button>
+              </div>
+            )}
+          </div>
+        </aside>
+      )}
+      </div>
+
+      {outlineTarget && createPortal(
         <div inert={busy ? "" : undefined}>
-          {activeKind ? (
-            <BoardInspector key={activeId} id={activeId} kind={activeKind} board={board} colorMode={colorMode}
-              update={update}
-              setStart={(id, on) => edit((document) => setStart(document, on ? id : (document.start === id ? null : document.start)))}
-              setEnd={(id, on) => edit((document) => setEnd(document, id, on))}
-              moveEdge={(id, delta) => edit((document) => moveEdge(document, id, delta))}
-              remove={removeSelection} close={hideInspector} />
-          ) : <p className="board-inspector-empty">캔버스에서 수정할 노드, 컨테이너나 연결을 선택하세요.</p>}
+          <FlowOutline board={board} units={units} projectPath={projectPath} selected={selection.items} focus={focus} />
         </div>,
-        inspectorTarget,
+        outlineTarget,
       )}
 
       {curation && board.nodes.some((node) => node.id === curation) && (() => {
