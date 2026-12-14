@@ -321,6 +321,115 @@ test("canvas Markdown keeps consecutive blank lines around rendered blocks", asy
   }
 });
 
+test("resize works near corners and along edges", async ({ page, request }, info) => {
+  const name = "Resize targets " + info.project.name;
+  const project = await (await request.post("/api/projects", { data: { name } })).json();
+  const path = "/api/projects/" + project.id + "/canvases";
+  const board = {
+    type: "mycanvas-board", version: 1, files: {}, links: [], startSceneId: null,
+    viewport: { x: 0, y: 0, zoom: 1 },
+    items: [{ id: "rectangle", type: "rect", x: 120, y: 160, width: 160, height: 100 }],
+  };
+  const canvas = await (await request.post(path, { data: { name: "Resize", board } })).json();
+  await open(page, name, canvas.name);
+  const item = page.locator(".type-rect");
+  await item.click();
+  const bounds = await item.boundingBox();
+  const drag = async (x, y, dx, dy, control) => {
+    await page.mouse.move(x, y);
+    expect(await page.evaluate(({ x, y, control }) =>
+      document.elementFromPoint(x, y)?.classList.contains(control), { x, y, control })).toBe(true);
+    await page.mouse.down();
+    await page.mouse.move(x + dx, y + dy, { steps: 8 });
+    await page.mouse.up();
+  };
+  await drag(bounds.x + bounds.width + 8, bounds.y + bounds.height + 8, 45, 35, "board-resize-handle");
+  const resized = await item.boundingBox();
+  expect(resized.width).toBeGreaterThan(bounds.width + 30);
+  expect(resized.height).toBeGreaterThan(bounds.height + 25);
+  await drag(resized.x + 40, resized.y + resized.height + 5, 0, 33, "board-resize-edge");
+  await expect.poll(async () => {
+    const saved = await (await request.get(path + "/" + canvas.id)).json();
+    return saved.items[0].height;
+  }).toBeGreaterThan(resized.height + 25);
+});
+
+test("copy and paste carry components, attachments, and their links across canvases", async ({ page, request }, info) => {
+  const name = "Clipboard " + info.project.name;
+  const project = await (await request.post("/api/projects", { data: { name } })).json();
+  const path = "/api/projects/" + project.id + "/canvases";
+  const image = {
+    mimeType: "image/png", name: "cover.png",
+    dataURL: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a/pkAAAAASUVORK5CYII=",
+  };
+  const board = {
+    type: "mycanvas-board", version: 1, files: { cover: image },
+    viewport: { x: 0, y: 0, zoom: 1 }, startSceneId: "two",
+    items: [
+      { id: "one", type: "scene", x: 50, y: 100, width: 155, height: 90, title: "선택 장면", fileId: "cover" },
+      { id: "two", type: "scene", x: 275, y: 100, width: 155, height: 90, title: "이동 장면" },
+      { id: "outside", type: "scene", x: 530, y: 100, width: 155, height: 90, title: "나머지 장면" },
+    ],
+    links: [
+      { id: "inside", from: "one", to: "two", kind: "story", label: "이어가기", note: "분기 메모" },
+      { id: "outside-link", from: "two", to: "outside", kind: "story", label: "다른 길" },
+    ],
+  };
+  const source = await (await request.post(path, { data: { name: "Clipboard source", board } })).json();
+  const target = await (await request.post(path, { data: { name: "Clipboard destination" } })).json();
+  await open(page, name, source.name);
+  await page.locator('[data-item-id="one"]').click();
+  await page.locator('[data-item-id="two"]').click({ modifiers: ["Shift"] });
+  await expect(page.locator(".flow-item.is-selected")).toHaveCount(2);
+  await page.evaluate(() => {
+    let clipboard = "";
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: async (text) => { clipboard = text; },
+        readText: async () => clipboard,
+      },
+    });
+  });
+  await page.locator('[data-item-id="one"]').click({ button: "right" });
+  await page.getByRole("menuitem", { name: "복사" }).click();
+  const text = await page.evaluate(() => {
+    const clipboardData = new DataTransfer();
+    document.activeElement.dispatchEvent(new ClipboardEvent("copy", { bubbles: true, cancelable: true, clipboardData }));
+    return clipboardData.getData("text/plain");
+  });
+  expect(text).toContain("MyCanvas selection v1");
+
+  await button(page, target.name).click();
+  await expect(page.locator(".react-flow__node")).toHaveCount(0);
+  const paste = () => page.evaluate((text) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", text);
+    document.activeElement.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }));
+  }, text);
+  await paste();
+  await expect(page.locator(".flow-item.is-selected")).toHaveCount(2);
+  await expect(page.locator(".scene-card img")).toBeVisible();
+  const saved = async () => (await request.get(path + "/" + target.id)).json();
+  await expect.poll(async () => (await saved()).items.length).toBe(2);
+  const copy = await saved();
+  expect(copy.items.map(({ title }) => title)).toEqual(["선택 장면", "이동 장면"]);
+  expect(copy.items[0].id).not.toBe("one");
+  expect(copy.items[1].x - copy.items[0].x).toBe(225);
+  expect(copy.links).toEqual([expect.objectContaining({
+    from: copy.items[0].id, to: copy.items[1].id, label: "이어가기", note: "분기 메모",
+  })]);
+  expect(copy.files[copy.items[0].fileId]).toEqual(image);
+  expect(copy.startSceneId).toBe(copy.items[1].id);
+
+  await tool(page, "실행 취소").click();
+  await expect(page.locator(".react-flow__node")).toHaveCount(0);
+  await page.locator(".board-surface").click({ button: "right", position: { x: 80, y: 80 } });
+  await page.getByRole("menuitem", { name: "붙여넣기" }).click();
+  await expect(page.locator(".flow-item.is-selected")).toHaveCount(2);
+  await expect.poll(async () => (await saved()).links.length).toBe(1);
+});
+
 test("selection, panning, and zoom share the default tool", async ({ page, request }, info) => {
   const name = "Navigation " + info.project.name;
   const project = await (await request.post("/api/projects", { data: { name } })).json();

@@ -4,6 +4,7 @@ COPY package.json package-lock.json ./
 RUN npm ci
 COPY index.html ./
 COPY src ./src
+COPY server/board.mjs ./server/board.mjs
 RUN npm run build && npm prune --omit=dev
 
 FROM node:24-alpine

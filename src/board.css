@@ -114,9 +114,20 @@
 
 .flow-item { width: 100%; height: 100%; position: relative; }
 .flow-item.is-selected { outline: 1px dashed var(--board-accent); outline-offset: 2px; }
-.flow-item .react-flow__resize-control { border-color: var(--board-accent); }
-.flow-item .react-flow__resize-control.handle { background: var(--board-raised); }
-.flow-item .board-handle { width: 11px; height: 11px; background: var(--board-accent); border: 2px solid var(--board-raised); }
+.flow-item .board-resize-handle {
+  z-index: 2; width: 22px; height: 22px; border: 0; background: transparent;
+}
+.board-resize-handle::after {
+  content: ""; position: absolute; left: 50%; top: 50%; translate: -50% -50%;
+  width: 8px; height: 8px; border: 1px solid var(--board-accent); border-radius: 2px;
+  background: var(--board-raised); pointer-events: none;
+}
+.board-resize-handle:hover::after { background: var(--board-accent); }
+.flow-item .board-resize-edge { z-index: 1; border-color: var(--board-accent); }
+.board-resize-edge::before { content: ""; position: absolute; }
+.board-resize-edge:is(.top, .bottom)::before { inset: -7px 0; }
+.board-resize-edge:is(.left, .right)::before { inset: 0 -7px; }
+.flow-item .board-handle { z-index: 2; width: 11px; height: 11px; background: var(--board-accent); border: 2px solid var(--board-raised); }
 .flow-item .board-handle:hover, .flow-item .board-handle.connectingto { outline: 2px solid var(--board-accent); }
 .flow-item .handle-off { visibility: hidden; pointer-events: none; }
 .board-edge.selected .react-flow__edge-path { stroke-width: 3.5 !important; }

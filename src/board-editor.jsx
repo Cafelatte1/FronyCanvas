@@ -4,6 +4,7 @@ import {
   Background, MarkerType, ReactFlow, ReactFlowProvider, useReactFlow,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
+import { clipboardText, copyToClipboard, insertComponents, readClipboard, readClipboardText, selectedComponents } from "./board-clipboard.js";
 import { downloadBoard } from "./board-export.js";
 import { defaultLinkColor, deleteObjects, insertItem, keepUsedFiles, makeItem, placementItem, readImage, safeColor, validLink } from "./board-model.js";
 import { BoardInspector, StoryPreview } from "./board-inspector.jsx";
@@ -71,7 +72,7 @@ export function BoardEditor(props) {
   return <ReactFlowProvider><BoardWorkspace {...props} /></ReactFlowProvider>;
 }
 
-function ComponentMenu({ position, edit, settings, duplicate, remove, close }) {
+function ComponentMenu({ position, edit, settings, copy, paste, duplicate, remove, close }) {
   const menu = useRef(null);
   useLayoutEffect(() => {
     const element = menu.current;
@@ -102,14 +103,20 @@ function ComponentMenu({ position, edit, settings, duplicate, remove, close }) {
   }
 
   return (
-    <div className="board-component-menu" role="menu" aria-label="컴포넌트 메뉴" ref={menu}
+    <div className="board-component-menu" role="menu" aria-label={position.item ? "컴포넌트 메뉴" : "캔버스 메뉴"} ref={menu}
       onKeyDown={navigate} onContextMenu={(event) => event.preventDefault()}>
-      <button type="button" role="menuitem" onClick={() => { close(); edit(); }}>내용 편집</button>
-      <button type="button" role="menuitem" onClick={() => { close(); settings(); }}>컴포넌트 설정</button>
-      <button type="button" role="menuitem" onClick={() => { close(); duplicate(); }}>복제</button>
-      <button type="button" role="menuitem" className="error-text" onClick={remove}>
-        삭제 <kbd aria-hidden="true">⌫</kbd>
-      </button>
+      {position.item && <>
+        <button type="button" role="menuitem" onClick={() => { close(); edit(); }}>내용 편집</button>
+        <button type="button" role="menuitem" onClick={() => { close(); settings(); }}>컴포넌트 설정</button>
+        <button type="button" role="menuitem" onClick={() => { close(); copy(); }}>복사 <kbd aria-hidden="true">⌘/Ctrl+C</kbd></button>
+      </>}
+      <button type="button" role="menuitem" onClick={() => { close(); paste(position); }}>붙여넣기 <kbd aria-hidden="true">⌘/Ctrl+V</kbd></button>
+      {position.item && <>
+        <button type="button" role="menuitem" onClick={() => { close(); duplicate(); }}>복제</button>
+        <button type="button" role="menuitem" className="error-text" onClick={remove}>
+          삭제 <kbd aria-hidden="true">⌫</kbd>
+        </button>
+      </>}
     </div>
   );
 }
@@ -129,6 +136,7 @@ function BoardWorkspace({ active, busy, path, register, inspectorTarget, showIns
   const [componentMenu, setComponentMenu] = useState(null);
   const closeComponentMenu = useCallback(() => setComponentMenu(null), []);
   const surface = useRef(null);
+  const pointer = useRef(null);
   const gesture = useRef(null);
   const fileInput = useRef(null);
   const imageTarget = useRef(null);
@@ -235,18 +243,50 @@ function BoardWorkspace({ active, busy, path, register, inspectorTarget, showIns
   }
 
   function duplicate() {
-    const originals = current.current.items.filter((item) => selection.items.includes(item.id));
-    if (!originals.length) return;
-    const ids = new Map(originals.map((item) => [item.id, crypto.randomUUID()]));
-    const items = originals.map((item) => ({ ...item, id: ids.get(item.id), x: item.x + 25, y: item.y + 25 }));
-    edit((document) => ({
-      ...document, items: [...document.items, ...items],
-      links: [...document.links, ...document.links.filter((link) => ids.has(link.from) && ids.has(link.to)).map((link) => (
-        { ...link, id: crypto.randomUUID(), from: ids.get(link.from), to: ids.get(link.to) }
-      ))],
-    }));
-    setSelection({ items: items.map((item) => item.id), links: [] });
+    insertCopy(selectedComponents(current.current, selection.items), { x: 25, y: 25 });
+  }
+
+  function insertCopy(components, offset) {
+    if (!components?.items.length) return;
+    try {
+      const inserted = insertComponents(current.current, components, offset);
+      edit(() => inserted.board);
+      setSelection(inserted.selection);
+      setTool("select");
+      finishEditing();
+    } catch (error) {
+      setProblem(error.message);
+    }
+  }
+
+  function pasteComponents(components, screenPoint) {
+    if (!components?.items.length) return;
+    const bounds = surface.current.getBoundingClientRect();
+    const point = screenPoint ?? pointer.current;
+    const position = flow.screenToFlowPosition(point
+      ? { x: point.x + 12, y: point.y + 12 }
+      : { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 });
+    insertCopy(components, {
+      x: position.x - Math.min(...components.items.map(({ x }) => x)),
+      y: position.y - Math.min(...components.items.map(({ y }) => y)),
+    });
+  }
+
+  function copyFromMenu() {
+    const components = selectedComponents(current.current, selection.items);
+    if (components) void copyToClipboard(components);
+  }
+
+  async function pasteFromMenu(position) {
+    const components = await readClipboard();
+    if (mounted.current) pasteComponents(components, position);
+  }
+
+  function openPasteMenu(event) {
+    event.preventDefault();
     finishEditing();
+    setExportMenu(false);
+    setComponentMenu({ x: event.clientX, y: event.clientY });
   }
 
   function openComponentMenu(event, node) {
@@ -290,6 +330,36 @@ function BoardWorkspace({ active, busy, path, register, inspectorTarget, showIns
     }
     window.addEventListener("keydown", keyboard, true);
     return () => window.removeEventListener("keydown", keyboard, true);
+  });
+
+  useEffect(() => {
+    function handlesComponents(event) {
+      return !event.defaultPrevented && !busy && !preview && event.clipboardData &&
+        !event.target.closest?.("input,textarea,select,[contenteditable],[role=dialog]");
+    }
+
+    function copy(event) {
+      if (!handlesComponents(event) || window.getSelection()?.toString()) return;
+      const components = selectedComponents(current.current, selection.items);
+      if (!components) return;
+      event.clipboardData.setData("text/plain", clipboardText(components));
+      event.preventDefault();
+    }
+
+    function paste(event) {
+      if (!handlesComponents(event)) return;
+      const components = readClipboardText(event.clipboardData.getData("text/plain"));
+      if (!components) return;
+      event.preventDefault();
+      pasteComponents(components);
+    }
+
+    window.addEventListener("copy", copy);
+    window.addEventListener("paste", paste);
+    return () => {
+      window.removeEventListener("copy", copy);
+      window.removeEventListener("paste", paste);
+    };
   });
 
   const onNodesChange = useCallback((changes) => {
@@ -469,6 +539,8 @@ function BoardWorkspace({ active, busy, path, register, inspectorTarget, showIns
       {problem && <div className="board-notice error-text" role="alert">{problem}</div>}
 
       <div className="board-surface" ref={surface}
+        onPointerMove={(event) => { pointer.current = { x: event.clientX, y: event.clientY }; }}
+        onPointerLeave={() => { pointer.current = null; }}
         onDragOver={(event) => { if (event.dataTransfer.types.includes("Files")) event.preventDefault(); }}
         onDrop={(event) => {
           const file = event.dataTransfer.files[0];
@@ -488,6 +560,7 @@ function BoardWorkspace({ active, busy, path, register, inspectorTarget, showIns
             finishEditing();
           }}
           onNodeContextMenu={openComponentMenu}
+          onPaneContextMenu={openPasteMenu}
           onEdgeClick={(event, edge) => {
             finishEditing();
             if (event.shiftKey || !["select", "link"].includes(tool)) return;
@@ -540,7 +613,7 @@ function BoardWorkspace({ active, busy, path, register, inspectorTarget, showIns
         {componentMenu && (
           <ComponentMenu position={componentMenu} close={closeComponentMenu}
             edit={() => editContent(componentMenu.item)} settings={() => openSettings(componentMenu.item)}
-            duplicate={duplicate} remove={removeSelection} />
+            copy={copyFromMenu} paste={pasteFromMenu} duplicate={duplicate} remove={removeSelection} />
         )}
         <div className="board-status" role="status">
           <span className={save.error ? "error-text" : ""}>{save.error || save.status}</span>
