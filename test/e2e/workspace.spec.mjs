@@ -533,6 +533,8 @@ test("copy and paste carry components, attachments, and their links across canva
 
   await button(page, target.name).click();
   await expect(page.locator(".react-flow__node")).toHaveCount(0);
+  // The node count is already 0 while the destination is still loading; paste only once its editor is up.
+  await expect(page.getByText("빈 곳을 우클릭해 노드를 만드세요.")).toBeVisible();
   const paste = () => page.evaluate((text) => {
     const clipboardData = new DataTransfer();
     clipboardData.setData("text/plain", text);
