@@ -5,7 +5,7 @@ import { spawn } from "node:child_process";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { emptyBoard, validateBoard } from "../server/board.mjs";
+import { emptyBoard, validateBoard } from "../shared/board.mjs";
 
 // A v1 board in the shape saved before FCV-017; saves and restores migrate it to v2.
 const v1Board = (fields) => ({
@@ -18,7 +18,7 @@ let dataDir;
 let base;
 
 async function startServer(env) {
-  const child = spawn(process.execPath, ["server/index.mjs"], {
+  const child = spawn(process.execPath, ["backend/index.mjs"], {
     cwd: process.cwd(),
     env: { ...env, PORT: "0" },
     stdio: ["ignore", "pipe", "pipe"],

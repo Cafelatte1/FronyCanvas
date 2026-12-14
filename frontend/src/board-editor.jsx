@@ -11,7 +11,7 @@ import { downloadBoard } from "./board-export.js";
 import {
   addEdge, childOffsets, containerPadding, defaultNodeHeight, groupNodes, moveEdge, placeInContainer,
   releaseFromContainer, removeElements, setEnd, setStart,
-} from "./board-graph.js";
+} from "../../shared/board-graph.js";
 import {
   containerOf, containerSize, containerWidth, defaultLinkColor, elementFrame, insertNode, makeContainer, makeNode,
   nodeKind, nodeSize, readImage, safeColor, updateElement, withUsedFiles,

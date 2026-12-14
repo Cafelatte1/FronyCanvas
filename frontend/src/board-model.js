@@ -1,5 +1,5 @@
-import { validateBoard } from "../server/board.mjs";
-import { childOffsets, containerHeader, containerPadding, containerPropRow, defaultNodeHeight, newId, usedFiles } from "./board-graph.js";
+import { validateBoard } from "../../shared/board.mjs";
+import { childOffsets, containerHeader, containerPadding, containerPropRow, defaultNodeHeight, newId, usedFiles } from "../../shared/board-graph.js";
 import { convertExcalidraw } from "./board-import.js";
 import { colorsFor } from "./palette.js";
 

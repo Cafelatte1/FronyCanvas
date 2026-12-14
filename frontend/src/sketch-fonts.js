@@ -60,7 +60,7 @@ import font58 from "./fonts/Xiaolai-Regular-3c9de2ae0ea4bc91a510942dfa4be8d2.wof
 import font59 from "./fonts/Xiaolai-Regular-59e9ff77b0efaf684bc09274fb6908c9.woff2?url";
 
 // These locally bundled subsets are Excalidraw's Excalifont and Xiaolai
-// Hangul fallback. See src/fonts/*-NOTICE.txt for licensing.
+// Hangul fallback. See frontend/src/fonts/*-NOTICE.txt for licensing.
 export const sketchFontFamily = "FronyCanvasSketch";
 
 const fonts = [

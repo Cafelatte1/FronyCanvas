@@ -1,5 +1,5 @@
-import { emptyBoard, validateBoard } from "../server/board.mjs";
-import { newId, usedFiles } from "./board-graph.js";
+import { emptyBoard, validateBoard } from "../../shared/board.mjs";
+import { newId, usedFiles } from "../../shared/board-graph.js";
 import { elementFrame, placeMissing } from "./board-model.js";
 
 const prefix = "FronyCanvas selection v1\n";

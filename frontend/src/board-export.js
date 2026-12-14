@@ -1,5 +1,5 @@
-import { boardType } from "../server/board.mjs";
-import { containerHeader, containerPadding, containerPropRow } from "./board-graph.js";
+import { boardType } from "../../shared/board.mjs";
+import { containerHeader, containerPadding, containerPropRow } from "../../shared/board-graph.js";
 import { defaultLinkColor, elementFrame, kindChips, nodeKind, plainMarkdown, safeColor } from "./board-model.js";
 import { bodyFontFamily, embeddedCardFontCss, titleFontFamily } from "./card-fonts.js";
 import { palette } from "./palette.js";

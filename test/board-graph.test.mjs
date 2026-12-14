@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { validateBoardV2 } from "../server/board.mjs";
+import { validateBoardV2 } from "../shared/board.mjs";
 import {
   addEdge, childOffsets, containerHeader, containerPadding, containerPropRow, defaultNodeHeight, groupNodes, moveEdge,
   newId, nextChoices, placeInContainer, propsError, releaseFromContainer, removeElements, setEnd, setStart, stackGap,
-} from "../src/board-graph.js";
+} from "../shared/board-graph.js";
 
 const png = { mimeType: "image/png", name: "p.png", dataURL: "data:image/png;base64,iVBORw0KGgo=" };
 const node = (id, fields = {}) => ({ id, title: id.toUpperCase(), body: "", props: [], ...fields });

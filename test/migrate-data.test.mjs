@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative, sep } from "node:path";
-import { migrateBoard, validateBoardV2 } from "../server/board.mjs";
+import { migrateBoard, validateBoardV2 } from "../shared/board.mjs";
 // The v1 sample project from before FCV-017.
 const v1 = {
   type: "fronycanvas-board", version: 1,
@@ -58,7 +58,7 @@ async function snapshot(root) {
   return files;
 }
 
-const run = (...args) => spawnSync(process.execPath, ["server/migrate-data.mjs", ...args], { encoding: "utf8" });
+const run = (...args) => spawnSync(process.execPath, ["backend/migrate-data.mjs", ...args], { encoding: "utf8" });
 
 test("migrate-data rewrites v1 boards only, skips failures and leaves every other file alone", async () => {
   const { root, files } = await dataDir();

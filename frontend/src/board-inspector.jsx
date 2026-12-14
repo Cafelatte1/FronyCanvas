@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useState } from "react";
-import { nextChoices, propsError } from "./board-graph.js";
+import { nextChoices, propsError } from "../../shared/board-graph.js";
 import { defaultLinkColor } from "./board-model.js";
 import { colorsFor } from "./palette.js";
 import { MarkdownText } from "./markdown.jsx";

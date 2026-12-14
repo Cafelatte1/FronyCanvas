@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { migrateBoard, validateBoard, validateBoardV1, validateBoardV2 } from "../server/board.mjs";
-import { exampleProject } from "../src/project-files.js";
+import { migrateBoard, validateBoard, validateBoardV1, validateBoardV2 } from "../shared/board.mjs";
+import { exampleProject } from "../frontend/src/project-files.js";
 
 const png = { mimeType: "image/png", name: "cover.png", dataURL: "data:image/png;base64,iVBORw0KGgo=" };
 
