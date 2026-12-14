@@ -173,12 +173,16 @@
   flex: none; width: 100%; margin: 0; border: 0;
   border-top: 1.5px dashed color-mix(in srgb, var(--ink) 35%, transparent);
 }
-.scene-card img { min-height: 25px; max-height: 70%; width: 100%; object-fit: cover; border-radius: 8px; }
+/* The image gives way first, so a body always keeps two visible lines. */
+.scene-card img { flex: 0 1 auto; min-height: 40px; max-height: 70%; width: 100%; object-fit: cover; border-radius: 8px; }
 .canvas-markdown {
   position: relative; width: 100%; min-height: 0; max-height: 100%;
   overflow: auto; scrollbar-width: thin; overflow-wrap: anywhere; font-synthesis: weight style;
 }
-.scene-card-content > .canvas-markdown { font-size: var(--scene-body-size); line-height: 1.55; }
+.scene-card-content > .canvas-markdown {
+  flex: 0 1 auto; min-height: calc(var(--scene-body-size) * 1.55 * 2);
+  font-size: var(--scene-body-size); line-height: 1.55;
+}
 .canvas-markdown :where(p, h1, h2, h3, h4, h5, h6, ul, ol, blockquote, pre) { margin: 0; }
 .canvas-markdown > :not(.markdown-blank-lines) + :not(.markdown-blank-lines) { margin-block-start: .45em; }
 .canvas-markdown :is(p, li) { white-space: pre-line; }
