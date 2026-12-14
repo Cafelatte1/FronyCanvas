@@ -153,6 +153,7 @@
 .canvas-markdown :is(h1, h2) { font-size: 1.2em; }
 .canvas-markdown :is(h3, h4, h5, h6) { font-size: 1.08em; }
 .canvas-markdown :is(ul, ol) { padding-inline-start: 1.3em; }
+.canvas-markdown li:has(> p) + li { margin-block-start: .45em; }
 .canvas-markdown blockquote { border-inline-start: 2px solid currentColor; padding-inline-start: .55em; }
 .canvas-markdown pre { white-space: pre-wrap; }
 .canvas-markdown a { color: var(--accent); }

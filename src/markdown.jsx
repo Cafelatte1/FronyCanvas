@@ -33,7 +33,31 @@ function rehypePreserveBlankLines() {
   };
 }
 
-const canvasRehypePlugins = [rehypePreserveBlankLines];
+const blockTags = new Set([
+  "blockquote", "div", "h1", "h2", "h3", "h4", "h5", "h6", "hr", "li", "ol", "p", "pre",
+  "table", "tbody", "td", "th", "thead", "tr", "ul",
+]);
+const isBlock = (node) => node?.type === "element" && blockTags.has(node.tagName);
+
+// Canvas paragraphs and list items use `white-space: pre-line` to show soft line breaks.
+// Drop the newline-only text Markdown leaves beside blocks, which would show as empty
+// lines, and give ordered lists room for their widest number inside the scroll box.
+function rehypeCanvasLists() {
+  function visit(node) {
+    if (!node.children) return;
+    node.children = node.children.filter((child, index, siblings) => child.type !== "text" ||
+      child.value.trim() || !(isBlock(siblings[index - 1]) || isBlock(siblings[index + 1])));
+    if (node.tagName === "ol") {
+      const count = node.children.filter((child) => child.tagName === "li").length;
+      const digits = String((node.properties.start ?? 1) + count - 1).length;
+      node.properties.style = `padding-inline-start: ${digits + 2.3}ch`;
+    }
+    node.children.forEach(visit);
+  }
+  return visit;
+}
+
+const canvasRehypePlugins = [rehypePreserveBlankLines, rehypeCanvasLists];
 
 const components = {
   img: ({ alt }) => alt ? <span>[{alt}]</span> : null,

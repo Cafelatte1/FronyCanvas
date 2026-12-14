@@ -310,6 +310,50 @@ test("Markdown pipe tables render with readable cells in a dark canvas", async (
   await expect(table.getByRole("row")).toHaveCount(3);
 });
 
+test("canvas Markdown lists keep markers beside their text and inside the component", async ({ page, request }, info) => {
+  const name = "Markdown lists " + info.project.name;
+  const project = await (await request.post("/api/projects", { data: { name } })).json();
+  const loose = ["### Assets", "- 연출/배경: 산장을 발견", "", "- 인물: 주인공", "", "- **바람**", "  *거친* 숨소리"].join("\n");
+  const numbered = ["1. 하나", "2. 둘", "   - 안쪽", "3. 셋", "4. 넷", "5. 다섯", "6. 여섯", "7. 일곱", "8. 여덟", "9. 아홉", "10. 열"].join("\n");
+  const board = {
+    type: "fronycanvas-board", version: 1, files: {}, links: [], startSceneId: "scene",
+    viewport: { x: 0, y: 0, zoom: 1 },
+    items: [
+      { id: "scene", type: "scene", x: 40, y: 30, width: 320, height: 300, title: "장면", markdown: loose },
+      { id: "hand", type: "text", x: 400, y: 30, width: 220, height: 330, text: numbered },
+      { id: "mono", type: "text", x: 660, y: 30, width: 220, height: 330, text: numbered, fontFamily: "mono" },
+    ],
+  };
+  await request.post(`/api/projects/${project.id}/canvases`, { data: { name: "Lists", board } });
+  await open(page, name, "Lists");
+
+  const lines = (item) => item.locator(".canvas-markdown").evaluate((content) =>
+    [...content.querySelectorAll(":scope > ul > li")].map((li) => {
+      return Math.round(li.getBoundingClientRect().height / parseFloat(getComputedStyle(li).lineHeight));
+    }));
+  expect(await lines(page.locator(".type-scene"))).toEqual([1, 1, 2]);
+  const gaps = await page.locator(".type-scene .canvas-markdown li").evaluateAll((items) =>
+    items.slice(1).map((li, index) => li.getBoundingClientRect().top - items[index].getBoundingClientRect().bottom));
+  for (const gap of gaps) expect(gap).toBeGreaterThan(4);
+
+  for (const id of ["hand", "mono"]) {
+    const markers = await page.locator(`[data-id="${id}"] .canvas-markdown`).evaluate((content) => {
+      const left = content.getBoundingClientRect().left;
+      return [...content.querySelectorAll(":scope > ol > li")].map((li, index) => {
+        const probe = document.createElement("span");
+        probe.style.cssText = "position: absolute; white-space: pre";
+        probe.textContent = `${index + 1}. `;
+        li.append(probe);
+        const width = probe.getBoundingClientRect().width;
+        probe.remove();
+        return Math.floor(li.getBoundingClientRect().left - left - width);
+      });
+    });
+    expect(markers, id).toHaveLength(10);
+    for (const room of markers) expect(room, id).toBeGreaterThanOrEqual(0);
+  }
+});
+
 test("canvas Markdown keeps consecutive blank lines around rendered blocks", async ({ page, request }, info) => {
   const name = "Markdown spacing " + info.project.name;
   const project = await (await request.post("/api/projects", { data: { name } })).json();
