@@ -66,10 +66,12 @@ export const CanvasItem = memo(function CanvasItem({ data, selected, isConnectab
   const inlineProps = editing ? {
     onClick: stop, onDoubleClick: stop, onContextMenu: stop, onKeyDown: finishWithKey,
   } : undefined;
-  const captionInput = editing && (
+  const captionContent = editing ? (
     <textarea className="node-inline-caption nodrag nopan nowheel" ref={firstEdit}
       aria-label="캔버스 텍스트" value={caption} maxLength={500000}
       onChange={(event) => update(id, { text: event.target.value })} />
+  ) : caption && (
+    <div className="canvas-markdown"><MarkdownText>{caption}</MarkdownText></div>
   );
 
   return (
@@ -100,7 +102,7 @@ export const CanvasItem = memo(function CanvasItem({ data, selected, isConnectab
                 placeholder="장면 설명" value={item.markdown ?? ""} maxLength={500000}
                 onChange={(event) => update(id, { markdown: event.target.value })} />
             ) : item.markdown && (
-              <div className="scene-card-markdown"><MarkdownText>{item.markdown}</MarkdownText></div>
+              <div className="canvas-markdown"><MarkdownText>{item.markdown}</MarkdownText></div>
             )}
           </div>
         </article>
@@ -117,11 +119,11 @@ export const CanvasItem = memo(function CanvasItem({ data, selected, isConnectab
             markerEnd={item.arrowhead ? `url(#arrow-${id})` : undefined} />
         </svg>
       ) : type === "text" ? (
-        <div className="free-text" style={visual} {...inlineProps}>{editing ? captionInput : <span>{caption}</span>}</div>
+        <div className="free-text" style={visual} {...inlineProps}>{captionContent}</div>
       ) : (
         <div className="shape-face" style={visual} {...inlineProps}>
           <SketchOutline width={width} height={height} paths={outline} />
-          {editing ? captionInput : caption && <span>{caption}</span>}
+          {captionContent}
         </div>
       )}
       {editing && (

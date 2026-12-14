@@ -131,28 +131,26 @@
 .scene-card-head > strong { flex: 1; min-width: 0; line-height: 1.3; overflow-wrap: anywhere; }
 .scene-start { padding: 2px 6px; font: 10px system-ui, sans-serif; border-radius: 5px; color: var(--board-label); background: var(--board-badge); white-space: nowrap; }
 .scene-card img { min-height: 25px; max-height: 70%; width: 100%; object-fit: cover; border-radius: 5px; }
-.scene-card-markdown {
-  min-height: 0; overflow: hidden; overflow-wrap: anywhere;
-  font-size: var(--scene-body-size); line-height: 1.4; font-synthesis: weight style;
+.canvas-markdown {
+  position: relative; width: 100%; min-height: 0; max-height: 100%;
+  overflow: hidden; overflow-wrap: anywhere; font-synthesis: weight style;
 }
-.scene-card-markdown :where(p, h1, h2, h3, h4, h5, h6, ul, ol, blockquote, pre) { margin: 0; }
-.scene-card-markdown > * + * { margin-block-start: .45em; }
-.scene-card-markdown :is(p, li) { white-space: pre-line; }
-.scene-card-markdown :is(h1, h2) { font-size: 1.2em; }
-.scene-card-markdown :is(h3, h4, h5, h6) { font-size: 1.08em; }
-.scene-card-markdown :is(ul, ol) { padding-inline-start: 1.3em; }
-.scene-card-markdown blockquote { border-inline-start: 2px solid currentColor; padding-inline-start: .55em; }
-.scene-card-markdown pre { white-space: pre-wrap; }
-.scene-card-markdown a { color: var(--accent); }
+.scene-card-content > .canvas-markdown { font-size: var(--scene-body-size); line-height: 1.4; }
+.canvas-markdown :where(p, h1, h2, h3, h4, h5, h6, ul, ol, blockquote, pre) { margin: 0; }
+.canvas-markdown > * + * { margin-block-start: .45em; }
+.canvas-markdown :is(p, li) { white-space: pre-line; }
+.canvas-markdown :is(h1, h2) { font-size: 1.2em; }
+.canvas-markdown :is(h3, h4, h5, h6) { font-size: 1.08em; }
+.canvas-markdown :is(ul, ol) { padding-inline-start: 1.3em; }
+.canvas-markdown blockquote { border-inline-start: 2px solid currentColor; padding-inline-start: .55em; }
+.canvas-markdown pre { white-space: pre-wrap; }
+.canvas-markdown a { color: var(--accent); }
 
 .shape-face, .free-text, .board-image, .board-stroke { width: 100%; height: 100%; }
-.shape-face { position: relative; display: grid; place-items: center; padding: 7px; }
+.shape-face, .free-text { display: flex; align-items: center; }
+.shape-face { position: relative; padding: 7px; }
 .component-outline { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
-.shape-face span, .free-text span {
-  position: relative; display: block; width: 100%; max-height: 100%;
-  white-space: pre-wrap; overflow-wrap: anywhere; overflow: hidden;
-}
-.free-text { display: flex; align-items: center; white-space: pre-wrap; overflow-wrap: anywhere; overflow: hidden; padding: 2px 4px; line-height: 1.2; }
+.free-text { overflow: hidden; padding: 2px 4px; line-height: 1.2; }
 .board-image { display: block; object-fit: fill; }
 .board-stroke { display: block; overflow: visible; }
 

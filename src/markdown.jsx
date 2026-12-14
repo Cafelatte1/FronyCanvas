@@ -1,4 +1,4 @@
-import React from "react";
+import React, { memo } from "react";
 import ReactMarkdown from "react-markdown";
 
 const components = {
@@ -8,6 +8,6 @@ const components = {
   ),
 };
 
-export function MarkdownText({ children }) {
+export const MarkdownText = memo(function MarkdownText({ children }) {
   return <ReactMarkdown components={components}>{children}</ReactMarkdown>;
-}
+});

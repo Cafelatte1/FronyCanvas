@@ -147,7 +147,7 @@ test("scene text edits in place and its separate settings persist", async ({ pag
   await button(scene, "편집 완료").click();
   await expect(scene.locator("svg.component-outline path")).toHaveAttribute("d", /C/);
   await expect(scene.locator(".scene-card")).toHaveCSS("font-family", /MyCanvasSketch/);
-  const body = scene.locator(".scene-card-markdown");
+  const body = scene.locator(".canvas-markdown");
   await expect(body.getByRole("heading", { name: "개요" })).toBeVisible();
   await expect(body.getByRole("listitem")).toHaveText("마지막 항목");
   const bold = await body.locator("strong").boundingBox();
@@ -183,6 +183,48 @@ test("scene text edits in place and its separate settings persist", async ({ pag
   await expect(scene.getByText("막차")).toBeVisible();
   await expect(scene.getByRole("heading", { name: "개요" })).toBeVisible();
   await expect(scene.locator(".scene-card")).toHaveCSS("text-align", "right");
+});
+
+test("standalone text and shape captions render Markdown outside editing", async ({ page, request }, info) => {
+  const name = "Component Markdown " + info.project.name;
+  const project = await (await request.post("/api/projects", { data: { name } })).json();
+  const markdown = "## 제목\n\n**첫 줄**\n*둘째 줄*\n\n- 목록";
+  const types = ["text", "rect", "ellipse", "diamond"];
+  const board = {
+    type: "mycanvas-board", version: 1, files: {}, links: [], startSceneId: null,
+    viewport: { x: 0, y: 0, zoom: 1 },
+    items: types.map((type, index) => ({
+      id: type, type, x: 60 + index % 2 * 300, y: 95 + Math.floor(index / 2) * 200,
+      width: 220, height: 155, text: markdown, textAlign: type === "text" ? "right" : "center",
+    })),
+  };
+  const path = "/api/projects/" + project.id + "/canvases";
+  const canvas = await (await request.post(path, { data: { name: "Markdown", board } })).json();
+  await open(page, name, canvas.name);
+
+  for (const type of types) {
+    const item = page.locator(".type-" + type);
+    const body = item.locator(".canvas-markdown");
+    await expect(body.getByRole("heading", { name: "제목" })).toBeVisible();
+    await expect(body.getByRole("listitem")).toHaveText("목록");
+    await expect(body).toHaveCSS("text-align", type === "text" ? "right" : "center");
+    const firstLine = await body.locator("strong").boundingBox();
+    const secondLine = await body.locator("em").boundingBox();
+    expect(secondLine.y).toBeGreaterThan(firstLine.y);
+  }
+
+  const rect = page.locator(".type-rect");
+  await rect.dblclick();
+  const editor = rect.getByRole("textbox", { name: "캔버스 텍스트" });
+  await expect(editor).toHaveValue(markdown);
+  await expect(rect.locator(".canvas-markdown")).toHaveCount(0);
+  await editor.fill("**수정한 제목**\n다음 줄");
+  await button(rect, "편집 완료").click();
+  await expect(rect.locator(".canvas-markdown strong")).toHaveText("수정한 제목");
+  await expect.poll(async () => {
+    const saved = await (await request.get(path + "/" + canvas.id)).json();
+    return saved.items.find(({ id }) => id === "rect").text;
+  }).toBe("**수정한 제목**\n다음 줄");
 });
 
 test("selection, panning, and zoom share the default tool", async ({ page, request }, info) => {
