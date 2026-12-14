@@ -524,7 +524,7 @@ function BoardWorkspace({ active, busy, path, register, inspectorTarget, showIns
             {exportMenu && <div className="board-export-menu">
               <button onClick={() => exportAs("png")}>PNG 이미지</button>
               <button onClick={() => exportAs("svg")}>SVG 이미지</button>
-              <button onClick={() => exportAs("json")}>MyCanvas 파일</button>
+              <button onClick={() => exportAs("json")}>FronyCanvas 파일</button>
               {active.hasOriginal && <a href={`/api/projects${path}/original`} download>Excalidraw 원본</a>}
             </div>}
           </div>

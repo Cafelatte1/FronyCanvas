@@ -5,10 +5,12 @@ import { dirname, join, resolve } from "node:path";
 import { emptyBoard, validateBoard } from "./board.mjs";
 
 const app = express();
-const dataDir = resolve(process.env.MYCANVAS_DATA_DIR || "data");
+// MYCANVAS_* names from before the rename still work when the new name is unset.
+const setting = (name) => process.env[`FRONYCANVAS_${name}`] || process.env[`MYCANVAS_${name}`];
+const dataDir = resolve(setting("DATA_DIR") || "data");
 const projects = join(dataDir, "projects");
 const port = Number(process.env.PORT ?? 5001);
-const host = process.env.MYCANVAS_HOST || "127.0.0.1";
+const host = setting("HOST") || "127.0.0.1";
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const loopback = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]+)?$/i;
 
@@ -176,7 +178,7 @@ function setArchived(metadata, archived) {
 
 function parseBackup(value) {
   if (
-    !value || value.type !== "mycanvas-project" || value.version !== 1 ||
+    !value || !["fronycanvas-project", "mycanvas-project"].includes(value.type) || value.version !== 1 ||
     !value.project || !Array.isArray(value.canvases) || value.canvases.length > 2000
   ) fail(400, "올바른 프로젝트 백업 파일이 아닙니다.");
   const project = { name: title(value.project.name), description: description(value.project.description) };
@@ -313,7 +315,7 @@ app.get("/api/projects/:projectId/backup", async (req, res) => {
       result.push(entry);
     }
     return {
-      type: "mycanvas-project",
+      type: "fronycanvas-project",
       version: 1,
       project: { name: project.name, description: await readFile(join(path, "description.md"), "utf8") },
       canvases: result,
@@ -323,7 +325,7 @@ app.get("/api/projects/:projectId/backup", async (req, res) => {
   if (Buffer.byteLength(JSON.stringify(backup), "utf8") > 96 * 1024 * 1024) {
     fail(413, "프로젝트가 백업 용량을 초과했습니다.");
   }
-  res.attachment("mycanvas-project.json").json(backup);
+  res.attachment("fronycanvas-project.json").json(backup);
 });
 
 app.put("/api/projects/:projectId/description", async (req, res) => {
@@ -409,7 +411,7 @@ app.put("/api/projects/:projectId/canvases/:canvasId", async (req, res) => {
 app.use("/api", (_req, res) => res.status(404).json({ error: "요청을 찾을 수 없습니다." }));
 
 // Replace the old Excalidraw worker at its original URL so its offline page
-// cannot hide MyCanvas. Leave localStorage, IndexedDB, and caches untouched.
+// cannot hide FronyCanvas. Leave localStorage, IndexedDB, and caches untouched.
 app.get(["/sw.js", "/service-worker.js"], (_req, res) => {
   res.set("Cache-Control", "no-store").type("js").send(`
     self.addEventListener("install", (event) => event.waitUntil(self.skipWaiting()));
@@ -434,5 +436,5 @@ app.use((error, _req, res, _next) => {
 
 await mkdir(projects, { recursive: true });
 app.listen(port, host, function () {
-  console.log(`MyCanvas is listening on ${host}:${this.address().port}`);
+  console.log(`FronyCanvas is listening on ${host}:${this.address().port}`);
 });

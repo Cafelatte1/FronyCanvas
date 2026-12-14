@@ -1,9 +1,12 @@
 const itemTypes = new Set(["scene", "text", "rect", "ellipse", "diamond", "image", "stroke"]);
 const mimeTypes = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 const identifier = /^[A-Za-z0-9_-]{1,128}$/;
+const boardType = "fronycanvas-board";
+// Boards saved before the rename carry the old type; accept and rewrite it.
+const legacyBoardType = "mycanvas-board";
 
 function invalid() {
-  throw Object.assign(new Error("올바른 MyCanvas 캔버스가 아닙니다."), { status: 400 });
+  throw Object.assign(new Error("올바른 FronyCanvas 캔버스가 아닙니다."), { status: 400 });
 }
 
 function record(value) {
@@ -36,7 +39,7 @@ function validateFiles(files) {
 
 export function emptyBoard() {
   return {
-    type: "mycanvas-board",
+    type: boardType,
     version: 1,
     items: [],
     links: [],
@@ -48,7 +51,7 @@ export function emptyBoard() {
 
 export function validateBoard(board) {
   if (
-    !record(board) || board.type !== "mycanvas-board" || board.version !== 1 ||
+    !record(board) || (board.type !== boardType && board.type !== legacyBoardType) || board.version !== 1 ||
     !Array.isArray(board.items) || board.items.length > 10_000 ||
     !Array.isArray(board.links) || board.links.length > 20_000 ||
     !record(board.viewport) ||
@@ -108,5 +111,5 @@ export function validateBoard(board) {
     if (link.kind === "story" && (items.get(link.from).type !== "scene" || items.get(link.to).type !== "scene")) invalid();
     linkIds.add(link.id);
   }
-  return board;
+  return { ...board, type: boardType };
 }

@@ -3,9 +3,9 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const data = await mkdtemp(join(tmpdir(), "mycanvas-e2e-"));
+const data = await mkdtemp(join(tmpdir(), "fronycanvas-e2e-"));
 const server = spawn(process.execPath, ["server/index.mjs"], {
-  env: { ...process.env, PORT: "5511", MYCANVAS_HOST: "127.0.0.1", MYCANVAS_DATA_DIR: data },
+  env: { ...process.env, PORT: "5511", FRONYCANVAS_HOST: "127.0.0.1", FRONYCANVAS_DATA_DIR: data },
   stdio: "inherit",
 });
 for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => server.kill(signal));

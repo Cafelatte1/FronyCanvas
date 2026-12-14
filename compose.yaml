@@ -1,11 +1,11 @@
 services:
-  mycanvas:
+  fronycanvas:
     build: .
     ports:
-      - "127.0.0.1:${MYCANVAS_PORT:-5000}:5001"
+      - "127.0.0.1:${FRONYCANVAS_PORT:-${MYCANVAS_PORT:-5000}}:5001"
     volumes:
       - type: bind
-        source: "${MYCANVAS_DATA_DIR:-./data}"
+        source: "${FRONYCANVAS_DATA_DIR:-${MYCANVAS_DATA_DIR:-./data}}"
         target: /data
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5001/api/projects').then(response => { if (!response.ok) process.exit(1); }).catch(() => process.exit(1))"]

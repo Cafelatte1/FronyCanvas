@@ -1,7 +1,8 @@
 import { emptyBoard, validateBoard } from "../server/board.mjs";
 import { keepUsedFiles } from "./board-model.js";
 
-const prefix = "MyCanvas selection v1\n";
+const prefix = "FronyCanvas selection v1\n";
+const legacyPrefix = "MyCanvas selection v1\n";
 let localCopy;
 
 export function selectedComponents(board, itemIds) {
@@ -21,9 +22,10 @@ export function clipboardText(components) {
 }
 
 export function readClipboardText(text) {
-  if (!text.startsWith(prefix)) return null;
+  const start = [prefix, legacyPrefix].find((value) => text.startsWith(value));
+  if (!start) return null;
   try {
-    return validateBoard(JSON.parse(text.slice(prefix.length)));
+    return validateBoard(JSON.parse(text.slice(start.length)));
   } catch {
     return null;
   }

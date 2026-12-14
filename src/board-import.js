@@ -268,7 +268,7 @@ export function convertExcalidraw(drawing) {
 
   return {
     board: {
-      type: "mycanvas-board",
+      type: "fronycanvas-board",
       version: 1,
       items,
       links,

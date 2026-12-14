@@ -13,7 +13,7 @@ goto usage
 :start
 docker compose up --build --wait
 if errorlevel 1 goto finish
-for /f "delims=" %%A in ('docker compose port mycanvas 5001') do echo MyCanvas: http://%%A
+for /f "delims=" %%A in ('docker compose port fronycanvas 5001') do echo FronyCanvas: http://%%A
 goto finish
 
 :stop

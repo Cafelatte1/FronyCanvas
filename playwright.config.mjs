@@ -7,7 +7,7 @@ export default defineConfig({
   timeout: 35_000,
   use: { baseURL: url, trace: "retain-on-failure" },
   projects: [
-    { name: "chromium", use: { ...devices["Desktop Chrome"], channel: process.env.MYCANVAS_CHROMIUM_CHANNEL } },
+    { name: "chromium", use: { ...devices["Desktop Chrome"], channel: process.env.FRONYCANVAS_CHROMIUM_CHANNEL ?? process.env.MYCANVAS_CHROMIUM_CHANNEL } },
     { name: "webkit", use: { ...devices["Desktop Safari"] } },
   ],
   webServer: {

@@ -1,4 +1,4 @@
-# MyCanvas
+# FronyCanvas
 
 A local-first visual workspace for story planning. Mix scene cards, handwritten shapes, text, images, and freehand strokes on one canvas, then play the story branches you connect.
 
@@ -38,7 +38,9 @@ Projects and their canvases live in the repository's `data/projects/` directory.
 
 Boards save automatically after changes. When editing the same board in two tabs, a conflicting save is reported so the unsaved version can be saved as a new canvas. Use the project backup action to download a portable project including board content, embedded images, and any preserved Excalidraw originals. Restoring a backup creates a new project. For a filesystem backup, stop the app and copy the whole `data/` directory.
 
-Canvas exports include PNG, SVG, and the editable `.mycanvas.json` format. Existing `.excalidraw` files can be imported; supported objects are converted and the original is retained. Some Excalidraw styling and objects do not have an exact equivalent. The canvas menu provides the original file when one is available.
+Canvas exports include PNG, SVG, and the editable `.fronycanvas.json` format. Existing `.excalidraw` files can be imported; supported objects are converted and the original is retained. Some Excalidraw styling and objects do not have an exact equivalent. The canvas menu provides the original file when one is available.
+
+FronyCanvas was previously named MyCanvas. Boards, project backups, and `.mycanvas.json` files from that version still open, and `MYCANVAS_*` environment variables are still read when the matching `FRONYCANVAS_*` variable is unset.
 
 Ordinary board requests are limited to 48 MiB and project backup imports to 96 MiB. Very large images or projects may need smaller files. Use the project's export and backup features before moving to a different computer or removing application data.
 
@@ -54,6 +56,6 @@ npx playwright install --with-deps chromium webkit
 npm run test:e2e
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for isolated development and verification. For a second local instance, set `MYCANVAS_PORT=5001` and use a separate checkout and data directory. Detailed platform commands are in [AGENTS.md](AGENTS.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md) for isolated development and verification. For a second local instance, set `FRONYCANVAS_PORT=5001` and use a separate checkout and data directory. Detailed platform commands are in [AGENTS.md](AGENTS.md).
 
 The repository's existing [LICENSE](LICENSE) retains the upstream Excalidraw MIT notice. Bundled fonts and other components have their own attribution and license details in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

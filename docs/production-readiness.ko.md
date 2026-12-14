@@ -1,4 +1,4 @@
-# MyCanvas 제품 출시 기준
+# FronyCanvas 제품 출시 기준
 
 로컬 1인용 스토리보드 겸 자유 캔버스 기준입니다. [Excalidraw의 자유 캔버스 기능](https://github.com/excalidraw/excalidraw), [draw.io 서식 패널](https://www.drawio.com/docs/manual/editor/panels/format-panel/)과 [배치 도구](https://www.drawio.com/docs/manual/editor/alignment-tools/), [Fabletoria의 분기 편집과 재생](https://github.com/guilhermeljs/fabletoria), [React Flow의 키보드·접근성 기능](https://reactflow.dev/learn/advanced-use/accessibility)을 참고했습니다.
 

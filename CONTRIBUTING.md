@@ -17,12 +17,12 @@ npm run test:e2e
 On macOS or Linux, launch a second Docker Compose project from the separate checkout using an explicit project name and port:
 
 ```sh
-MYCANVAS_PORT=5001 docker compose -p mycanvas-dev up --build --wait
-MYCANVAS_PORT=5001 docker compose -p mycanvas-dev logs
-MYCANVAS_PORT=5001 docker compose -p mycanvas-dev down
+FRONYCANVAS_PORT=5001 docker compose -p fronycanvas-dev up --build --wait
+FRONYCANVAS_PORT=5001 docker compose -p fronycanvas-dev logs
+FRONYCANVAS_PORT=5001 docker compose -p fronycanvas-dev down
 ```
 
-On PowerShell, use `$env:MYCANVAS_PORT = '5001'` before the same Docker Compose commands. The separate checkout's `data/` is mounted into the container and should contain only test data. Never point a test container at another user's existing data directory. Do not add `-v` to `docker compose down` when preserving volumes.
+On PowerShell, use `$env:FRONYCANVAS_PORT = '5001'` before the same Docker Compose commands. The separate checkout's `data/` is mounted into the container and should contain only test data. Never point a test container at another user's existing data directory. Do not add `-v` to `docker compose down` when preserving volumes.
 
 ## Changes
 

@@ -126,7 +126,8 @@ function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [theme, setTheme] = useState(() => {
     try {
-      const saved = localStorage.getItem("mycanvas-theme");
+      // Fall back to the key used before the rename.
+      const saved = localStorage.getItem("fronycanvas-theme") ?? localStorage.getItem("mycanvas-theme");
       return themeOptions.some(([value]) => value === saved) ? saved : "system";
     } catch {
       return "system";
@@ -161,7 +162,7 @@ function App() {
     document.documentElement.dataset.theme = colorMode;
     document.documentElement.style.colorScheme = colorMode;
     try {
-      localStorage.setItem("mycanvas-theme", theme);
+      localStorage.setItem("fronycanvas-theme", theme);
     } catch {
       // Theme selection remains usable for the current session.
     }
@@ -387,7 +388,7 @@ function App() {
       }
       const legacy = document?.type === "excalidraw" ? document : undefined;
       const converted = legacy ? convertExcalidraw(legacy) : { board: document };
-      const name = file.name.replace(/(?:\.mycanvas)?\.[^.]+$/, "").slice(0, 120) || "가져온 캔버스";
+      const name = file.name.replace(/(?:\.(?:frony|my)canvas)?\.[^.]+$/, "").slice(0, 120) || "가져온 캔버스";
       await addCanvas(name, converted, legacy);
     });
   }

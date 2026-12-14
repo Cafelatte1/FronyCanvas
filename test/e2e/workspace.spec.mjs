@@ -76,7 +76,7 @@ test("onboarding, branching preview, whole-project recovery and trash", async ({
   const backup = page.waitForEvent("download");
   await button(page, "프로젝트 백업").click();
   const file = await backup;
-  expect(file.suggestedFilename()).toMatch(/\.mycanvas-project\.json$/);
+  expect(file.suggestedFilename()).toMatch(/\.fronycanvas-project\.json$/);
   const raw = await readFile(await file.path());
   expect(JSON.parse(raw).canvases[0].board.links).toHaveLength(2);
 
@@ -97,11 +97,38 @@ test("onboarding, branching preview, whole-project recovery and trash", async ({
   await expect(page.locator(".type-scene")).toHaveCount(3);
 });
 
+test("a theme and canvas file saved under the MyCanvas name still load", async ({ page, request }, info) => {
+  await page.addInitScript(() => {
+    if (!localStorage.getItem("fronycanvas-theme")) localStorage.setItem("mycanvas-theme", "dark");
+  });
+  const name = `Legacy files ${info.project.name}`;
+  await request.post("/api/projects", { data: { name } });
+  await page.goto("/");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  expect(await page.evaluate(() => localStorage.getItem("fronycanvas-theme"))).toBe("dark");
+
+  await button(page, name).click();
+  const [chooser] = await Promise.all([
+    page.waitForEvent("filechooser"),
+    button(page, "캔버스 파일 가져오기").click(),
+  ]);
+  const board = {
+    type: "mycanvas-board", version: 1, files: {}, links: [], startSceneId: null,
+    viewport: { x: 0, y: 0, zoom: 1 },
+    items: [{ id: "note", type: "text", x: 80, y: 80, width: 220, height: 64, text: "옛 메모" }],
+  };
+  await chooser.setFiles({
+    name: "옛 캔버스.mycanvas.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(board)),
+  });
+  await expect(button(page, "옛 캔버스")).toBeVisible();
+  await expect(page.locator(".type-text").getByText("옛 메모")).toBeVisible();
+});
+
 test("dark outlines are readable, rounded, and exported in the artwork ink", async ({ page, request }, testInfo) => {
   const name = `Rounded test ${testInfo.project.name}`;
   const created = await (await request.post("/api/projects", { data: { name } })).json();
   const preview = {
-    type: "mycanvas-board", version: 1, files: {}, links: [], startSceneId: null,
+    type: "fronycanvas-board", version: 1, files: {}, links: [], startSceneId: null,
     viewport: { x: 0, y: 0, zoom: 1 },
     items: [{ id: "rect", type: "rect", x: 120, y: 130, width: 420, height: 220, stroke: "#101010", roughness: 0 }],
   };
@@ -146,7 +173,7 @@ test("scene text edits in place and its separate settings persist", async ({ pag
   await scene.getByRole("textbox", { name: "장면 설명 (Markdown)" }).fill(markdown);
   await button(scene, "편집 완료").click();
   await expect(scene.locator("svg.component-outline path")).toHaveAttribute("d", /C/);
-  await expect(scene.locator(".scene-card")).toHaveCSS("font-family", /MyCanvasSketch/);
+  await expect(scene.locator(".scene-card")).toHaveCSS("font-family", /FronyCanvasSketch/);
   const body = scene.locator(".canvas-markdown");
   await expect(body.getByRole("heading", { name: "개요" })).toBeVisible();
   await expect(body.getByRole("listitem")).toHaveText("마지막 항목");
@@ -193,7 +220,7 @@ test("standalone text and shape captions render Markdown outside editing", async
   const markdown = "## 제목\n\n**첫 줄**\n*둘째 줄*\n\n- 목록";
   const types = ["text", "rect", "ellipse", "diamond"];
   const board = {
-    type: "mycanvas-board", version: 1, files: {}, links: [], startSceneId: null,
+    type: "fronycanvas-board", version: 1, files: {}, links: [], startSceneId: null,
     viewport: { x: 0, y: 0, zoom: 1 },
     items: types.map((type, index) => ({
       id: type, type, x: 60 + index % 2 * 300, y: 95 + Math.floor(index / 2) * 200,
@@ -240,7 +267,7 @@ test("Markdown pipe tables render with readable cells in a dark canvas", async (
     "| 쿼터뷰 | Isometric | 약 30~45도 위에서 아래로 내려다본다. |",
   ].join("\n");
   const board = {
-    type: "mycanvas-board", version: 1, files: {}, links: [], startSceneId: null,
+    type: "fronycanvas-board", version: 1, files: {}, links: [], startSceneId: null,
     viewport: { x: 0, y: 0, zoom: 1 },
     items: [{ id: "angles", type: "rect", x: 75, y: 100, width: 310, height: 115, text: markdown }],
   };
@@ -292,7 +319,7 @@ test("canvas Markdown keeps consecutive blank lines around rendered blocks", asy
     "| 열 | 값 |", "| --- | --- |", "| 이름 | 메모 |", "", "",
   ].join("\n");
   const board = {
-    type: "mycanvas-board", version: 1, files: {}, links: [], startSceneId: "scene",
+    type: "fronycanvas-board", version: 1, files: {}, links: [], startSceneId: "scene",
     viewport: { x: 0, y: 0, zoom: 1 },
     items: [
       { id: "scene", type: "scene", x: 60, y: 50, width: 235, height: 420, title: "장면", markdown },
@@ -326,7 +353,7 @@ test("resize works near corners and along edges", async ({ page, request }, info
   const project = await (await request.post("/api/projects", { data: { name } })).json();
   const path = "/api/projects/" + project.id + "/canvases";
   const board = {
-    type: "mycanvas-board", version: 1, files: {}, links: [], startSceneId: null,
+    type: "fronycanvas-board", version: 1, files: {}, links: [], startSceneId: null,
     viewport: { x: 0, y: 0, zoom: 1 },
     items: [{ id: "rectangle", type: "rect", x: 120, y: 160, width: 160, height: 100 }],
   };
@@ -363,7 +390,7 @@ test("copy and paste carry components, attachments, and their links across canva
     dataURL: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a/pkAAAAASUVORK5CYII=",
   };
   const board = {
-    type: "mycanvas-board", version: 1, files: { cover: image },
+    type: "fronycanvas-board", version: 1, files: { cover: image },
     viewport: { x: 0, y: 0, zoom: 1 }, startSceneId: "two",
     items: [
       { id: "one", type: "scene", x: 50, y: 100, width: 155, height: 90, title: "선택 장면", fileId: "cover" },
@@ -398,7 +425,7 @@ test("copy and paste carry components, attachments, and their links across canva
     document.activeElement.dispatchEvent(new ClipboardEvent("copy", { bubbles: true, cancelable: true, clipboardData }));
     return clipboardData.getData("text/plain");
   });
-  expect(text).toContain("MyCanvas selection v1");
+  expect(text).toContain("FronyCanvas selection v1");
 
   await button(page, target.name).click();
   await expect(page.locator(".react-flow__node")).toHaveCount(0);
@@ -434,7 +461,7 @@ test("selection, panning, and zoom share the default tool", async ({ page, reque
   const name = "Navigation " + info.project.name;
   const project = await (await request.post("/api/projects", { data: { name } })).json();
   const board = {
-    type: "mycanvas-board", version: 1, files: {}, links: [], startSceneId: null,
+    type: "fronycanvas-board", version: 1, files: {}, links: [], startSceneId: null,
     viewport: { x: 0, y: 0, zoom: 1 },
     items: [
       { id: "one", type: "rect", x: 120, y: 160, width: 100, height: 80 },

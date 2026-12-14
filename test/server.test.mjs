@@ -11,31 +11,42 @@ let processHandle;
 let dataDir;
 let base;
 
-before(async () => {
-  dataDir = await mkdtemp(join(tmpdir(), "mycanvas-api-test-"));
-  processHandle = spawn(process.execPath, ["server/index.mjs"], {
+async function startServer(env) {
+  const child = spawn(process.execPath, ["server/index.mjs"], {
     cwd: process.cwd(),
-    env: { ...process.env, MYCANVAS_DATA_DIR: dataDir, MYCANVAS_HOST: "127.0.0.1", PORT: "0" },
+    env: { ...env, PORT: "0" },
     stdio: ["ignore", "pipe", "pipe"],
   });
-  processHandle.stderr.on("data", (chunk) => process.stderr.write(chunk));
+  child.stderr.on("data", (chunk) => process.stderr.write(chunk));
   let output = "";
-  for await (const chunk of processHandle.stdout) {
+  for await (const chunk of child.stdout) {
     output += chunk.toString();
     const match = output.match(/listening on 127\.0\.0\.1:(\d+)/);
-    if (match) {
-      base = `http://127.0.0.1:${match[1]}/api/projects`;
-      break;
-    }
+    if (match) return { child, base: `http://127.0.0.1:${match[1]}/api/projects` };
   }
-  assert.ok(base, "test server did not start");
+  assert.fail("test server did not start");
+}
+
+async function stopServer(child) {
+  if (child?.exitCode === null) {
+    child.kill("SIGTERM");
+    await once(child, "exit");
+  }
+}
+
+function withoutNameVariables() {
+  return Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(FRONY|MY)CANVAS_/.test(name)));
+}
+
+before(async () => {
+  dataDir = await mkdtemp(join(tmpdir(), "fronycanvas-api-test-"));
+  ({ child: processHandle, base } = await startServer({
+    ...withoutNameVariables(), FRONYCANVAS_DATA_DIR: dataDir, FRONYCANVAS_HOST: "127.0.0.1",
+  }));
 });
 
 after(async () => {
-  if (processHandle?.exitCode === null) {
-    processHandle.kill("SIGTERM");
-    await once(processHandle, "exit");
-  }
+  await stopServer(processHandle);
   if (dataDir) await rm(dataDir, { recursive: true, force: true });
 });
 
@@ -126,7 +137,7 @@ test("backup and restore preserve scenes, images, legacy bytes and archived canv
 test("bad project imports and cross-origin requests leave no partial projects", async () => {
   const before = await readdir(join(dataDir, "projects"));
   const response = await request("/import", "POST", {
-    type: "mycanvas-project", version: 1,
+    type: "fronycanvas-project", version: 1,
     project: { name: "Invalid", description: "test" },
     canvases: [{ name: "valid", board: emptyBoard() }, { name: "invalid", board: { type: "bad" } }],
   });
@@ -146,4 +157,42 @@ test("project and canvas renaming and archive transitions reject invalid mutatio
   assert.equal((await request(canvasPath + "/name", "PUT", { name: "Not allowed" })).status, 409);
   assert.equal((await request(canvasPath + "/archive", "PUT", { archived: false })).status, 200);
   assert.equal((await request(canvasPath + "/name", "PUT", { name: "Restored" })).status, 200);
+});
+
+test("boards and backups saved as MyCanvas still load and are written under the new names", async () => {
+  assert.equal(emptyBoard().type, "fronycanvas-board");
+  const legacyBoard = { ...emptyBoard(), type: "mycanvas-board", viewport: { x: 5, y: 0, zoom: 1 } };
+  const project = await created("", { name: "Legacy" });
+  const canvas = await created(`/${project.id}/canvases`, { name: "Old board" });
+  const path = `/${project.id}/canvases/${canvas.id}`;
+  const tag = (await request(path)).headers.get("etag");
+  assert.equal((await request(path, "PUT", legacyBoard, { "If-Match": tag })).status, 204);
+  assert.deepEqual(await (await request(path)).json(), { ...legacyBoard, type: "fronycanvas-board" });
+
+  const restored = await created("/import", {
+    type: "mycanvas-project", version: 1,
+    project: { name: "Old backup", description: "" },
+    canvases: [{ name: "Old canvas", board: legacyBoard }],
+  });
+  const restoredBoard = await (await request(`/${restored.id}/canvases/${restored.canvases[0].id}`)).json();
+  assert.equal(restoredBoard.type, "fronycanvas-board");
+  const backupResponse = await request(`/${restored.id}/backup`);
+  assert.match(backupResponse.headers.get("content-disposition"), /fronycanvas-project\.json/);
+  assert.equal((await backupResponse.json()).type, "fronycanvas-project");
+});
+
+test("MYCANVAS_ environment variables still configure the server", async () => {
+  const legacyDir = await mkdtemp(join(tmpdir(), "fronycanvas-legacy-env-"));
+  let legacy;
+  try {
+    legacy = await startServer({ ...withoutNameVariables(), MYCANVAS_DATA_DIR: legacyDir, MYCANVAS_HOST: "127.0.0.1" });
+    const response = await fetch(legacy.base, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "Legacy env" }),
+    });
+    assert.equal(response.status, 201);
+    assert.equal((await readdir(join(legacyDir, "projects"))).length, 1);
+  } finally {
+    await stopServer(legacy?.child);
+    await rm(legacyDir, { recursive: true, force: true });
+  }
 });

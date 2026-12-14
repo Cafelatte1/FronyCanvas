@@ -1,5 +1,5 @@
 export const exampleProject = {
-  type: "mycanvas-project",
+  type: "fronycanvas-project",
   version: 1,
   project: {
     name: "예시 프로젝트",
@@ -8,7 +8,7 @@ export const exampleProject = {
   canvases: [{
     name: "이야기 흐름",
     board: {
-      type: "mycanvas-board", version: 1,
+      type: "fronycanvas-board", version: 1,
       items: [
         { id: "opening", type: "scene", x: 80, y: 180, width: 244, height: 165, title: "낯선 편지", markdown: "문 앞에서 **오래된 편지**를 발견한다." },
         { id: "read", type: "scene", x: 440, y: 80, width: 244, height: 165, title: "편지를 읽는다", markdown: "지도 한 장이 들어 있다." },
@@ -30,7 +30,7 @@ export function downloadProject(data, name) {
   const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
   const anchor = document.createElement("a");
   anchor.href = url;
-  anchor.download = `${filename}.mycanvas-project.json`;
+  anchor.download = `${filename}.fronycanvas-project.json`;
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();

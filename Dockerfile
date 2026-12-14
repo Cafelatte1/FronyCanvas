@@ -9,7 +9,7 @@ RUN npm run build && npm prune --omit=dev
 
 FROM node:24-alpine
 WORKDIR /app
-ENV MYCANVAS_HOST=0.0.0.0 PORT=5001 MYCANVAS_DATA_DIR=/data NODE_ENV=production
+ENV FRONYCANVAS_HOST=0.0.0.0 PORT=5001 FRONYCANVAS_DATA_DIR=/data NODE_ENV=production
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY server ./server
