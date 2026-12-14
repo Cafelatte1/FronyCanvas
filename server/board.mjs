@@ -1,7 +1,7 @@
 const itemTypes = new Set(["scene", "text", "rect", "ellipse", "diamond", "image", "stroke"]);
 const mimeTypes = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 const identifier = /^[A-Za-z0-9_-]{1,128}$/;
-const boardType = "fronycanvas-board";
+export const boardType = "fronycanvas-board";
 // Boards saved before the rename carry the old type; accept and rewrite it.
 const legacyBoardType = "mycanvas-board";
 

@@ -122,6 +122,12 @@ test("a theme and canvas file saved under the MyCanvas name still load", async (
   });
   await expect(button(page, "옛 캔버스")).toBeVisible();
   await expect(page.locator(".type-text").getByText("옛 메모")).toBeVisible();
+  const exported = page.waitForEvent("download");
+  await tool(page, "내보내기").click();
+  await button(page, "FronyCanvas 파일").click();
+  const file = await exported;
+  expect(file.suggestedFilename().normalize("NFC")).toBe("옛 캔버스.fronycanvas.json");
+  expect(JSON.parse(await readFile(await file.path(), "utf8")).type).toBe("fronycanvas-board");
 });
 
 test("dark outlines are readable, rounded, and exported in the artwork ink", async ({ page, request }, testInfo) => {

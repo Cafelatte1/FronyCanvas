@@ -1,3 +1,4 @@
+import { boardType } from "../server/board.mjs";
 import { plainMarkdown, safeColor } from "./board-model.js";
 import { sketchFontFamily, embeddedSketchFontCss } from "./sketch-fonts.js";
 import { sketchShape } from "./sketch-shapes.js";
@@ -280,7 +281,8 @@ async function svgToPng(svg, bounds) {
 export async function downloadBoard(board, name, format) {
   const filename = String(name || "canvas").replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").trim() || "canvas";
   if (format === "json") {
-    saveBlob(new Blob([JSON.stringify(board, null, 2)], { type: "application/json;charset=utf-8" }), `${filename}.fronycanvas.json`);
+    // A board opened from an older save may still carry the pre-rename id.
+    saveBlob(new Blob([JSON.stringify({ ...board, type: boardType }, null, 2)], { type: "application/json;charset=utf-8" }), `${filename}.fronycanvas.json`);
     return;
   }
   if (format !== "svg" && format !== "png") throw new Error("지원하지 않는 내보내기 형식입니다.");
