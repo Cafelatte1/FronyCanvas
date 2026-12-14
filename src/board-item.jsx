@@ -4,7 +4,7 @@ import { safeColor } from "./board-model.js";
 import { BoardIcon } from "./board-icons.jsx";
 import { MarkdownText } from "./markdown.jsx";
 import { sketchFontFamily } from "./sketch-fonts.js";
-import { canvasInk, rectangleRadius, sketchShape } from "./sketch-shapes.js";
+import { canvasInk, rectangleRadius, sceneRadius, sketchShape } from "./sketch-shapes.js";
 
 const shapes = new Set(["rect", "ellipse", "diamond"]);
 const fonts = {
@@ -12,6 +12,9 @@ const fonts = {
   sans: "system-ui, sans-serif",
   mono: "ui-monospace, monospace",
 };
+// Scene cards write the handwritten option as Gaegu titles over a Gowun Dodum body.
+const sceneBodyFont = "var(--font-body)";
+const chips = { start: "시작", end: "끝" };
 
 export function isTextComponent(item) {
   return item.type === "text" || item.type === "scene" || shapes.has(item.type);
@@ -46,22 +49,23 @@ function CanvasMarkdown({ children }) {
 }
 
 export const CanvasItem = memo(function CanvasItem({ data, selected, isConnectable }) {
-  const { item, file, start, dark, editing, update, finish, pickImage } = data;
+  const { item, file, kind, dark, editing, update, finish, pickImage } = data;
   const { id, type, width, height, roughness, fill, strokeWidth } = item;
   const isScene = type === "scene";
   const isShape = shapes.has(type);
   const connectable = isConnectable && !editing && isScene;
+  const handwritten = !fonts[item.fontFamily] || item.fontFamily === "handwritten";
   const visual = {
     transform: item.angle ? `rotate(${item.angle}deg)` : undefined,
-    color: canvasInk(item.color ?? (type === "text" ? item.stroke : undefined), dark),
+    color: isScene && !item.color ? undefined : canvasInk(item.color ?? (type === "text" ? item.stroke : undefined), dark),
     fontSize: item.fontSize ?? (isScene ? 18 : type === "text" ? 22 : 16),
-    fontFamily: fonts[item.fontFamily] ?? fonts.handwritten,
+    fontFamily: isScene && handwritten ? sceneBodyFont : fonts[item.fontFamily] ?? fonts.handwritten,
     textAlign: item.textAlign ?? (isShape ? "center" : "left"),
   };
   const caption = item.text ?? "";
   const stroke = canvasInk(item.stroke, dark);
   const outline = useMemo(() => (isShape || isScene) ? sketchShape(isScene ? "rect" : type, width, height, {
-    id, stroke, fill: isScene ? undefined : fill, strokeWidth, roughness,
+    id, stroke, fill: isScene ? undefined : fill, strokeWidth, roughness, radius: isScene ? sceneRadius : undefined,
   }) : [], [isScene, isShape, type, width, height, id, stroke, fill, strokeWidth, roughness]);
 
   const firstEdit = useRef(null);
@@ -97,20 +101,25 @@ export const CanvasItem = memo(function CanvasItem({ data, selected, isConnectab
       <Handle id="in" type="target" position={Position.Left}
         isConnectable={connectable} className={connectable ? "board-handle" : "board-handle handle-off"} />
       {isScene ? (
-        <article className="scene-card" style={{ ...visual, "--scene-body-size": `${Math.max(9, visual.fontSize - 3)}px` }}
-          {...inlineProps}>
+        <article className={`scene-card kind-${kind}${handwritten ? " hand" : ""}`} style={{
+          ...visual,
+          "--scene-title-size": `${Math.round(visual.fontSize * 25 / 18)}px`,
+          "--scene-body-size": `${Math.max(9, Math.round(visual.fontSize * 14 / 18))}px`,
+          "--scene-stroke": item.stroke ? stroke : undefined,
+          "--scene-heading": item.color ? visual.color : undefined,
+        }} {...inlineProps}>
           <div className="scene-backing" style={{
-            borderRadius: rectangleRadius(width, height),
+            borderRadius: rectangleRadius(width, height, sceneRadius),
             background: item.fill ? safeColor(item.fill, undefined) : undefined,
-          }} />
+          }}><div className="scene-band" /></div>
           <SketchOutline width={width} height={height} paths={outline} />
           <div className="scene-card-content">
             <div className="scene-card-head">
               {editing ? (
                 <input className="node-inline-title nodrag nopan" ref={firstEdit} aria-label="장면 제목"
                   value={item.title ?? ""} maxLength={500} onChange={(event) => update(id, { title: event.target.value })} />
-              ) : <strong>{item.title || "제목 없는 장면"}</strong>}
-              {start && <span className="scene-start">시작</span>}
+              ) : <strong className="scene-title">{item.title || "제목 없는 장면"}</strong>}
+              {chips[kind] && <span className="scene-chip">{chips[kind]}</span>}
             </div>
             {file && <img src={file.dataURL} alt="" draggable={false} />}
             {editing ? (

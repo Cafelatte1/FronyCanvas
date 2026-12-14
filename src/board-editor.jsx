@@ -1,12 +1,13 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
-  Background, MarkerType, ReactFlow, ReactFlowProvider, useReactFlow,
+  Background, MarkerType, Panel, ReactFlow, ReactFlowProvider, useReactFlow, useViewport,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { clipboardText, copyToClipboard, insertComponents, readClipboard, readClipboardText, selectedComponents } from "./board-clipboard.js";
 import { downloadBoard } from "./board-export.js";
-import { defaultLinkColor, deleteObjects, insertItem, itemSize, keepUsedFiles, makeItem, readImage, safeColor, validLink } from "./board-model.js";
+import { defaultLinkColor, deleteObjects, insertItem, itemSize, keepUsedFiles, makeItem, nodeKind, readImage, safeColor, validLink } from "./board-model.js";
+import { colorsFor } from "./palette.js";
 import { BoardInspector, StoryPreview } from "./board-inspector.jsx";
 import { useCanvasSave } from "./storage.js";
 import { CanvasItem, isTextComponent } from "./board-item.jsx";
@@ -65,6 +66,18 @@ export function BoardEditor(props) {
   return <ReactFlowProvider><BoardWorkspace {...props} /></ReactFlowProvider>;
 }
 
+function ZoomControl() {
+  const { zoomIn, zoomOut } = useReactFlow();
+  const { zoom } = useViewport();
+  return (
+    <Panel position="bottom-right" className="board-zoom">
+      <button type="button" aria-label="축소" title="축소" onClick={() => zoomOut({ duration: 120 })}>−</button>
+      <output aria-live="off">{Math.round(zoom * 100)}%</output>
+      <button type="button" aria-label="확대" title="확대" onClick={() => zoomIn({ duration: 120 })}>＋</button>
+    </Panel>
+  );
+}
+
 function ComponentMenu({ position, edit, settings, copy, paste, create, duplicate, remove, close }) {
   const menu = useRef(null);
   useLayoutEffect(() => {
@@ -103,7 +116,9 @@ function ComponentMenu({ position, edit, settings, copy, paste, create, duplicat
         <button type="button" role="menuitem" onClick={() => { close(); settings(); }}>컴포넌트 설정</button>
         <button type="button" role="menuitem" onClick={() => { close(); copy(); }}>복사 <kbd aria-hidden="true">⌘/Ctrl+C</kbd></button>
       </>}
-      {!position.item && <button type="button" role="menuitem" onClick={() => { close(); create(position); }}>장면 만들기</button>}
+      {!position.item && <button type="button" role="menuitem" className="menu-create" onClick={() => { close(); create(position); }}>
+        <span>장면 만들기</span><span className="menu-hint" aria-hidden="true">여기에</span>
+      </button>}
       <button type="button" role="menuitem" onClick={() => { close(); paste(position); }}>붙여넣기 <kbd aria-hidden="true">⌘/Ctrl+V</kbd></button>
       {position.item && <>
         <button type="button" role="menuitem" onClick={() => { close(); duplicate(); }}>복제</button>
@@ -115,7 +130,7 @@ function ComponentMenu({ position, edit, settings, copy, paste, create, duplicat
   );
 }
 
-function BoardWorkspace({ active, busy, path, register, inspectorTarget, showInspector, hideInspector, colorMode, saveCopy }) {
+function BoardWorkspace({ active, busy, path, register, inspectorTarget, toolbarTarget, showInspector, hideInspector, colorMode, saveCopy }) {
   const save = useCanvasSave(path, active.board, active.etag);
   const { board, current, edit, history, canUndo, canRedo } = useBoardDocument(active.board, save.onChange);
   const flow = useReactFlow();
@@ -169,25 +184,29 @@ function BoardWorkspace({ active, busy, path, register, inspectorTarget, showIns
       draggable: !editing,
       ariaLabel: item.name || (item.type === "scene" ? item.title || "장면" : item.text ||
         { rect: "사각형", ellipse: "원", diamond: "마름모", image: "이미지", stroke: "펜선" }[item.type]),
-      data: { item: view, file: board.files[item.fileId], start: item.id === board.startSceneId,
+      data: { item: view, file: board.files[item.fileId], kind: nodeKind(board, item.id),
         dark: colorMode === "dark", editing, update: updateItem, finish: finishEditing, pickImage },
     };
   }), [board, live, selection.items, colorMode, editingId, updateItem, finishEditing, pickImage]);
 
   const edges = useMemo(() => board.links.map((link) => {
-    const dark = colorMode === "dark";
-    const color = safeColor(link.color, defaultLinkColor(link.kind, colorMode));
+    const selected = selection.links.includes(link.id);
+    const story = link.kind === "story";
+    // A link's own colour wins; default-coloured links turn accent while selected.
+    const color = safeColor(link.color, selected ? colorsFor(colorMode).accent : defaultLinkColor(link.kind, colorMode));
     return {
       id: link.id, source: link.from, target: link.to,
       sourceHandle: "out", targetHandle: "in",
       ariaLabel: link.name || link.label || (link.kind === "story" ? "장면 연결" : "일반 연결"),
       interactionWidth: 22,
-      markerEnd: { type: MarkerType.ArrowClosed, color, width: 17, height: 17 },
-      label: link.label, labelBgPadding: [7, 4], labelBgBorderRadius: 4,
-      labelBgStyle: { fill: dark ? "#272133" : "#f8f6f3", fillOpacity: 0.95 },
-      labelStyle: { fill: dark ? "#e8dff3" : "#372b4d", fontSize: 12 },
-      style: { stroke: color, strokeWidth: link.kind === "story" ? 2.3 : 1.6 },
-      selected: selection.links.includes(link.id),
+      markerEnd: story
+        ? { type: MarkerType.Arrow, color, width: 16, height: 16, strokeWidth: 1.6 }
+        : { type: MarkerType.Arrow, color, width: 13, height: 13, strokeWidth: 1.4 },
+      label: link.label, labelBgPadding: [8, 3], labelBgBorderRadius: 6,
+      style: story
+        ? { stroke: color, strokeWidth: 2, strokeDasharray: "6 5" }
+        : { stroke: color, strokeWidth: 1.6, strokeDasharray: "1 5", strokeLinecap: "round" },
+      selected,
       className: `board-edge ${link.kind}`,
     };
   }), [board.links, selection.links, colorMode]);
@@ -454,19 +473,18 @@ function BoardWorkspace({ active, busy, path, register, inspectorTarget, showIns
 
   return (
     <div className="board-workspace" inert={busy ? "" : undefined}>
-      <div className="board-toolbar" role="toolbar" aria-label="캔버스 도구">
-        <input ref={fileInput} className="board-image-input" type="file" hidden
-          accept="image/png,image/jpeg,image/webp,image/gif"
-          onChange={(event) => {
-            const file = event.target.files[0];
-            event.target.value = "";
-            void addImage(file, null, imageTarget.current);
-          }} />
-        <div className="board-tools board-actions">
-          <button type="button" className="board-tool" onClick={() => invokeHistory("undo")} disabled={!canUndo} aria-label="실행 취소">↶</button>
-          <button type="button" className="board-tool" onClick={() => invokeHistory("redo")} disabled={!canRedo} aria-label="다시 실행">↷</button>
+      <input ref={fileInput} className="board-image-input" type="file" hidden
+        accept="image/png,image/jpeg,image/webp,image/gif"
+        onChange={(event) => {
+          const file = event.target.files[0];
+          event.target.value = "";
+          void addImage(file, null, imageTarget.current);
+        }} />
+      {toolbarTarget && createPortal(
+        <div className="board-toolbar" role="toolbar" aria-label="캔버스 도구" inert={busy ? "" : undefined}>
+          <button type="button" className="board-tool icon-tool" onClick={() => invokeHistory("undo")} disabled={!canUndo} aria-label="실행 취소" title="실행 취소">↶</button>
+          <button type="button" className="board-tool icon-tool" onClick={() => invokeHistory("redo")} disabled={!canRedo} aria-label="다시 실행" title="다시 실행">↷</button>
           <button type="button" className="board-tool" onClick={() => flow.fitView({ padding: 0.16, duration: 120 })}>전체 보기</button>
-          <button type="button" className="board-tool" onClick={startPreview} disabled={!board.startSceneId}>스토리 재생</button>
           <div className="board-export">
             <button type="button" className="board-tool" aria-expanded={exportMenu} onClick={() => setExportMenu(!exportMenu)}>내보내기</button>
             {exportMenu && <div className="board-export-menu">
@@ -476,8 +494,13 @@ function BoardWorkspace({ active, busy, path, register, inspectorTarget, showIns
               {active.hasOriginal && <a href={`/api/projects${path}/original`} download>Excalidraw 원본</a>}
             </div>}
           </div>
-        </div>
-      </div>
+          <button type="button" className="board-tool board-primary" onClick={startPreview} disabled={!board.startSceneId}>
+            <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 1.5v9l8-4.5z" /></svg>
+            스토리 재생
+          </button>
+        </div>,
+        toolbarTarget,
+      )}
 
       {active.skipped > 0 && (
         <div className="board-notice" role="status">
@@ -534,7 +557,8 @@ function BoardWorkspace({ active, busy, path, register, inspectorTarget, showIns
           zoomOnDoubleClick={false}
           colorMode={colorMode}
         >
-          <Background color="var(--board-grid)" gap={23} size={1.1} />
+          <Background color="var(--dot)" gap={24} size={1.2} />
+          <ZoomControl />
         </ReactFlow>
 
         {!board.items.length && (
@@ -549,7 +573,7 @@ function BoardWorkspace({ active, busy, path, register, inspectorTarget, showIns
             edit={() => editContent(componentMenu.item)} settings={() => openSettings(componentMenu.item)}
             copy={copyFromMenu} paste={pasteFromMenu} create={createScene} duplicate={duplicate} remove={removeSelection} />
         )}
-        <div className="board-status" role="status">
+        <div className={`board-status${save.error ? " is-failed" : save.status === "저장됨" ? "" : " is-busy"}`} role="status">
           <span className={save.error ? "error-text" : ""}>{save.error || save.status}</span>
           {save.conflict ? (
             <>

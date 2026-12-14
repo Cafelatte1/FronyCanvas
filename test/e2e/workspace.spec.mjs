@@ -160,7 +160,7 @@ test("dark outlines are readable, rounded, and exported in the artwork ink", asy
   await settings.getByRole("radio", { name: "다크 모드" }).check();
   await button(settings, "설정 닫기").click();
   const path = page.locator(".type-rect svg path").first();
-  await expect(path).toHaveAttribute("stroke", "#ebe2f3");
+  await expect(path).toHaveAttribute("stroke", "#EDE4D3");
   await expect(path).toHaveAttribute("d", /^M33 1.*C/);
   const exported = page.waitForEvent("download");
   await tool(page, "내보내기").click();
@@ -190,7 +190,8 @@ test("scene text edits in place and its separate settings persist", async ({ pag
   await scene.getByRole("textbox", { name: "장면 설명 (Markdown)" }).fill(markdown);
   await button(scene, "편집 완료").click();
   await expect(scene.locator("svg.component-outline path")).toHaveAttribute("d", /C/);
-  await expect(scene.locator(".scene-card")).toHaveCSS("font-family", /FronyCanvasSketch/);
+  await expect(scene.locator(".scene-title")).toHaveCSS("font-family", /^Gaegu/);
+  await expect(scene.locator(".canvas-markdown")).toHaveCSS("font-family", /^"?Gowun Dodum/);
   const body = scene.locator(".canvas-markdown");
   await expect(body.getByRole("heading", { name: "개요" })).toBeVisible();
   await expect(body.getByRole("listitem")).toHaveText("마지막 항목");
@@ -296,7 +297,7 @@ test("Markdown pipe tables render with readable cells in a dark canvas", async (
   const table = item.getByRole("table");
   await expect(table.getByRole("columnheader")).toHaveText(["용어", "영문 키워드", "화면 특징"]);
   await expect(table.getByRole("row")).toHaveCount(3);
-  await expect(table.getByRole("columnheader").first()).toHaveCSS("background-color", "rgb(73, 54, 95)");
+  await expect(table.getByRole("columnheader").first()).toHaveCSS("background-color", "rgb(43, 54, 80)");
   await expect(table.getByRole("cell", { name: "Top-down view" })).toHaveCSS("text-align", "center");
   await expect(table.getByRole("cell", { name: /30~45도/ })).toBeVisible();
   expect(await table.evaluate((element) => element.offsetWidth)).toBeLessThanOrEqual(296);
@@ -677,3 +678,132 @@ test("scene cards come from the canvas menu, the empty-canvas button and image d
     return Boolean(scene.fileId && board.files[scene.fileId]);
   }).toBe(true);
 });
+
+for (const theme of ["light", "dark"]) {
+  test(`index-card look is readable in the ${theme} theme and loads its fonts`, async ({ page, request }, info) => {
+    const name = `Index cards ${theme} ${info.project.name}`;
+    const project = await (await request.post("/api/projects", { data: { name } })).json();
+    const board = {
+      type: "fronycanvas-board", version: 1, files: {}, startSceneId: "start", endSceneIds: ["end"],
+      viewport: { x: 0, y: 0, zoom: 1 },
+      items: [
+        { id: "start", type: "scene", x: 40, y: 40, width: 280, height: 300, title: "눈보라 속 조난",
+          markdown: "## Overview\n길을 잃은 주인공이 헤맨다.\n\n## Assets\n- 연출: 화이트아웃" },
+        { id: "middle", type: "scene", x: 420, y: 40, width: 260, height: 200, title: "산장 발견", markdown: "불빛이 보인다." },
+        { id: "end", type: "scene", x: 780, y: 40, width: 240, height: 160, title: "사냥꾼 엔딩", markdown: "총성이 울린다." },
+      ],
+      links: [
+        { id: "go", from: "start", to: "middle", kind: "story", label: "불빛을 따라간다" },
+        { id: "finish", from: "middle", to: "end", kind: "story", label: "" },
+      ],
+    };
+    await request.post(`/api/projects/${project.id}/canvases`, { data: { name: "Look", board } });
+    await request.post(`/api/projects/${project.id}/canvases`, { data: { name: "Other notes" } });
+    await page.goto("/");
+    await button(page, "설정 열기").click();
+    const settings = page.getByRole("dialog", { name: "설정" });
+    await settings.getByRole("radio", { name: theme === "dark" ? "다크 모드" : "밝은 모드" }).check();
+    await button(settings, "설정 닫기").click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    await button(page, name).click();
+    await button(page, "Look").click();
+    await page.getByRole("toolbar").waitFor();
+
+    await expect(page.locator('[data-item-id="start"] .scene-chip')).toHaveText("시작");
+    await expect(page.locator('[data-item-id="end"] .scene-chip')).toHaveText("끝");
+    await expect(page.locator('[data-item-id="middle"] .scene-chip')).toHaveCount(0);
+    await page.locator('[data-item-id="middle"]').click();
+    const surface = await page.locator(".board-surface").boundingBox();
+    await page.mouse.click(surface.x + 200, surface.y + surface.height - 120, { button: "right" });
+    await expect(page.getByRole("menu", { name: "캔버스 메뉴" })).toBeVisible();
+
+    const ratios = await page.evaluate(() => {
+      const rgb = (value) => {
+        const parts = value.match(/^rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?\)$/);
+        if (!parts) throw new Error(`unparsed colour ${value}`);
+        return { channels: parts.slice(1, 4).map(Number), alpha: parts[4] === undefined ? 1 : Number(parts[4]) };
+      };
+      const luminance = ({ channels }) => {
+        const [r, g, b] = channels.map((channel) => {
+          const c = channel / 255;
+          return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      };
+      const find = (selector) => {
+        const element = document.querySelector(selector);
+        if (!element) throw new Error(`missing ${selector}`);
+        return element;
+      };
+      const background = (element) => {
+        for (let node = element; node; node = node.parentElement) {
+          const color = rgb(getComputedStyle(node).backgroundColor);
+          if (color.alpha === 1) return color;
+          if (color.alpha > 0) throw new Error(`translucent background on ${node.className}`);
+        }
+        throw new Error("no opaque background");
+      };
+      const contrast = (foreground, behind) => {
+        const [a, b] = [luminance(foreground), luminance(behind)].sort((x, y) => y - x);
+        return Math.round((a + 0.05) / (b + 0.05) * 100) / 100;
+      };
+      const text = (selector, behind) => {
+        const element = find(selector);
+        return contrast(rgb(getComputedStyle(element).color), behind ? background(find(behind)) : background(element));
+      };
+      const card = '[data-item-id="start"]';
+      const results = {
+        "card title": text(`${card} .scene-title`, `${card} .scene-backing`),
+        "card body": text(`${card} .canvas-markdown p`, `${card} .scene-backing`),
+        "card section label": text(`${card} .canvas-markdown h2`, `${card} .scene-backing`),
+        "start chip": text(`${card} .scene-chip`),
+        "end chip": text('[data-item-id="end"] .scene-chip'),
+        "header canvas name": text(".crumbs h2"),
+        "header button": text(".board-toolbar .board-tool:not(.board-primary):not(:disabled)"),
+        "primary button": text(".board-toolbar .board-primary"),
+        "sidebar text": text(".canvas-list .nav-item:not([aria-current])"),
+        "sidebar heading": text(".side-heading"),
+        "selected canvas pill": text('.canvas-list .nav-item[aria-current="page"]'),
+        "muted text on panel": text(".side-heading span"),
+        "muted summary on panel": text(".sidebar-project-actions summary"),
+        "status pill": text(".board-status > span"),
+        "edge label": contrast(
+          rgb(getComputedStyle(find(".react-flow__edge-text")).fill),
+          rgb(getComputedStyle(find(".react-flow__edge-textbg")).fill),
+        ),
+      };
+      document.querySelectorAll('[role="menu"] [role="menuitem"]').forEach((item, index) => {
+        results[`menu item ${index + 1}`] = contrast(rgb(getComputedStyle(item).color), background(item));
+        const hint = item.querySelector(".menu-hint, kbd");
+        if (hint) results[`menu hint ${index + 1}`] = contrast(rgb(getComputedStyle(hint).color), background(hint));
+      });
+      const desk = background(find(".react-flow"));
+      results["card outline vs desk"] = contrast(rgb(getComputedStyle(find(`${card} .component-outline path`)).stroke), desk);
+      results["selected outline vs desk"] = contrast(rgb(getComputedStyle(find('[data-item-id="middle"] .component-outline path')).stroke), desk);
+      return results;
+    });
+    info.annotations.push({ type: "contrast", description: JSON.stringify(ratios) });
+    expect(Object.keys(ratios)).toEqual(expect.arrayContaining(["menu item 2", "menu hint 1", "menu hint 2"]));
+    for (const [label, ratio] of Object.entries(ratios)) {
+      expect(ratio, label).toBeGreaterThanOrEqual(label.includes("outline") ? 3 : 4.5);
+    }
+
+    await page.keyboard.press("Escape");
+    const zoom = page.locator(".board-zoom output");
+    await expect(zoom).toHaveText("100%");
+    await button(page, "확대").click();
+    await expect.poll(async () => parseInt(await zoom.textContent())).toBeGreaterThan(100);
+    await button(page, "축소").click();
+    await button(page, "축소").click();
+    await expect.poll(async () => parseInt(await zoom.textContent())).toBeLessThan(100);
+
+    await expect.poll(() => page.evaluate(async () => {
+      await document.fonts.ready;
+      const loaded = (family) => [...document.fonts].some((face) =>
+        face.family.replace(/"/g, "") === family && face.status === "loaded");
+      return loaded("Gaegu") && loaded("Gowun Dodum") &&
+        document.fonts.check('700 25px Gaegu', "눈보라 속 조난") &&
+        document.fonts.check('400 14px "Gowun Dodum"', "길을 잃은 주인공이 헤맨다");
+    })).toBe(true);
+  });
+}

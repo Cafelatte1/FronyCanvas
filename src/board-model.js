@@ -1,3 +1,5 @@
+import { colorsFor } from "./palette.js";
+
 export const itemSize = {
   scene: [244, 165],
 };
@@ -9,10 +11,14 @@ export function safeColor(value, fallback) {
 }
 
 export function defaultLinkColor(kind, colorMode) {
-  const dark = colorMode === "dark";
-  return kind === "story"
-    ? (dark ? "#bc9bee" : "#7454b1")
-    : (dark ? "#a498b2" : "#746f80");
+  const colors = colorsFor(colorMode);
+  return kind === "story" ? colors.ink : colors.annotation;
+}
+
+// "start" for the board's start scene, "end" for scenes marked as endings, "node" otherwise.
+export function nodeKind(board, id) {
+  if (board.startSceneId === id) return "start";
+  return Array.isArray(board.endSceneIds) && board.endSceneIds.includes(id) ? "end" : "node";
 }
 
 export function plainMarkdown(markdown) {

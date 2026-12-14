@@ -1,11 +1,15 @@
 import rough from "roughjs";
 import { safeColor } from "./board-model.js";
+import { palette } from "./palette.js";
 
 const generator = rough.generator();
 
-export function rectangleRadius(width, height) {
-  return Math.max(0, Math.min(32, width / 4, height / 4));
+export function rectangleRadius(width, height, largest = 32) {
+  return Math.max(0, Math.min(largest, width / 4, height / 4));
 }
+
+// Scene cards use the tighter corners of an index card.
+export const sceneRadius = 16;
 
 export function canvasInk(value, dark) {
   const color = safeColor(value, "#1e1e1e");
@@ -24,7 +28,7 @@ export function canvasInk(value, dark) {
   }
   if (channels?.length !== 3) return color;
   const [r, g, b] = channels;
-  if (Math.max(r, g, b) < 85 && Math.max(r, g, b) - Math.min(r, g, b) < 25) return "#ebe2f3";
+  if (Math.max(r, g, b) < 85 && Math.max(r, g, b) - Math.min(r, g, b) < 25) return palette.dark.ink;
 
   // Lighten custom dark inks for the dark canvas without changing saved colors.
   const brightness = 0.2126 * r + 0.7152 * g + 0.0722 * b;
@@ -34,8 +38,8 @@ export function canvasInk(value, dark) {
   return `rgb(${readable.join(", ")})`;
 }
 
-function roundedRectangle(x, y, width, height) {
-  const r = rectangleRadius(width, height);
+function roundedRectangle(x, y, width, height, largest) {
+  const r = rectangleRadius(width, height, largest);
   const right = x + width;
   const bottom = y + height;
   return `M ${x + r} ${y} H ${right - r} Q ${right} ${y} ${right} ${y + r}
@@ -51,7 +55,7 @@ function seedFor(id) {
 }
 
 export function sketchShape(type, width, height, {
-  id, stroke, fill, strokeWidth = 2, roughness = 1,
+  id, stroke, fill, strokeWidth = 2, roughness = 1, radius,
 }) {
   const visibleWidth = Math.max(width - strokeWidth, 1);
   const visibleHeight = Math.max(height - strokeWidth, 1);
@@ -77,6 +81,6 @@ export function sketchShape(type, width, height, {
       ? generator.polygon([
         [width / 2, y], [width - x, height / 2], [width / 2, height - y], [x, height / 2],
       ], options)
-      : generator.path(roundedRectangle(x, y, visibleWidth, visibleHeight), options);
+      : generator.path(roundedRectangle(x, y, visibleWidth, visibleHeight, radius), options);
   return generator.toPaths(drawable);
 }

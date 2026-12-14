@@ -126,13 +126,13 @@ const fonts = [
   { url: font59, range: "U+30a2-30ff,U+3105-312f,U+3131-318e,U+3190-3191" },
 ];
 
-function face(url, range) {
-  return `@font-face { font-family: "${sketchFontFamily}"; src: url("${url}") format("woff2"); font-style: normal; font-weight: 400; font-display: swap; unicode-range: ${range}; }`;
+export function fontFaceCss({ url, range, family = sketchFontFamily, weight = 400 }) {
+  return `@font-face { font-family: "${family}"; src: url("${url}") format("woff2"); font-style: normal; font-weight: ${weight}; font-display: swap; unicode-range: ${range}; }`;
 }
 
-export const sketchFontCss = fonts.map(({ url, range }) => face(url, range)).join("\n");
+export const sketchFontCss = fonts.map(fontFaceCss).join("\n");
 
-function matchesText(range, text) {
+export function matchesText(range, text) {
   const ranges = range.split(",").map((part) => {
     const [start, end = start] = part.slice(2).split("-");
     return [parseInt(start, 16), parseInt(end, 16)];
@@ -144,7 +144,7 @@ function matchesText(range, text) {
   return false;
 }
 
-async function inlineFont(url) {
+export async function inlineFont(url) {
   const response = await fetch(url);
   if (!response.ok) throw new Error("내보내기용 글꼴을 불러오지 못했습니다.");
   const bytes = new Uint8Array(await response.arrayBuffer());
@@ -158,6 +158,6 @@ async function inlineFont(url) {
 // Embed only subsets used in the exported text, so SVG and PNG are self-contained.
 export async function embeddedSketchFontCss(text) {
   const required = fonts.filter(({ range }) => matchesText(range, String(text ?? "")));
-  const embedded = await Promise.all(required.map(async ({ url, range }) => face(await inlineFont(url), range)));
+  const embedded = await Promise.all(required.map(async ({ url, range }) => fontFaceCss({ url: await inlineFont(url), range })));
   return embedded.join("\n");
 }

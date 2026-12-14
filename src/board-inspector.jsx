@@ -1,5 +1,6 @@
 import React from "react";
 import { defaultLinkColor } from "./board-model.js";
+import { colorsFor } from "./palette.js";
 import { MarkdownText } from "./markdown.jsx";
 
 function previewImage(board, item) {
@@ -31,6 +32,8 @@ export function BoardInspector({
     ? ({ scene: "장면", text: "텍스트", rect: "사각형", ellipse: "원", diamond: "마름모", image: "이미지", stroke: "선" }[item.type] || "요소")
     : link.kind === "story" ? "장면 연결" : "일반 연결";
   const story = link?.kind === "story";
+  const scene = item?.type === "scene";
+  const ink = scene ? colorsFor(colorMode).ink : "#1e1e1e";
   const endpointName = (id) => {
     const endpoint = board.items.find((item) => item.id === id);
     return endpoint?.title || endpoint?.name || endpoint?.text || "이름 없는 컴포넌트";
@@ -75,7 +78,7 @@ export function BoardInspector({
           </label>
           <label className="board-field">
             <span>글자 색상</span>
-            <input type="color" value={colorValue(item.color, "#1e1e1e")}
+            <input type="color" value={colorValue(item.color, ink)}
               onChange={(event) => updateItem(item.id, { color: event.target.value })} />
           </label>
           <label className="board-field">
@@ -93,7 +96,7 @@ export function BoardInspector({
         <>
           <label className="board-field">
             <span>선 색상</span>
-            <input type="color" value={colorValue(item.stroke, "#1e1e1e")}
+            <input type="color" value={colorValue(item.stroke, ink)}
               onChange={(event) => updateItem(item.id, { stroke: event.target.value })} />
           </label>
           <label className="board-field">
@@ -109,7 +112,7 @@ export function BoardInspector({
       {hasFill && (
         <label className="board-field">
           <span>채우기 색상</span>
-          <input type="color" value={colorValue(item.fill, "#ffffff")}
+          <input type="color" value={colorValue(item.fill, scene ? colorsFor(colorMode).card : "#ffffff")}
             onChange={(event) => updateItem(item.id, { fill: event.target.value })} />
         </label>
       )}

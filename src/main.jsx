@@ -5,6 +5,7 @@ import { convertExcalidraw } from "./board-import.js";
 import { BoardEditor } from "./board-editor.jsx";
 import { MarkdownText } from "./markdown.jsx";
 import { sketchFontCss } from "./sketch-fonts.js";
+import { cardFontCss } from "./card-fonts.js";
 import { downloadProject, exampleProject } from "./project-files.js";
 import "./style.css";
 
@@ -123,6 +124,7 @@ function App() {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [sidebarTab, setSidebarTab] = useState("project");
   const [inspectorTarget, setInspectorTarget] = useState(null);
+  const [toolbarTarget, setToolbarTarget] = useState(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [theme, setTheme] = useState(() => {
     try {
@@ -393,6 +395,15 @@ function App() {
     });
   }
 
+  function showDescription() {
+    return run(async () => {
+      await saveBeforeLeaving();
+      setRenameValue(null);
+      setActive(null);
+      setSidebarTab("project");
+    });
+  }
+
   function renameCanvas(event) {
     event.preventDefault();
     return run(async () => {
@@ -407,7 +418,47 @@ function App() {
 
   return (
     <div className="workspace">
-      <style>{sketchFontCss}</style>
+      <style>{`${sketchFontCss}\n${cardFontCss}`}</style>
+      <header className="app-header">
+        <div className="brand">
+          <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true">
+            <rect x="2.5" y="5" width="17" height="13" rx="3" fill="none" strokeWidth="1.8" />
+            <rect x="7" y="9" width="17" height="13" rx="3" strokeWidth="1.8" />
+          </svg>
+          <span className="brand-name">FronyCanvas</span>
+        </div>
+        {project && (
+          <nav className="crumbs" aria-label="위치">
+            <button type="button" className="crumb-link" title={project.name} disabled={busy} onClick={showDescription}>{project.name}</button>
+            {active && <>
+              <span aria-hidden="true">/</span>
+              {renameValue === null ? (
+                <>
+                  <h2 title={active.name}>{active.name}</h2>
+                  <button type="button" className="quiet" disabled={busy} onClick={() => setRenameValue(active.name)}>이름 변경</button>
+                </>
+              ) : (
+                <form className="inline-form rename" onSubmit={renameCanvas}>
+                  <input aria-label="캔버스 이름" autoFocus maxLength={120} value={renameValue}
+                    onChange={(event) => setRenameValue(event.target.value)} required />
+                  <button className="primary" disabled={busy || !renameValue.trim()}>저장</button>
+                  <button type="button" className="quiet" disabled={busy} onClick={() => setRenameValue(null)}>취소</button>
+                </form>
+              )}
+            </>}
+          </nav>
+        )}
+        <div className="header-spacer" />
+        {active && <div className="header-tools" ref={setToolbarTarget} />}
+        <button type="button" className="canvas-settings quiet" onClick={() => setSettingsOpen(true)}
+          aria-label="설정 열기" title="설정">
+          <svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            strokeWidth="1.7" strokeLinecap="round">
+            <circle cx="12" cy="12" r="6" /><circle cx="12" cy="12" r="2.2" />
+            <path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1" />
+          </svg>
+        </button>
+      </header>
       {error && <div className="banner" role="alert">{error}</div>}
       {!project ? (
         <main className="home">
@@ -490,7 +541,7 @@ function App() {
               </form>
             )}
             <button className="nav-item" aria-current={!active ? "page" : undefined} disabled={busy}
-              onClick={() => run(async () => { await saveBeforeLeaving(); setRenameValue(null); setActive(null); setSidebarTab("project"); })}>
+              onClick={showDescription}>
               프로젝트 설명
             </button>
             <div className="side-heading">캔버스 <span>{project.canvases.length}</span></div>
@@ -538,26 +589,9 @@ function App() {
           <main className="project-body">
             {active ? (
               <div className="canvas-page">
-                <header className="canvas-header">
-                  {renameValue === null ? (
-                    <>
-                      <h2 title={active.name}>{active.name}</h2>
-                      <button className="quiet" disabled={busy} onClick={() => setRenameValue(active.name)}>이름 변경</button>
-                    </>
-                  ) : (
-                    <form className="inline-form rename" onSubmit={renameCanvas}>
-                      <input aria-label="캔버스 이름" autoFocus maxLength={120} value={renameValue}
-                        onChange={(event) => setRenameValue(event.target.value)} required />
-                      <button className="primary" disabled={busy || !renameValue.trim()}>저장</button>
-                      <button type="button" className="quiet" disabled={busy} onClick={() => setRenameValue(null)}>취소</button>
-                    </form>
-                  )}
-                  <button type="button" className="canvas-settings quiet" onClick={() => setSettingsOpen(true)}
-                    aria-label="설정 열기" title="설정">⚙︎</button>
-                </header>
                 <BoardEditor key={active.id} active={active} busy={busy || settingsOpen}
                   path={`${base}/canvases/${active.id}`} register={register}
-                  inspectorTarget={inspectorTarget} showInspector={showInspector} hideInspector={hideInspector}
+                  inspectorTarget={inspectorTarget} toolbarTarget={toolbarTarget} showInspector={showInspector} hideInspector={hideInspector}
                   colorMode={colorMode} saveCopy={saveCopy} />
               </div>
             ) : (
