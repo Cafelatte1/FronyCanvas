@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import sharp from "sharp";
+import { unzipSync } from "fflate";
 import { emptyBoard, validateBoard } from "../shared/board.mjs";
 
 // A procedurally made noise PNG, so every image check runs on real, decodable bytes.
@@ -101,66 +102,143 @@ test("conflicting parallel saves cannot overwrite the newer canvas", async () =>
   assert.notEqual(storedResponse.headers.get("etag"), tag);
 });
 
-test("backup and restore preserve scenes, images, legacy bytes and archived canvases", async () => {
-  const project = await created("", { name: "영화", description: "# 메모\n사진과 이야기" });
+// Every stored file of a project, as { relative path: bytes }, with canvas folders named by canvas name.
+async function storedTree(projectId) {
+  const root = join(dataDir, "projects", projectId);
+  const detail = await (await request(`/${projectId}`)).json();
+  const tree = {};
+  for (const name of await readdir(join(root, "files"))) tree[`files/${name}`] = await readFile(join(root, "files", name));
+  for (const canvas of [...detail.canvases, ...detail.archivedCanvases]) {
+    const dir = join(root, "canvases", canvas.id);
+    tree[`${canvas.name}/board.json`] = await readFile(join(dir, "board.json"));
+    for (const name of await readdir(join(dir, "images")).catch(() => [])) tree[`${canvas.name}/images/${name}`] = await readFile(join(dir, "images", name));
+  }
+  return tree;
+}
+
+test("a zip backup restores boards, candidate sets, files and metadata as they were, archived canvases included", async () => {
+  const project = await created("", { name: "영화/백업", description: "# 메모\n사진과 이야기" });
+  const story = await created(`/${project.id}/canvases`, { name: "현재" });
+  const old = await created(`/${project.id}/canvases`, { name: "지난 작업" });
+  await created(`/${project.id}/canvases`, { name: "다음 장" });
+  const finalPng = await noisePng(64, 48);
+  const generation = { model: "gpt-image-1", provider: "OpenAI", seed: 42, prompt: "눈 덮인 산장", createdAt: "2026-12-14T09:30:00Z" };
+  const upload = async (png, fields = {}) =>
+    (await created(`/${project.id}/files`, { data: png.toString("base64"), mimeType: "image/png", ...fields })).id;
+  const finalId = await upload(finalPng, { name: "final.png", generation, extra: { 장면: "산장" } });
+  assert.equal((await request(`/${project.id}/files/${finalId}/meta`, "PATCH", { extra: { 메모: "고침" } })).status, 200);
+  const decoration = await upload(await noisePng(30, 30));
+  const save = async (canvas, board) => {
+    const path = `/${project.id}/canvases/${canvas.id}`;
+    const tag = (await request(path)).headers.get("etag");
+    assert.equal((await request(path, "PUT", board, { "If-Match": tag })).status, 204);
+  };
+  await save(story, { ...emptyBoard(), nodes: [
+    { id: "cabin", title: "산장", body: "", props: [], image: finalId },
+    { id: "road", title: "길", body: "", props: [] },
+  ] });
+  await save(old, { ...emptyBoard(), decorations: [{ id: "pic", type: "image", x: 0, y: 0, width: 30, height: 30, fileId: decoration }] });
+  // Candidates: two picks with Refine images on one node, an unpicked Retrieval on another.
+  const sets = `/${project.id}/canvases/${story.id}/images`;
+  const add = async (path, png) => (await (await request(path, "POST", { data: png.toString("base64"), mimeType: "image/png", generation: { tool: "Codex CLI" } })).json());
+  await request(`${sets}/cabin/retrieval`, "POST", { file: finalId });
+  const second = (await add(`${sets}/cabin/retrieval`, await noisePng(40, 40))).set.retrieval[1].file;
+  await add(`${sets}/cabin/retrieval`, await noisePng(41, 40));
+  for (const file of [finalId, second]) await request(`${sets}/cabin/retrieval/${file}/picked`, "PUT", { picked: true });
+  await add(`${sets}/cabin/refine/${finalId}`, await noisePng(50, 30));
+  await add(`${sets}/cabin/refine/${second}`, await noisePng(51, 30));
+  await add(`${sets}/road/retrieval`, await noisePng(42, 40));
+  assert.equal((await request(`/${project.id}/canvases/${old.id}/archive`, "PUT", { archived: true })).status, 200);
+
+  const response = await request(`/${project.id}/backup`);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("content-type"), "application/zip");
+  assert.match(response.headers.get("content-disposition"), /filename="[^"]*\.fronycanvas-project\.zip"/);
+  assert.match(decodeURIComponent(response.headers.get("content-disposition")), /영화_백업\.fronycanvas-project\.zip/);
+  const zip = Buffer.from(await response.arrayBuffer());
+  assert.equal(zip.subarray(0, 4).toString("latin1"), "PK\x03\x04");
+
+  const restoring = await fetch(base + "/import", { method: "POST", headers: { "Content-Type": "application/zip" }, body: zip });
+  assert.equal(restoring.status, 201, await restoring.clone().text());
+  const restored = await restoring.json();
+  assert.notEqual(restored.id, project.id);
+  assert.equal(restored.name, "영화/백업");
+  assert.equal(restored.description, "# 메모\n사진과 이야기");
+  assert.deepEqual(restored.canvases.map((canvas) => canvas.name), ["현재", "다음 장"]);
+  assert.deepEqual(restored.archivedCanvases.map((canvas) => canvas.name), ["지난 작업"]);
+  const before = await storedTree(project.id);
+  const after = await storedTree(restored.id);
+  assert.deepEqual(Object.keys(after).sort(), Object.keys(before).sort());
+  for (const [name, bytes] of Object.entries(before)) assert.ok(bytes.equals(after[name]), `${name} differs`);
+  const meta = await (await request(`/${restored.id}/files/${finalId}/meta`)).json();
+  assert.deepEqual(meta.generation, generation);
+  assert.deepEqual(meta.extra, { 장면: "산장", 메모: "고침" });
+  assert.equal(meta.history.length, 1);
+  const set = (await (await request(`/${restored.id}/canvases/${restored.canvases[0].id}/images/cabin`)).json()).set;
+  assert.deepEqual(set.retrieval.filter((item) => item.picked).map((item) => item.file), [finalId, second]);
+  assert.equal((await request(`/${restored.id}/files/${finalId}`)).status, 200);
+});
+
+test("a zip backup keeps Excalidraw originals, with or without a saved board", async () => {
+  const project = await created("", { name: "옛 그림" });
+  const scene = { type: "excalidraw", version: 2, elements: [], appState: {}, files: {} };
+  const saved = await created(`/${project.id}/canvases`, { name: "저장한 그림", scene, board: emptyBoard() });
+  const unsaved = await created(`/${project.id}/canvases`, { name: "원본만", scene });
+  const original = async (projectId, canvasId) => (await request(`/${projectId}/canvases/${canvasId}/original`)).text();
+  const zip = Buffer.from(await (await request(`/${project.id}/backup`)).arrayBuffer());
+  const restoring = await fetch(base + "/import", { method: "POST", headers: { "Content-Type": "application/zip" }, body: zip });
+  assert.equal(restoring.status, 201, await restoring.clone().text());
+  const restored = await restoring.json();
+  assert.deepEqual(restored.canvases.map((canvas) => canvas.name), ["저장한 그림", "원본만"]);
+  assert.equal(await original(restored.id, restored.canvases[0].id), await original(project.id, saved.id));
+  assert.equal(await original(restored.id, restored.canvases[1].id), await original(project.id, unsaved.id));
+  assert.deepEqual(await (await request(`/${restored.id}/canvases/${restored.canvases[0].id}`)).json(), emptyBoard());
+});
+
+test("an uploaded zip is checked before anything is written", async () => {
+  const before = await readdir(join(dataDir, "projects"));
+  const refused = await request("/import", "POST", undefined, { "Content-Type": "application/zip" });
+  assert.equal(refused.status, 400);
+  assert.equal((await refused.json()).code, "invalid_archive");
+  const notZip = await fetch(base + "/import", { method: "POST", headers: { "Content-Type": "application/zip" }, body: "PK not really" });
+  assert.equal(notZip.status, 400);
+  const plain = await fetch(base + "/import", { method: "POST", headers: { "Content-Type": "text/plain" }, body: "x" });
+  assert.equal(plain.status, 415);
+  assert.deepEqual(await readdir(join(dataDir, "projects")), before);
+});
+
+test("a JSON backup from before FCV-026 still restores its boards, inline images, originals and archived canvases", async () => {
   const png = await noisePng(40, 30);
-  const dataURL = "data:image/png;base64," + png.toString("base64");
   const board = v1Board({
     items: [{ id: "pic", type: "image", x: 10, y: 20, width: 80, height: 60, fileId: "file1" }],
-    files: { file1: { mimeType: "image/png", dataURL } },
+    files: { file1: { mimeType: "image/png", dataURL: "data:image/png;base64," + png.toString("base64") } },
   });
-  const canvas = await created(`/${project.id}/canvases`, {
-    name: "현재", board,
-    legacy: { type: "excalidraw", version: 2, elements: [], appState: {}, files: {} },
+  const original = JSON.stringify({ type: "excalidraw", version: 2, elements: [], appState: {}, files: {} }, null, 2) + "\n";
+  const restored = await created("/import", {
+    type: "fronycanvas-project", version: 1,
+    project: { name: "옛 백업", description: "# 메모" },
+    canvases: [{ name: "현재", board, legacy: original }, { name: "지난 작업", board: emptyBoard(), archived: true }],
   });
-  // Stored boards hold a ref to the converted file, not the inline image (FCV-023).
-  const stored = await (await request(`/${project.id}/canvases/${canvas.id}`)).json();
-  assert.equal(stored.decorations[0].fileId, sha(png));
-  assert.deepEqual(stored.files, {});
-  const archived = await created(`/${project.id}/canvases`, { name: "지난 작업" });
-  const originalPath = `/${project.id}/canvases/${canvas.id}/original`;
-  const original = await (await request(originalPath)).text();
-  const archivedPath = `/${project.id}/canvases/${archived.id}/archive`;
-  assert.equal((await request(archivedPath, "PUT", { archived: true })).status, 200);
-  const detail = await (await request(`/${project.id}`)).json();
-  assert.deepEqual(detail.canvases.map((row) => row.id), [canvas.id]);
-  assert.deepEqual(detail.archivedCanvases.map((row) => row.id), [archived.id]);
-  assert.equal((await request(`/${project.id}/canvases/${archived.id}`)).status, 409);
-  const backupResponse = await request(`/${project.id}/backup`);
-  assert.equal(backupResponse.status, 200);
-  const backup = await backupResponse.json();
-  assert.equal(backup.project.description, "# 메모\n사진과 이야기");
-  assert.equal(backup.canvases.find((c) => c.name === "현재").legacy, original);
-  assert.equal(backup.canvases.find((c) => c.name === "현재").board.version, 2);
-  // A backup inlines the stored WebP under its id, so it is self-contained.
-  const backedUp = backup.canvases.find((c) => c.name === "현재").board;
-  assert.equal(backedUp.decorations[0].fileId, sha(png));
-  assert.match(backedUp.files[sha(png)].dataURL, /^data:image\/webp;base64,/);
-  assert.equal(backup.canvases.find((c) => c.name === "지난 작업").archived, true);
-  const restored = await created("/import", backup);
-  assert.notEqual(restored.id, project.id);
+  assert.equal(restored.description, "# 메모");
   assert.equal(restored.canvases.length, 1);
   assert.equal(restored.archivedCanvases.length, 1);
   const restoredPath = `/${restored.id}/canvases/${restored.canvases[0].id}`;
-  // The restored project stores the backup's WebP again, under the sha256 of those bytes.
-  const webp = Buffer.from(backedUp.files[sha(png)].dataURL.split(",")[1], "base64");
   const migrated = validateBoard(board);
-  assert.deepEqual(migrated.decorations, board.items);
   assert.deepEqual(await (await request(restoredPath)).json(), {
-    ...migrated, files: {}, decorations: [{ ...board.items[0], fileId: sha(webp) }],
+    ...migrated, files: {}, decorations: [{ ...board.items[0], fileId: sha(png) }],
   });
-  assert.equal((await request(`/${restored.id}/files/${sha(webp)}`)).status, 200);
+  assert.equal((await request(`/${restored.id}/files/${sha(png)}`)).status, 200);
   assert.equal(await (await request(restoredPath + "/original")).text(), original);
   assert.equal((await request(`/${restored.id}/canvases/${restored.archivedCanvases[0].id}/archive`, "PUT", { archived: false })).status, 200);
   assert.equal((await (await request(`/${restored.id}`)).json()).canvases.length, 2);
-  assert.equal((await request(`/${project.id}/archive`, "PUT", { archived: true })).status, 200);
+  assert.equal((await request(`/${restored.id}/archive`, "PUT", { archived: true })).status, 200);
   const projects = await (await request("")).json();
   const trash = await (await request("/trash")).json();
-  assert.equal(projects.some((p) => p.id === project.id), false);
-  assert.equal(trash.some((p) => p.id === project.id), true);
-  assert.equal((await request(`/${project.id}/description`, "PUT", { description: "overwrite" })).status, 409);
-  assert.equal((await request(`/${project.id}/archive`, "PUT", { archived: false })).status, 200);
-  assert.equal((await (await request(`/${project.id}`)).json()).description, "# 메모\n사진과 이야기");
+  assert.equal(projects.some((p) => p.id === restored.id), false);
+  assert.equal(trash.some((p) => p.id === restored.id), true);
+  assert.equal((await request(`/${restored.id}/description`, "PUT", { description: "overwrite" })).status, 409);
+  assert.equal((await request(`/${restored.id}/archive`, "PUT", { archived: false })).status, 200);
+  assert.equal((await (await request(`/${restored.id}`)).json()).description, "# 메모");
 });
 
 test("bad project imports and cross-origin requests leave no partial projects", async () => {
@@ -221,8 +299,9 @@ test("boards and backups saved as MyCanvas still load and are written under the 
   assert.equal(restoredBoard.version, 2);
   assert.equal(restoredBoard.nodes.length, 2);
   const backupResponse = await request(`/${restored.id}/backup`);
-  assert.match(backupResponse.headers.get("content-disposition"), /fronycanvas-project\.json/);
-  assert.equal((await backupResponse.json()).type, "fronycanvas-project");
+  assert.match(backupResponse.headers.get("content-disposition"), /Old backup\.fronycanvas-project\.zip/);
+  const manifest = unzipSync(new Uint8Array(await backupResponse.arrayBuffer()))["manifest.json"];
+  assert.equal(JSON.parse(new TextDecoder().decode(manifest)).type, "fronycanvas-project-archive");
 });
 
 test("MYCANVAS_ environment variables still configure the server", async () => {

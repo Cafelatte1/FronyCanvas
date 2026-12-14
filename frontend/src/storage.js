@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
+// `data` is sent as JSON, or as it is when it is a Blob (a zip backup), with the type in `headers`.
 export async function request(path, method = "GET", data, { details = false, headers } = {}) {
+  const raw = data instanceof Blob;
   const response = await fetch("/api/projects" + path, {
     method,
-    headers: { ...(data !== undefined && { "Content-Type": "application/json" }), ...headers },
+    headers: { ...(data !== undefined && !raw && { "Content-Type": "application/json" }), ...headers },
     ...(data !== undefined && {
-      body: JSON.stringify(data),
+      body: raw ? data : JSON.stringify(data),
     }),
   });
   if (!response.ok) {

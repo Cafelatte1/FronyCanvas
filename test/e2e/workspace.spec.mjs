@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import sharp from "sharp";
+import { unzipSync } from "fflate";
 import { exampleProject } from "../../frontend/src/project-files.js";
 
 const button = (page, name) => page.getByRole("button", { name, exact: true });
@@ -154,10 +155,12 @@ test("onboarding, branching preview, whole-project recovery and trash", async ({
   const backup = page.waitForEvent("download");
   await page.getByRole("menuitem", { name: "프로젝트 백업" }).click();
   const file = await backup;
-  expect(file.suggestedFilename()).toMatch(/\.fronycanvas-project\.json$/);
+  expect(file.suggestedFilename()).toMatch(/\.fronycanvas-project\.zip$/);
   const raw = await readFile(await file.path());
-  expect(JSON.parse(raw).canvases[0].board).toMatchObject({ version: 2, containers: [{ title: "1막" }] });
-  expect(JSON.parse(raw).canvases[0].board.edges).toHaveLength(5);
+  const entries = unzipSync(raw);
+  const board = JSON.parse(new TextDecoder().decode(entries["canvases/c1/board.json"]));
+  expect(board).toMatchObject({ version: 2, containers: [{ title: "1막" }] });
+  expect(board.edges).toHaveLength(5);
 
   await button(path, "프로젝트 메뉴").click();
   await page.getByRole("menuitem", { name: "프로젝트 휴지통으로 이동" }).click();
@@ -168,14 +171,66 @@ test("onboarding, branching preview, whole-project recovery and trash", async ({
     page.waitForEvent("filechooser"),
     button(page, "프로젝트 백업 가져오기").click(),
   ]);
+  // The home page still restores a JSON backup from before FCV-026, under the old name; the zip restore has its own test.
+  const legacy = {
+    type: "mycanvas-project", version: 1, project: { name, description: "" },
+    canvases: [{ name: "이야기 흐름", board }],
+  };
   await chooser.setFiles({
-    name: "restore.mycanvas-project.json", mimeType: "application/json", buffer: raw,
+    name: "restore.mycanvas-project.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(legacy)),
   });
   await expect(path.getByRole("heading", { name: name + " (복원본)" })).toBeVisible();
   await expect(canvasButton(page, "이야기 흐름")).toBeVisible();
   await canvasButton(page, "이야기 흐름").click();
   await expect(page.locator(".type-node")).toHaveCount(6);
   await expect(page.locator(".type-container")).toHaveCount(1);
+});
+
+// FCV-026: the zip backup carries the image files and the candidate sets, not just the board.
+test("a zip backup restores a node's image and its 이미지 고르기 candidates", async ({ page, request }, info) => {
+  const name = `Zip backup ${info.project.name}`;
+  const fixture = await canvasWith(request, name, boardV2({
+    nodes: [node("cabin", "산장 발견")], layout: { cabin: { x: 80, y: 60, width: 260, height: 260 } },
+  }));
+  const project = (await (await request.get("/api/projects")).json()).find((item) => item.name === name);
+  const canvas = (await (await request.get(`/api/projects/${project.id}`)).json()).canvases[0];
+  const set = `/api/projects/${project.id}/canvases/${canvas.id}/images/cabin`;
+  const files = [];
+  for (const size of [[60, 40], [61, 40], [62, 40]]) {
+    files.push((await (await request.post(`${set}/retrieval`, { data: await candidateUpload(...size) })).json()).set.retrieval.at(-1).file);
+  }
+  await request.put(`${set}/retrieval/${files[0]}/picked`, { data: { picked: true } });
+  await request.post(`${set}/refine/${files[0]}`, { data: await candidateUpload(70, 30) });
+  const stored = await fixture.stored();
+  const boardPath = `/api/projects/${project.id}/canvases/${canvas.id}`;
+  const etag = (await request.get(boardPath)).headers().etag;
+  await request.put(boardPath, { data: { ...stored, nodes: [{ ...stored.nodes[0], image: files[0] }] }, headers: { "If-Match": etag } });
+
+  await page.goto("/");
+  await button(page, name).click();
+  const path = page.getByRole("complementary", { name: "프로젝트 탐색" });
+  await button(path, "프로젝트 메뉴").click();
+  const download = page.waitForEvent("download");
+  await page.getByRole("menuitem", { name: "프로젝트 백업" }).click();
+  const file = await download;
+  expect(file.suggestedFilename()).toBe(`${name}.fronycanvas-project.zip`);
+  const zip = await readFile(await file.path());
+  expect(Object.keys(unzipSync(zip))).toContain("canvases/c1/images/cabin.json");
+
+  await page.goto("/");
+  const [chooser] = await Promise.all([page.waitForEvent("filechooser"), button(page, "프로젝트 백업 가져오기").click()]);
+  await chooser.setFiles({ name: file.suggestedFilename(), mimeType: "application/zip", buffer: zip });
+  await expect(path.getByRole("heading", { name: `${name} (복원본)` })).toBeVisible();
+  await canvasButton(page, "Board").click();
+  const card = page.locator('[data-item-id="cabin"]');
+  await expect(card.locator(".scene-card img")).toHaveAttribute("src", new RegExp(`/files/${files[0]}/thumb$`));
+  await expect(card.locator(".scene-card img")).toHaveJSProperty("complete", true);
+  expect(await card.locator(".scene-card img").evaluate((img) => img.naturalWidth)).toBeGreaterThan(0);
+  await expect(card.locator(".scene-image-status")).toHaveText("Retrieval 3/20 · 찜 1 · Refine 1");
+  await card.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "이미지 고르기" }).click();
+  const view = page.getByRole("dialog", { name: "이미지 고르기" });
+  for (const code of ["R-01", "R-02", "R-03"]) await expect(button(view, `${code} 보기`)).toBeVisible();
 });
 
 test("a theme and canvas file saved under the MyCanvas name still load", async ({ page, request }, info) => {

@@ -44,12 +44,18 @@ export const exampleProject = {
   }],
 };
 
-export function downloadProject(data, name) {
+// Downloads the project's zip backup (FCV-026) from `GET /api/projects/:id/backup`.
+export async function downloadProject(projectId, name) {
+  const response = await fetch(`/api/projects/${projectId}/backup`);
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    throw new Error(body?.error || `프로젝트 백업을 만들지 못했습니다. (${response.status})`);
+  }
   const filename = (name || "project").replace(/[\\/:*?"<>|\x00-\x1f]/g, "_");
-  const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
+  const url = URL.createObjectURL(await response.blob());
   const anchor = document.createElement("a");
   anchor.href = url;
-  anchor.download = `${filename}.fronycanvas-project.json`;
+  anchor.download = `${filename}.fronycanvas-project.zip`;
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();

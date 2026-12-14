@@ -100,3 +100,37 @@ export function mergeImageInput(meta, input, at) {
     history: [...(meta.history ?? []), { at, generation: meta.generation ?? {}, extra: meta.extra ?? {} }],
   };
 }
+
+const positiveInt = (value) => Number.isSafeInteger(value) && value > 0;
+const isTime = (value) => typeof value === "string" && isoDateTime.test(value) && !Number.isNaN(Date.parse(value));
+const onlyKeys = (value, required, optional = []) => record(value) &&
+  required.every((key) => Object.hasOwn(value, key)) &&
+  Object.keys(value).every((key) => required.includes(key) || optional.includes(key));
+const originalTypes = ["image/png", "image/jpeg", "image/webp", "image/gif"];
+
+// Checks a whole stored files/<id>.json (as file-store's put writes it) without changing it, for
+// metadata that comes from outside, such as a backup archive (FCV-026). Throws a 400 when it is off.
+export function validateImageMeta(meta) {
+  const invalid = () => fail("이미지 메타데이터 형식이 올바르지 않습니다.");
+  if (!onlyKeys(meta, ["schema", "id", "stored", "thumb", "original", "generation", "extra"], ["history"]) ||
+    meta.schema !== IMAGE_META_SCHEMA || typeof meta.id !== "string" || !sha256.test(meta.id)) invalid();
+  const { stored, thumb, original } = meta;
+  if (!onlyKeys(stored, ["mimeType", "width", "height", "bytes", "quality", "storedAt"]) || stored.mimeType !== "image/webp" ||
+    ![stored.width, stored.height, stored.bytes].every(positiveInt) ||
+    !Number.isSafeInteger(stored.quality) || stored.quality < 1 || stored.quality > 100 || !isTime(stored.storedAt)) invalid();
+  if (!onlyKeys(thumb, ["mimeType", "width", "height", "bytes"]) || thumb.mimeType !== "image/webp" ||
+    ![thumb.width, thumb.height, thumb.bytes].every(positiveInt)) invalid();
+  if (!onlyKeys(original, ["mimeType", "bytes"], ["name"]) || !originalTypes.includes(original.mimeType) ||
+    !positiveInt(original.bytes) || (original.name !== undefined && (typeof original.name !== "string" || original.name.length > 500))) invalid();
+  validateGeneration(meta.generation);
+  validateExtra(meta.extra);
+  if (meta.history !== undefined) {
+    if (!Array.isArray(meta.history)) invalid();
+    for (const entry of meta.history) {
+      if (!onlyKeys(entry, ["at", "generation", "extra"]) || !isTime(entry.at)) invalid();
+      validateGeneration(entry.generation);
+      validateExtra(entry.extra);
+    }
+  }
+  return meta;
+}

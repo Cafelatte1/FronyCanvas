@@ -3,9 +3,10 @@ import { createHash, randomUUID } from "node:crypto";
 import { access, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { emptyBoard, validateBoard } from "../shared/board.mjs";
-import { externalize, inline } from "./externalize.mjs";
+import { externalize } from "./externalize.mjs";
 import { fileId, has as hasFile, isFileId, meta as fileMeta, patchMeta, put, read as readFileBytes } from "./file-store.mjs";
 import { readSet, updateSet } from "./image-sets.mjs";
+import { archiveName, buildArchive, description, parseArchive, title } from "./project-archive.mjs";
 import {
   addRefine, addRetrieval, isNodeId, removeRefine, removeRetrieval, setFiles, setPicked,
 } from "../shared/image-set.mjs";
@@ -35,22 +36,9 @@ function sendError(res, status, message, code) {
   res.status(status).json({ error: message, message, code: apiCode.test(code ?? "") ? code : statusCodes[status] ?? "error" });
 }
 
-function title(value) {
-  const name = typeof value === "string" && value.trim();
-  if (!name || name.length > 120) fail(400, "이름은 1~120자로 입력하세요.");
-  return name;
-}
-
 function folder(parent, id) {
   if (typeof id !== "string" || !uuid.test(id)) fail(404, "프로젝트 또는 캔버스를 찾을 수 없습니다.");
   return join(parent, id);
-}
-
-function description(value) {
-  if (typeof value !== "string" || value.length > 500_000) {
-    fail(400, "프로젝트 설명은 50만 자까지 입력할 수 있습니다.");
-  }
-  return value;
 }
 
 function scene(value) {
@@ -228,12 +216,16 @@ app.use((req, res, next) => {
 });
 app.use("/api", (req, res, next) => {
   res.set("Cache-Control", "no-store");
-  if (["POST", "PUT", "PATCH"].includes(req.method) && !req.is("application/json")) {
+  // A zip project backup (FCV-026) is the one body that is not JSON.
+  const zipImport = req.method === "POST" && req.path === "/projects/import" && req.is("application/zip");
+  if (["POST", "PUT", "PATCH"].includes(req.method) && !req.is("application/json") && !zipImport) {
     return sendError(res, 415, "JSON 요청만 허용됩니다.");
   }
   next();
 });
-// A full project can contain several canvases, so its import limit is higher.
+// A full project can contain several canvases, so its import limit is higher; a zip backup carries
+// the image files too and is checked entry by entry (backend/project-archive.mjs).
+app.use("/api/projects/import", express.raw({ type: "application/zip", limit: "1gb" }));
 app.use("/api/projects/import", express.json({ limit: "96mb" }));
 app.use("/api", express.json({ limit: "48mb" }));
 
@@ -245,23 +237,49 @@ app.get("/api/projects/trash", async (_req, res) => {
   res.json((await listFolders(projects, "project.json")).filter(isArchived));
 });
 
+// Restores a zip backup (FCV-026) or a JSON backup from before it as a new project. Everything is
+// validated first; the project is written in a staging folder under the data dir and renamed into place.
 app.post("/api/projects/import", async (req, res) => {
-  const backup = parseBackup(req.body);
-  const project = { id: randomUUID(), name: backup.project.name, createdAt: new Date().toISOString() };
+  const zip = Boolean(req.is("application/zip"));
+  if (zip && !(Buffer.isBuffer(req.body) && req.body.length)) fail(400, "프로젝트 백업 zip 파일이 비어 있습니다.", "invalid_archive");
+  const backup = zip ? await parseArchive(req.body) : parseBackup(req.body);
+  if (zip) {
+    for (const item of backup.canvases) {
+      if (item.original !== undefined) item.legacy = legacyText(item.original);
+    }
+  }
+  // Canvases are listed by createdAt, so each gets a later one than the last to keep the backup's order.
+  const start = Date.now();
+  const stamp = (step) => new Date(start + step).toISOString();
+  const project = { id: randomUUID(), name: backup.project.name, createdAt: stamp(0) };
   await createFolder(projects, project.id, async (path) => {
     await writeFile(join(path, "project.json"), json(project));
     await writeFile(join(path, "description.md"), backup.project.description);
+    if (backup.files?.length) {
+      // Archived files go in as they are; the metadata last, as file-store writes them.
+      const dir = join(path, "files");
+      await mkdir(dir);
+      for (const file of backup.files) {
+        await writeFile(join(dir, `${file.id}.webp`), file.webp);
+        await writeFile(join(dir, `${file.id}.thumb.webp`), file.thumb);
+        await writeFile(join(dir, `${file.id}.json`), file.meta);
+      }
+    }
     const parent = join(path, "canvases");
     await mkdir(parent);
-    for (const item of backup.canvases) {
-      const canvas = { id: randomUUID(), name: item.name, createdAt: new Date().toISOString() };
+    for (const [index, item] of backup.canvases.entries()) {
+      const canvas = { id: randomUUID(), name: item.name, createdAt: stamp(index + 1) };
       setArchived(canvas, item.archived);
-      // Images go into the staging project's store, so a failed restore leaves none behind.
-      const board = item.board && (await externalize(path, item.board)).board;
+      // A JSON backup's inline images go into the staging project's store, so a failed restore leaves none behind.
+      const board = item.board && (zip ? item.board : (await externalize(path, item.board)).board);
       await createFolder(parent, canvas.id, async (canvasPath) => {
         await writeFile(join(canvasPath, "canvas.json"), json(canvas));
         if (board) await writeFile(join(canvasPath, "board.json"), json(board));
         if (item.legacy !== undefined) await writeFile(join(canvasPath, "drawing.excalidraw"), item.legacy);
+        if (item.sets?.length) {
+          await mkdir(join(canvasPath, "images"));
+          for (const set of item.sets) await writeFile(join(canvasPath, "images", `${set.node}.json`), json(set));
+        }
       });
     }
   });
@@ -309,42 +327,19 @@ app.put("/api/projects/:projectId/archive", async (req, res) => {
   res.json(project);
 });
 
+// The project as a zip archive (FCV-026), archived canvases included.
 app.get("/api/projects/:projectId/backup", async (req, res) => {
-  const backup = await withProjectLock(req.params.projectId, async () => {
+  const { name, archive } = await withProjectLock(req.params.projectId, async () => {
     const { path, project } = await projectMetadata(req.params.projectId, true);
     const parent = join(path, "canvases");
-    const canvases = await listFolders(parent, "canvas.json");
-    const result = [];
-    for (const canvas of canvases) {
-      const canvasPath = folder(parent, canvas.id);
-      const entry = { name: canvas.name, archived: isArchived(canvas) };
-      try {
-        entry.board = await inline(path, validateBoard(await readJSON(join(canvasPath, "board.json"))));
-      } catch (error) {
-        if (error.code !== "ENOENT") throw error;
-      }
-      try {
-        entry.legacy = legacyText(await readFile(join(canvasPath, "drawing.excalidraw"), "utf8"));
-      } catch (error) {
-        if (error.code !== "ENOENT") throw error;
-      }
-      if (!entry.board && entry.legacy === undefined) {
-        fail(500, "캔버스 백업을 만들지 못했습니다.");
-      }
-      result.push(entry);
-    }
-    return {
-      type: "fronycanvas-project",
-      version: 1,
-      project: { name: project.name, description: await readFile(join(path, "description.md"), "utf8") },
-      canvases: result,
-    };
+    const canvases = (await listFolders(parent, "canvas.json")).map((canvas) => ({
+      name: canvas.name, archived: isArchived(canvas), path: folder(parent, canvas.id),
+    }));
+    const note = await readFile(join(path, "description.md"), "utf8");
+    return { name: project.name, archive: await buildArchive(path, { name: project.name, description: note, canvases }) };
   });
-  // Any backup we download must fit the import endpoint as the same JSON.
-  if (Buffer.byteLength(JSON.stringify(backup), "utf8") > 96 * 1024 * 1024) {
-    fail(413, "프로젝트가 백업 용량을 초과했습니다.");
-  }
-  res.attachment("fronycanvas-project.json").json(backup);
+  res.attachment(archiveName(name)).type("application/zip")
+    .send(Buffer.from(archive.buffer, archive.byteOffset, archive.byteLength));
 });
 
 app.put("/api/projects/:projectId/description", async (req, res) => {
