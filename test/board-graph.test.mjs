@@ -45,10 +45,10 @@ test("nextChoices lists the node's own edges in edge order, with label fallbacks
   assert.deepEqual(nextChoices(graph, "missing"), []);
 });
 
-test("nextChoices follows an undirected edge from both ends", () => {
-  const graph = board({ nodes: [node("a"), node("b")], edges: [edge("ab", "a", "b", { directed: false, title: "길" })] });
-  assert.deepEqual(targets(nextChoices(graph, "a")), [["길", "b", "ab"]]);
-  assert.deepEqual(targets(nextChoices(graph, "b")), [["길", "a", "ab"]]);
+test("nextChoices ignores undirected edges, which are relations rather than choices", () => {
+  const graph = board({ nodes: [node("a"), node("b")], edges: [edge("ab", "a", "b", { directed: false, title: "복선" })] });
+  assert.deepEqual(nextChoices(graph, "a"), []);
+  assert.deepEqual(nextChoices(graph, "b"), []);
 });
 
 test("nextChoices enters a container at its first node", () => {
@@ -102,13 +102,13 @@ test("nextChoices returns to a non-empty container through an empty one", () => 
   assert.deepEqual(targets(nextChoices(graph, "b")), [["A", "a", "toE"]]);
 });
 
-test("nextChoices does not walk back along the undirected edge into an empty container", () => {
+test("nextChoices does not walk back along the edge it arrived by into an empty container", () => {
   const graph = board({
     nodes: [node("a"), node("b")],
     containers: [container("e", [])],
-    edges: [edge("ae", "a", "e", { directed: false }), edge("eb", "e", "b")],
+    edges: [edge("ae", "a", "e"), edge("ea", "e", "a"), edge("eb", "e", "b")],
   });
-  assert.deepEqual(targets(nextChoices(graph, "a")), [["B", "b", "ae"]]);
+  assert.deepEqual(targets(nextChoices(graph, "a")), [["A", "a", "ae"], ["B", "b", "ae"]]);
 });
 
 const sample = () => board({

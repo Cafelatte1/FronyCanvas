@@ -4,20 +4,30 @@ import {
   Background, MarkerType, Panel, ReactFlow, ReactFlowProvider, useReactFlow, useViewport,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { clipboardText, copyToClipboard, insertComponents, readClipboard, readClipboardText, selectedComponents } from "./board-clipboard.js";
+import {
+  clipboardText, copyToClipboard, fragmentOrigin, insertComponents, readClipboard, readClipboardText, selectedComponents,
+} from "./board-clipboard.js";
 import { downloadBoard } from "./board-export.js";
-import { defaultLinkColor, deleteObjects, insertItem, itemSize, keepUsedFiles, makeItem, nodeKind, readImage, safeColor, validLink } from "./board-model.js";
+import {
+  addEdge, childOffsets, containerPadding, defaultNodeHeight, groupNodes, moveEdge, placeInContainer,
+  releaseFromContainer, removeElements, setEnd, setStart,
+} from "./board-graph.js";
+import {
+  containerOf, containerSize, containerWidth, defaultLinkColor, elementFrame, insertNode, makeContainer, makeNode,
+  nodeKind, nodeSize, readImage, safeColor, updateElement, withUsedFiles,
+} from "./board-model.js";
 import { colorsFor } from "./palette.js";
 import { BoardInspector, StoryPreview } from "./board-inspector.jsx";
 import { useCanvasSave } from "./storage.js";
-import { CanvasItem, isTextComponent } from "./board-item.jsx";
+import { CanvasItem, ContainerCard, NodeCard, isTextDecoration } from "./board-item.jsx";
 import "./board.css";
 
 const emptySelection = { items: [], links: [] };
 const defaultViewport = { x: 0, y: 0, zoom: 1 };
 const zoomKeys = ["Meta", "Control"];
+const decorationNames = { text: "텍스트", rect: "사각형", ellipse: "원", diamond: "마름모", image: "이미지", stroke: "펜선" };
 
-const nodeTypes = { canvasItem: CanvasItem };
+const nodeTypes = { node: NodeCard, container: ContainerCard, canvasItem: CanvasItem };
 
 function editSelection(ids, changes) {
   const selected = new Set(ids);
@@ -26,6 +36,43 @@ function editSelection(ids, changes) {
     else selected.delete(change.id);
   }
   return selected.size === ids.length && ids.every((id) => selected.has(id)) ? ids : [...selected];
+}
+
+// What kind of element an id names: "node", "container", "decoration", "edge" or "link".
+function kindOf(board, id) {
+  if (board.nodes.some((node) => node.id === id)) return "node";
+  if (board.containers.some((container) => container.id === id)) return "container";
+  if (board.edges.some((edge) => edge.id === id)) return "edge";
+  const decoration = board.decorations.find((item) => item.id === id);
+  return decoration ? (decoration.kind === "link" ? "link" : "decoration") : null;
+}
+
+function containerAt(board, point) {
+  return board.containers.findLast((container) => {
+    const frame = elementFrame(board, container.id);
+    return frame && point.x >= frame.x && point.x <= frame.x + frame.width && point.y >= frame.y && point.y <= frame.y + frame.height;
+  }) ?? null;
+}
+
+// The index a node dropped at `y` takes among the container's other children, measured as they are drawn,
+// so a child dropped near its own slot keeps it.
+function dropIndex(board, container, nodeId, y) {
+  const frame = elementFrame(board, container.id);
+  const offsets = childOffsets(board, container);
+  return container.nodes.filter((id, index) =>
+    id !== nodeId && frame.y + offsets[index].y + (board.layout[id]?.height ?? defaultNodeHeight) / 2 < y).length;
+}
+
+// Puts a node where it was dropped: into the container under `point`, out of its old one, or just moved.
+function dropNode(board, nodeId, at, point) {
+  const parent = containerOf(board, nodeId);
+  const target = containerAt(board, point);
+  if (target) {
+    const index = dropIndex(board, target, nodeId, point.y);
+    if (target === parent && index === parent.nodes.indexOf(nodeId)) return board;
+    return placeInContainer(board, nodeId, target.id, index);
+  }
+  return parent ? releaseFromContainer(board, nodeId, at) : updateElement(board, nodeId, at);
 }
 
 function useBoardDocument(initial, save) {
@@ -78,7 +125,7 @@ function ZoomControl() {
   );
 }
 
-function ComponentMenu({ position, edit, settings, copy, paste, create, duplicate, remove, close }) {
+function ComponentMenu({ position, actions, close }) {
   const menu = useRef(null);
   useLayoutEffect(() => {
     const element = menu.current;
@@ -108,23 +155,32 @@ function ComponentMenu({ position, edit, settings, copy, paste, create, duplicat
     buttons[next].focus();
   }
 
+  const target = position.target;
+  const item = (label, action, { className, hint, kbd } = {}) => (
+    <button type="button" role="menuitem" className={className} onClick={() => { close(); action(); }}>
+      <span>{label}</span>
+      {hint && <span className="menu-hint" aria-hidden="true">{hint}</span>}
+      {kbd && <kbd aria-hidden="true">{kbd}</kbd>}
+    </button>
+  );
   return (
-    <div className="board-component-menu" role="menu" aria-label={position.item ? "컴포넌트 메뉴" : "캔버스 메뉴"} ref={menu}
+    <div className="board-component-menu" role="menu" aria-label={target ? "컴포넌트 메뉴" : "캔버스 메뉴"} ref={menu}
       onKeyDown={navigate} onContextMenu={(event) => event.preventDefault()}>
-      {position.item && <>
-        <button type="button" role="menuitem" onClick={() => { close(); edit(); }}>내용 편집</button>
-        <button type="button" role="menuitem" onClick={() => { close(); settings(); }}>컴포넌트 설정</button>
-        <button type="button" role="menuitem" onClick={() => { close(); copy(); }}>복사 <kbd aria-hidden="true">⌘/Ctrl+C</kbd></button>
-      </>}
-      {!position.item && <button type="button" role="menuitem" className="menu-create" onClick={() => { close(); create(position); }}>
-        <span>장면 만들기</span><span className="menu-hint" aria-hidden="true">여기에</span>
-      </button>}
-      <button type="button" role="menuitem" onClick={() => { close(); paste(position); }}>붙여넣기 <kbd aria-hidden="true">⌘/Ctrl+V</kbd></button>
-      {position.item && <>
-        <button type="button" role="menuitem" onClick={() => { close(); duplicate(); }}>복제</button>
-        <button type="button" role="menuitem" className="error-text" onClick={remove}>
-          삭제 <kbd aria-hidden="true">⌫</kbd>
+      {target ? <>
+        {target.kind !== "container" && item("내용 편집", actions.edit)}
+        {item("컴포넌트 설정", actions.settings)}
+        {item("복사", actions.copy, { kbd: "⌘/Ctrl+C" })}
+        {item("붙여넣기", actions.paste, { kbd: "⌘/Ctrl+V" })}
+        {item("복제", actions.duplicate)}
+        {actions.group && item("컨테이너로 묶기", actions.group)}
+        {actions.release && item("컨테이너에서 빼기", actions.release)}
+        <button type="button" role="menuitem" className="error-text" onClick={actions.remove}>
+          <span>삭제</span><kbd aria-hidden="true">⌫</kbd>
         </button>
+      </> : <>
+        {item("노드 만들기", actions.createNode, { className: "menu-create", hint: "여기에" })}
+        {item("컨테이너 만들기", actions.createContainer, { className: "menu-create", hint: "여기에" })}
+        {item("붙여넣기", actions.paste, { kbd: "⌘/Ctrl+V" })}
       </>}
     </div>
   );
@@ -147,15 +203,15 @@ function BoardWorkspace({ active, busy, path, register, inspectorTarget, toolbar
   const fileInput = useRef(null);
   const imageTarget = useRef(null);
   const mounted = useRef(true);
+  // Positions React Flow reports during a pointer drag, committed once on drop.
+  const dragging = useRef(null);
   const finishEditing = useCallback(() => setEditingId(null), []);
   const pickImage = useCallback((id) => {
     imageTarget.current = id;
     fileInput.current.click();
   }, []);
-  const updateItem = useCallback((id, patch) => {
-    edit((document) => ({
-      ...document, items: document.items.map((item) => item.id === id ? { ...item, ...patch } : item),
-    }));
+  const update = useCallback((id, patch) => {
+    edit((document) => updateElement(document, id, patch));
   }, [edit]);
 
   useLayoutEffect(() => {
@@ -167,77 +223,124 @@ function BoardWorkspace({ active, busy, path, register, inspectorTarget, toolbar
     return () => { mounted.current = false; };
   }, []);
 
-  const activeItem = selection.items.length === 1 && !selection.links.length
-    ? board.items.find((item) => item.id === selection.items[0]) : null;
-  const activeLink = selection.links.length === 1 && !selection.items.length
-    ? board.links.find((link) => link.id === selection.links[0]) : null;
+  const activeId = selection.items.length + selection.links.length === 1 ? selection.items[0] ?? selection.links[0] : null;
+  const activeKind = activeId ? kindOf(board, activeId) : null;
 
-  const nodes = useMemo(() => board.items.map((item) => {
-    const view = { ...item, ...live[item.id] };
-    const editing = item.id === editingId;
-    return {
-      id: item.id, type: "canvasItem",
-      position: { x: view.x, y: view.y },
-      width: view.width,
-      height: view.height,
-      selected: selection.items.includes(item.id),
-      draggable: !editing,
-      ariaLabel: item.name || (item.type === "scene" ? item.title || "장면" : item.text ||
-        { rect: "사각형", ellipse: "원", diamond: "마름모", image: "이미지", stroke: "펜선" }[item.type]),
-      data: { item: view, file: board.files[item.fileId], kind: nodeKind(board, item.id),
-        dark: colorMode === "dark", editing, update: updateItem, finish: finishEditing, pickImage },
-    };
-  }), [board, live, selection.items, colorMode, editingId, updateItem, finishEditing, pickImage]);
+  const nodes = useMemo(() => {
+    const dark = colorMode === "dark";
+    const view = (id, base) => ({ ...base, ...live[id] });
+    const decorations = board.decorations.filter((item) => item.kind !== "link").map((decoration) => {
+      const item = view(decoration.id, decoration);
+      const editing = item.id === editingId;
+      return {
+        id: item.id, type: "canvasItem",
+        position: { x: item.x, y: item.y }, width: item.width, height: item.height,
+        selected: selection.items.includes(item.id), draggable: !editing,
+        ariaLabel: item.name || item.text || decorationNames[item.type],
+        data: { kind: "decoration", item, file: board.files[item.fileId], dark, editing, update, finish: finishEditing },
+      };
+    });
+    const containers = board.containers.map((container) => {
+      const layout = board.layout[container.id] ?? {};
+      const size = containerSize(board, container);
+      const at = view(container.id, { x: layout.x ?? 0, y: layout.y ?? 0, width: size.width });
+      return {
+        id: container.id, type: "container",
+        position: { x: at.x, y: at.y }, width: at.width, height: size.height,
+        selected: selection.items.includes(container.id),
+        ariaLabel: container.title || "컨테이너",
+        data: { kind: "container", container, look: layout, dark },
+      };
+    });
+    const cards = board.nodes.map((node) => {
+      const parent = containerOf(board, node.id);
+      const layout = board.layout[node.id] ?? {};
+      const editing = node.id === editingId;
+      let base;
+      if (parent) {
+        const offset = childOffsets(board, parent)[parent.nodes.indexOf(node.id)];
+        const width = (board.layout[parent.id]?.width ?? containerWidth) - containerPadding * 2;
+        base = { x: offset.x, y: offset.y, width, height: layout.height ?? nodeSize[1] };
+      } else {
+        base = { x: layout.x ?? 0, y: layout.y ?? 0, width: layout.width ?? nodeSize[0], height: layout.height ?? nodeSize[1] };
+      }
+      const at = view(node.id, base);
+      if (parent) at.width = base.width;
+      return {
+        id: node.id, type: "node", ...(parent && { parentId: parent.id }),
+        position: { x: at.x, y: at.y }, width: at.width, height: at.height,
+        selected: selection.items.includes(node.id), draggable: !editing,
+        ariaLabel: node.title || "노드",
+        data: {
+          kind: "node", node, look: { ...layout, width: at.width, height: at.height }, file: board.files[node.image],
+          role: nodeKind(board, node.id), dark, editing, update, finish: finishEditing, pickImage,
+          fixedWidth: parent ? base.width : undefined,
+        },
+      };
+    });
+    return [...decorations, ...containers, ...cards];
+  }, [board, live, selection.items, colorMode, editingId, update, finishEditing, pickImage]);
 
-  const edges = useMemo(() => board.links.map((link) => {
-    const selected = selection.links.includes(link.id);
-    const story = link.kind === "story";
-    // A link's own colour wins; default-coloured links turn accent while selected.
-    const color = safeColor(link.color, selected ? colorsFor(colorMode).accent : defaultLinkColor(link.kind, colorMode));
-    return {
-      id: link.id, source: link.from, target: link.to,
-      sourceHandle: "out", targetHandle: "in",
-      ariaLabel: link.name || link.label || (link.kind === "story" ? "장면 연결" : "일반 연결"),
-      interactionWidth: 22,
-      markerEnd: story
-        ? { type: MarkerType.Arrow, color, width: 16, height: 16, strokeWidth: 1.6 }
-        : { type: MarkerType.Arrow, color, width: 13, height: 13, strokeWidth: 1.4 },
-      label: link.label, labelBgPadding: [8, 3], labelBgBorderRadius: 6,
-      style: story
-        ? { stroke: color, strokeWidth: 2, strokeDasharray: "6 5" }
-        : { stroke: color, strokeWidth: 1.6, strokeDasharray: "1 5", strokeLinecap: "round" },
-      selected,
-      className: `board-edge ${link.kind}`,
-    };
-  }), [board.links, selection.links, colorMode]);
+  const edges = useMemo(() => {
+    const colors = colorsFor(colorMode);
+    const storyEdges = board.edges.map((edge) => {
+      const selected = selection.links.includes(edge.id);
+      // An edge's own colour wins; default-coloured edges turn accent while selected.
+      const color = safeColor(board.layout[edge.id]?.color, selected ? colors.accent : defaultLinkColor("edge", colorMode));
+      const undirected = edge.directed === false;
+      return {
+        id: edge.id, source: edge.from, target: edge.to, sourceHandle: "out", targetHandle: "in",
+        ariaLabel: edge.title || "연결", interactionWidth: 22,
+        ...(!undirected && { markerEnd: { type: MarkerType.Arrow, color, width: 16, height: 16, strokeWidth: 1.6 } }),
+        label: edge.title, labelBgPadding: [8, 3], labelBgBorderRadius: 6,
+        style: { stroke: color, strokeWidth: 2, strokeDasharray: "6 5" },
+        selected, className: `board-edge story${undirected ? " undirected" : ""}`,
+      };
+    });
+    const annotations = board.decorations.filter((item) => item.kind === "link").map((link) => {
+      const selected = selection.links.includes(link.id);
+      const color = safeColor(link.color, selected ? colors.accent : defaultLinkColor("link", colorMode));
+      return {
+        id: link.id, source: link.from, target: link.to, sourceHandle: "out", targetHandle: "in",
+        ariaLabel: link.name || link.label || "주석 연결", interactionWidth: 22,
+        markerEnd: { type: MarkerType.Arrow, color, width: 13, height: 13, strokeWidth: 1.4 },
+        label: link.label, labelBgPadding: [8, 3], labelBgBorderRadius: 6,
+        style: { stroke: color, strokeWidth: 1.6, strokeDasharray: "1 5", strokeLinecap: "round" },
+        selected, className: "board-edge annotation",
+      };
+    });
+    return [...storyEdges, ...annotations];
+  }, [board.edges, board.decorations, board.layout, selection.links, colorMode]);
 
-  function openSettings(item) {
-    setSelection({ items: [item.id], links: [] });
+  function openSettings(id) {
+    setSelection({ items: [id], links: [] });
     finishEditing();
     showInspector();
   }
 
-  function editContent(item) {
-    setSelection({ items: [item.id], links: [] });
-    if (isTextComponent(item)) setEditingId(item.id);
-    else if (item.type === "image") pickImage(item.id);
-    else openSettings(item);
+  function editContent(id) {
+    setSelection({ items: [id], links: [] });
+    const kind = kindOf(current.current, id);
+    const decoration = kind === "decoration" && current.current.decorations.find((item) => item.id === id);
+    if (kind === "node" || (decoration && isTextDecoration(decoration))) setEditingId(id);
+    else if (decoration?.type === "image") pickImage(id);
+    else openSettings(id);
   }
 
-  function add(item, link) {
-    edit((document) => insertItem(document, item, link));
-    editContent(item);
-  }
-
-  function updateLink(id, patch) {
-    edit((document) => ({
-      ...document, links: document.links.map((link) => link.id === id ? { ...link, ...patch } : link),
-    }));
+  // Adds a node at a flow position, inside the container under it when there is one.
+  function addNode(node, at, transform = (document) => document) {
+    edit((document) => {
+      let next = insertNode(transform(document), node, { x: at.x, y: at.y });
+      const target = containerAt(document, at);
+      if (target) next = placeInContainer(next, node.id, target.id, dropIndex(document, target, node.id, at.y));
+      return next;
+    });
+    editContent(node.id);
   }
 
   function removeSelection() {
     if (!selection.items.length && !selection.links.length) return;
-    edit((document) => deleteObjects(document, selection));
+    edit((document) => removeElements(document, [...selection.items, ...selection.links]));
     setSelection(emptySelection);
     finishEditing();
     closeComponentMenu();
@@ -251,11 +354,11 @@ function BoardWorkspace({ active, busy, path, register, inspectorTarget, toolbar
   }
 
   function duplicate() {
-    insertCopy(selectedComponents(current.current, selection.items), { x: 25, y: 25 });
+    const components = selectedComponents(current.current, selection.items);
+    if (components) insertCopy(components, { x: 25, y: 25 });
   }
 
   function insertCopy(components, offset) {
-    if (!components?.items.length) return;
     try {
       const inserted = insertComponents(current.current, components, offset);
       edit(() => inserted.board);
@@ -267,16 +370,14 @@ function BoardWorkspace({ active, busy, path, register, inspectorTarget, toolbar
   }
 
   function pasteComponents(components, screenPoint) {
-    if (!components?.items.length) return;
+    if (!components || !(components.nodes.length || components.containers.length || components.decorations.length)) return;
     const bounds = surface.current.getBoundingClientRect();
     const point = screenPoint ?? pointer.current;
     const position = flow.screenToFlowPosition(point
       ? { x: point.x + 12, y: point.y + 12 }
       : { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 });
-    insertCopy(components, {
-      x: position.x - Math.min(...components.items.map(({ x }) => x)),
-      y: position.y - Math.min(...components.items.map(({ y }) => y)),
-    });
+    const origin = fragmentOrigin(components);
+    insertCopy(components, { x: position.x - origin.x, y: position.y - origin.y });
   }
 
   function copyFromMenu() {
@@ -289,6 +390,28 @@ function BoardWorkspace({ active, busy, path, register, inspectorTarget, toolbar
     if (mounted.current) pasteComponents(components, position);
   }
 
+  function groupSelection() {
+    const ids = selection.items.filter((id) => kindOf(current.current, id) === "node");
+    const container = makeContainer();
+    edit((document) => {
+      const grouped = groupNodes(document, ids, container);
+      if (grouped === document) return document;
+      return grouped.layout[container.id] ? grouped : { ...grouped, layout: { ...grouped.layout, [container.id]: { x: 0, y: 0 } } };
+    });
+    setSelection({ items: [container.id], links: [] });
+  }
+
+  // Releases a node beside its container, level with where it was drawn.
+  function releaseNode(id) {
+    edit((document) => {
+      const parent = containerOf(document, id);
+      const frame = elementFrame(document, id);
+      const box = parent && elementFrame(document, parent.id);
+      if (!frame || !box) return document;
+      return releaseFromContainer(document, id, { x: box.x + box.width + 40, y: frame.y });
+    });
+  }
+
   function openPasteMenu(event) {
     event.preventDefault();
     finishEditing();
@@ -298,13 +421,17 @@ function BoardWorkspace({ active, busy, path, register, inspectorTarget, toolbar
 
   function openComponentMenu(event, node) {
     event.preventDefault();
-    setSelection({
-      items: selection.items.includes(node.id) ? selection.items : [node.id],
-      links: [],
-    });
+    const items = selection.items.includes(node.id) ? selection.items : [node.id];
+    setSelection({ items, links: [] });
     finishEditing();
     setExportMenu(false);
-    setComponentMenu({ x: event.clientX, y: event.clientY, item: node.data.item });
+    const document = current.current;
+    setComponentMenu({
+      x: event.clientX, y: event.clientY,
+      target: { id: node.id, kind: node.data.kind },
+      canGroup: items.filter((id) => kindOf(document, id) === "node").length >= 2,
+      canRelease: node.data.kind === "node" && Boolean(containerOf(document, node.id)),
+    });
   }
 
   useEffect(() => {
@@ -381,8 +508,13 @@ function BoardWorkspace({ active, busy, path, register, inspectorTarget, toolbar
       const position = change.type === "position" && change.position;
       const dimensions = change.type === "dimensions" && typeof change.resizing === "boolean" && change.dimensions;
       if (!position && !dimensions) continue;
-      const changing = position ? change.dragging : change.resizing;
-      const target = changing ? transient : committed;
+      if (position && dragging.current) {
+        // A pointer drag: keep the latest position; onNodeDragStop commits it.
+        dragging.current[change.id] = position;
+        transient[change.id] = position;
+        continue;
+      }
+      const target = (position ? change.dragging : change.resizing) ? transient : committed;
       target[change.id] = { ...target[change.id], ...(position || dimensions) };
     }
     if (Object.keys(transient).length || Object.keys(committed).length) {
@@ -393,11 +525,47 @@ function BoardWorkspace({ active, busy, path, register, inspectorTarget, toolbar
         return next;
       });
     }
-    if (Object.keys(committed).length) edit((document) => ({
-      ...document,
-      items: document.items.map((item) => committed[item.id] ? { ...item, ...committed[item.id] } : item),
-    }));
+    if (Object.keys(committed).length) edit((document) => Object.entries(committed).reduce(
+      (next, [id, patch]) => updateElement(next, id, patch), document));
   }, [edit]);
+
+  function startDrag() {
+    dragging.current = {};
+  }
+
+  function finishDrag(event, primary, dragged) {
+    const positions = dragging.current ?? {};
+    dragging.current = null;
+    setLive((previous) => {
+      const next = { ...previous };
+      for (const id of Object.keys(positions)) delete next[id];
+      return next;
+    });
+    if (!Object.keys(positions).length) return;
+    const source = event.changedTouches?.[0] ?? event;
+    const pointerAt = flow.screenToFlowPosition({ x: source.clientX, y: source.clientY });
+    const ids = new Set(dragged.map(({ id }) => id));
+    edit((document) => {
+      let next = document;
+      for (const { id } of dragged) {
+        const position = positions[id];
+        const kind = kindOf(document, id);
+        if (!position || !kind) continue;
+        if (kind !== "node") {
+          next = updateElement(next, id, { x: position.x, y: position.y });
+          continue;
+        }
+        const parent = containerOf(document, id);
+        if (parent && ids.has(parent.id)) continue;
+        const box = parent && elementFrame(document, parent.id);
+        const at = box ? { x: box.x + position.x, y: box.y + position.y } : position;
+        const frame = elementFrame(document, id);
+        const point = id === primary.id ? pointerAt : { x: at.x + frame.width / 2, y: at.y + frame.height / 2 };
+        next = dropNode(next, id, at, point);
+      }
+      return next;
+    });
+  }
 
   const onEdgesChange = useCallback((changes) => {
     const selections = changes.filter((change) => change.type === "select");
@@ -408,38 +576,51 @@ function BoardWorkspace({ active, busy, path, register, inspectorTarget, toolbar
   }, []);
 
   function connect({ source, target }) {
-    if (!validLink(current.current, source, target, "story")) return;
-    const link = { id: crypto.randomUUID(), from: source, to: target, kind: "story", label: "" };
-    edit((document) => ({ ...document, links: [...document.links, link] }));
-    setSelection({ items: [], links: [link.id] });
+    const before = current.current;
+    const after = addEdge(before, { from: source, to: target });
+    if (after === before) return;
+    edit(() => after);
+    setSelection({ items: [], links: [after.edges.at(-1).id] });
     showInspector();
   }
 
   function connectEnd(event, connection) {
-    if (connection.isValid || connection.toNode || connection.fromNode?.data.item?.type !== "scene") return;
+    const fromKind = connection.fromNode?.data.kind;
+    if (connection.isValid || connection.toNode || (fromKind !== "node" && fromKind !== "container")) return;
     const point = event.changedTouches?.[0] ?? event;
     const area = surface.current.getBoundingClientRect();
     if (point.clientX < area.left || point.clientX > area.right || point.clientY < area.top || point.clientY > area.bottom) return;
     if (document.elementFromPoint(point.clientX, point.clientY)?.closest(".react-flow__node, .board-inspector, .react-flow__panel")) return;
-    const position = flow.screenToFlowPosition({ x: point.clientX, y: point.clientY });
-    const item = makeItem("scene", position);
-    add(item, { id: crypto.randomUUID(), from: connection.fromNode.id, to: item.id, kind: "story", label: "" });
+    const node = makeNode();
+    addNode(node, flow.screenToFlowPosition({ x: point.clientX, y: point.clientY }));
+    edit((document) => addEdge(document, { from: connection.fromNode.id, to: node.id }), false);
   }
 
-  function createScene(point) {
-    add(makeItem("scene", flow.screenToFlowPosition(point)));
+  function createNode(point) {
+    addNode(makeNode(), flow.screenToFlowPosition(point));
   }
 
-  function createSceneInView() {
+  function createContainer(point) {
+    const container = makeContainer();
+    const at = flow.screenToFlowPosition(point);
+    edit((document) => ({
+      ...document,
+      containers: [...document.containers, container],
+      layout: { ...document.layout, [container.id]: { x: at.x, y: at.y, width: containerWidth } },
+    }));
+    openSettings(container.id);
+  }
+
+  function createNodeInView() {
     const area = surface.current.getBoundingClientRect();
-    const [width, height] = itemSize.scene;
+    const [width, height] = nodeSize;
     const centre = flow.screenToFlowPosition({ x: area.left + area.width / 2, y: area.top + area.height / 2 });
-    add(makeItem("scene", { x: centre.x - width / 2, y: centre.y - height / 2 }));
+    addNode(makeNode(), { x: centre.x - width / 2, y: centre.y - height / 2 });
   }
 
-  function sceneAt(point) {
+  function nodeAt(point) {
     const id = document.elementFromPoint(point.x, point.y)?.closest(".react-flow__node")?.dataset.id;
-    return current.current.items.some((item) => item.id === id && item.type === "scene") ? id : null;
+    return kindOf(current.current, id) === "node" ? id : null;
   }
 
   async function addImage(file, at, target) {
@@ -448,17 +629,16 @@ function BoardWorkspace({ active, busy, path, register, inspectorTarget, toolbar
     try {
       const image = await readImage(file);
       if (!mounted.current) return;
-      const item = target ? null : makeItem("scene", flow.screenToFlowPosition(at), { fileId: image.id });
+      const withFile = (document) => ({ ...document, files: { ...document.files, [image.id]: image.file } });
+      if (!target) {
+        addNode(makeNode({ image: image.id }), flow.screenToFlowPosition(at), withFile);
+        return;
+      }
       edit((document) => {
-        const files = { ...document.files, [image.id]: image.file };
-        if (item) return insertItem({ ...document, files }, item);
-        if (!document.items.some((other) => other.id === target)) return document;
-        return keepUsedFiles({
-          ...document, files,
-          items: document.items.map((other) => other.id === target ? { ...other, fileId: image.id } : other),
-        });
+        const kind = kindOf(document, target);
+        if (kind !== "node" && kind !== "decoration") return document;
+        return withUsedFiles(updateElement(withFile(document), target, kind === "node" ? { image: image.id } : { fileId: image.id }));
       });
-      if (item) editContent(item);
     } catch (error) { if (mounted.current) setProblem(error.message); }
   }
 
@@ -469,7 +649,28 @@ function BoardWorkspace({ active, busy, path, register, inspectorTarget, toolbar
     catch (error) { setProblem(error.message); }
   }
 
-  const startPreview = () => setPreview({ nodeId: board.startSceneId, history: [] });
+  // Playback starts at the start node, else the selected node, else the first node.
+  function startPreview() {
+    const document = current.current;
+    const first = document.start ?? (kindOf(document, selection.items[0]) === "node" ? selection.items[0] : null) ?? document.nodes[0]?.id;
+    setPreview({ first, nodeId: first, history: [] });
+  }
+
+  const empty = !board.nodes.length && !board.containers.length && !board.decorations.length;
+  const menuActions = componentMenu && (componentMenu.target ? {
+    edit: () => editContent(componentMenu.target.id),
+    settings: () => openSettings(componentMenu.target.id),
+    copy: copyFromMenu,
+    paste: () => pasteFromMenu(componentMenu),
+    duplicate,
+    group: componentMenu.canGroup ? groupSelection : null,
+    release: componentMenu.canRelease ? () => releaseNode(componentMenu.target.id) : null,
+    remove: removeSelection,
+  } : {
+    createNode: () => createNode(componentMenu),
+    createContainer: () => createContainer(componentMenu),
+    paste: () => pasteFromMenu(componentMenu),
+  });
 
   return (
     <div className="board-workspace" inert={busy ? "" : undefined}>
@@ -494,7 +695,7 @@ function BoardWorkspace({ active, busy, path, register, inspectorTarget, toolbar
               {active.hasOriginal && <a href={`/api/projects${path}/original`} download>Excalidraw 원본</a>}
             </div>}
           </div>
-          <button type="button" className="board-tool board-primary" onClick={startPreview} disabled={!board.startSceneId}>
+          <button type="button" className="board-tool board-primary" onClick={startPreview} disabled={!board.nodes.length}>
             <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 1.5v9l8-4.5z" /></svg>
             스토리 재생
           </button>
@@ -518,14 +719,15 @@ function BoardWorkspace({ active, busy, path, register, inspectorTarget, toolbar
           if (!file) return;
           event.preventDefault();
           const at = { x: event.clientX, y: event.clientY };
-          void addImage(file, at, sceneAt(at));
+          void addImage(file, at, nodeAt(at));
         }}>
         <ReactFlow
           nodes={nodes} edges={edges} nodeTypes={nodeTypes}
           onNodesChange={onNodesChange} onEdgesChange={onEdgesChange}
+          onNodeDragStart={startDrag} onNodeDragStop={finishDrag}
           onConnect={connect} onConnectEnd={connectEnd}
-          isValidConnection={({ source, target }) => validLink(current.current, source, target, "story")}
-          onNodeDoubleClick={(_event, node) => editContent(node.data.item)}
+          isValidConnection={({ source, target }) => addEdge(current.current, { from: source, to: target }) !== current.current}
+          onNodeDoubleClick={(_event, node) => editContent(node.id)}
           onNodeClick={(event, node) => {
             if (node.id === editingId) return;
             event.currentTarget.focus({ preventScroll: true });
@@ -561,18 +763,14 @@ function BoardWorkspace({ active, busy, path, register, inspectorTarget, toolbar
           <ZoomControl />
         </ReactFlow>
 
-        {!board.items.length && (
+        {empty && (
           <div className="board-empty">
-            <p>빈 곳을 우클릭해 장면을 만드세요.</p>
-            <button type="button" className="board-tool" onClick={createSceneInView}>장면 만들기</button>
+            <p>빈 곳을 우클릭해 노드를 만드세요.</p>
+            <button type="button" className="board-tool" onClick={createNodeInView}>노드 만들기</button>
           </div>
         )}
 
-        {componentMenu && (
-          <ComponentMenu position={componentMenu} close={closeComponentMenu}
-            edit={() => editContent(componentMenu.item)} settings={() => openSettings(componentMenu.item)}
-            copy={copyFromMenu} paste={pasteFromMenu} create={createScene} duplicate={duplicate} remove={removeSelection} />
-        )}
+        {componentMenu && <ComponentMenu position={componentMenu} close={closeComponentMenu} actions={menuActions} />}
         <div className={`board-status${save.error ? " is-failed" : save.status === "저장됨" ? "" : " is-busy"}`} role="status">
           <span className={save.error ? "error-text" : ""}>{save.error || save.status}</span>
           {save.conflict ? (
@@ -586,22 +784,27 @@ function BoardWorkspace({ active, busy, path, register, inspectorTarget, toolbar
 
       {inspectorTarget && createPortal(
         <div inert={busy ? "" : undefined}>
-          {activeItem || activeLink ? (
-            <BoardInspector item={activeItem} link={activeLink} board={board} colorMode={colorMode}
-              updateItem={updateItem} updateLink={updateLink} setStart={(id) => edit((document) => ({ ...document, startSceneId: id }))}
+          {activeKind ? (
+            <BoardInspector key={activeId} id={activeId} kind={activeKind} board={board} colorMode={colorMode}
+              update={update}
+              setStart={(id, on) => edit((document) => setStart(document, on ? id : (document.start === id ? null : document.start)))}
+              setEnd={(id, on) => edit((document) => setEnd(document, id, on))}
+              moveEdge={(id, delta) => edit((document) => moveEdge(document, id, delta))}
               remove={removeSelection} close={hideInspector} />
-          ) : <p className="board-inspector-empty">캔버스에서 수정할 컴포넌트를 선택하세요.</p>}
+          ) : <p className="board-inspector-empty">캔버스에서 수정할 노드, 컨테이너나 연결을 선택하세요.</p>}
         </div>,
         inspectorTarget,
       )}
 
       {preview && (
         <StoryPreview board={board} nodeId={preview.nodeId} history={preview.history}
-          choose={(id) => setPreview((previous) => ({ nodeId: id, history: [...previous.history, previous.nodeId] }))}
+          choose={(id) => setPreview((previous) => ({ ...previous, nodeId: id, history: [...previous.history, previous.nodeId] }))}
           previous={() => setPreview((currentPreview) => ({
+            ...currentPreview,
             nodeId: currentPreview.history.at(-1) ?? currentPreview.nodeId, history: currentPreview.history.slice(0, -1),
           }))}
-          restart={startPreview} close={() => setPreview(null)} />
+          restart={() => setPreview((previous) => ({ ...previous, nodeId: previous.first, history: [] }))}
+          close={() => setPreview(null)} />
       )}
     </div>
   );

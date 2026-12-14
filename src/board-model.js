@@ -1,9 +1,12 @@
-import { newId } from "./board-graph.js";
+import { validateBoard } from "../server/board.mjs";
+import { childOffsets, containerHeader, containerPadding, containerPropRow, defaultNodeHeight, newId, usedFiles } from "./board-graph.js";
+import { convertExcalidraw } from "./board-import.js";
 import { colorsFor } from "./palette.js";
 
-export const itemSize = {
-  scene: [244, 165],
-};
+export const nodeSize = [244, defaultNodeHeight];
+export const containerWidth = nodeSize[0] + containerPadding * 2;
+// Room for the "drop nodes here" hint in an empty container.
+export const emptyContainerBody = 72;
 
 export function safeColor(value, fallback) {
   const color = typeof value === "string" ? value.trim() : "";
@@ -11,16 +14,20 @@ export function safeColor(value, fallback) {
     ? color : fallback;
 }
 
+// Board edges draw in ink; legacy annotation links in the quieter annotation colour.
 export function defaultLinkColor(kind, colorMode) {
   const colors = colorsFor(colorMode);
-  return kind === "story" ? colors.ink : colors.annotation;
+  return kind === "link" ? colors.annotation : colors.ink;
 }
 
-// "start" for the board's start scene, "end" for scenes marked as endings, "node" otherwise.
+// "start", "end", "both" (a node that is start and end) or "node".
 export function nodeKind(board, id) {
-  if (board.startSceneId === id) return "start";
-  return Array.isArray(board.endSceneIds) && board.endSceneIds.includes(id) ? "end" : "node";
+  const start = board.start === id;
+  const end = board.ends.includes(id);
+  return start && end ? "both" : start ? "start" : end ? "end" : "node";
 }
+
+export const kindChips = { start: ["시작"], end: ["끝"], both: ["시작", "끝"], node: [] };
 
 export function plainMarkdown(markdown) {
   return String(markdown || "")
@@ -29,52 +36,141 @@ export function plainMarkdown(markdown) {
     .replace(/[*_`~]/g, "");
 }
 
-export function makeItem(type, position, fields = {}) {
-  const [width, height] = itemSize[type];
+export function containerOf(board, nodeId) {
+  return board.containers.find((container) => container.nodes.includes(nodeId)) ?? null;
+}
+
+export function containerSize(board, container) {
+  const width = board.layout[container.id]?.width ?? containerWidth;
+  if (!container.nodes.length) {
+    return { width, height: containerHeader + containerPropRow * Math.min(container.props.length, 4) + emptyContainerBody };
+  }
+  const offsets = childOffsets(board, container);
+  const last = container.nodes.at(-1);
+  return { width, height: offsets.at(-1).y + (board.layout[last]?.height ?? defaultNodeHeight) + containerPadding };
+}
+
+// Absolute frame of a node, container or legacy decoration; null when it has no position yet.
+export function elementFrame(board, id) {
+  const container = board.containers.find((item) => item.id === id);
+  if (container) {
+    const at = board.layout[id];
+    if (at?.x === undefined || at?.y === undefined) return null;
+    return { x: at.x, y: at.y, ...containerSize(board, container) };
+  }
+  if (board.nodes.some((node) => node.id === id)) {
+    const parent = containerOf(board, id);
+    const height = board.layout[id]?.height ?? nodeSize[1];
+    if (parent) {
+      const frame = elementFrame(board, parent.id);
+      if (!frame) return null;
+      const offset = childOffsets(board, parent)[parent.nodes.indexOf(id)];
+      return { x: frame.x + offset.x, y: frame.y + offset.y, width: frame.width - containerPadding * 2, height };
+    }
+    const at = board.layout[id];
+    if (at?.x === undefined || at?.y === undefined) return null;
+    return { x: at.x, y: at.y, width: at.width ?? nodeSize[0], height };
+  }
+  const decoration = board.decorations.find((item) => item.id === id && item.kind !== "link");
+  return decoration ? { x: decoration.x, y: decoration.y, width: decoration.width, height: decoration.height } : null;
+}
+
+// Free nodes and containers without a position are stacked in a column right of the existing content.
+export function placeMissing(board) {
+  const contained = new Set(board.containers.flatMap((container) => container.nodes));
+  const topLevel = [...board.nodes.filter((node) => !contained.has(node.id)), ...board.containers].map(({ id }) => id);
+  const missing = topLevel.filter((id) => board.layout[id]?.x === undefined || board.layout[id]?.y === undefined);
+  if (!missing.length) return board;
+  const placed = [...topLevel, ...board.decorations.filter((item) => item.kind !== "link").map(({ id }) => id)]
+    .filter((id) => !missing.includes(id)).map((id) => elementFrame(board, id));
+  let x = placed.length ? Math.max(...placed.map((frame) => frame.x + frame.width)) + 80 : 40;
+  let y = placed.length ? Math.min(...placed.map((frame) => frame.y)) : 40;
+  const layout = { ...board.layout };
+  const next = { ...board, layout };
+  for (const id of missing) {
+    layout[id] = { ...layout[id], x, y };
+    y += elementFrame(next, id).height + 40;
+  }
+  return next;
+}
+
+// Any stored or imported document (v1, v2 or an Excalidraw drawing) as a validated v2 board.
+export function loadBoard(document) {
+  return placeMissing(validateBoard(document?.type === "excalidraw" ? convertExcalidraw(document).board : document));
+}
+
+export function withUsedFiles(board) {
+  return { ...board, files: usedFiles(board) };
+}
+
+const nodeContent = new Set(["title", "body", "image", "type", "props"]);
+const containerContent = new Set(["title", "type", "props"]);
+const containerGeometry = new Set(["x", "y", "width", "fill", "stroke", "color"]);
+
+// Applies content and layout fields to a node, container or legacy decoration. `undefined` removes a field.
+export function updateElement(board, id, patch) {
+  const split = (allowed) => {
+    const content = {};
+    const layout = {};
+    for (const [key, value] of Object.entries(patch)) (allowed.has(key) ? content : layout)[key] = value;
+    return [content, layout];
+  };
+  const apply = (target, fields) => {
+    const next = { ...target, ...fields };
+    for (const [key, value] of Object.entries(fields)) if (value === undefined) delete next[key];
+    return next;
+  };
+  const withLayout = (fields) => Object.keys(fields).length
+    ? { ...board.layout, [id]: apply(board.layout[id] ?? {}, fields) } : board.layout;
+
+  if (board.nodes.some((node) => node.id === id)) {
+    const [content, layout] = split(nodeContent);
+    // A contained node's place comes from its container; only its height is its own.
+    if (containerOf(board, id)) for (const key of ["x", "y", "width"]) delete layout[key];
+    return {
+      ...board,
+      nodes: board.nodes.map((node) => node.id === id ? apply(node, content) : node),
+      layout: withLayout(layout),
+    };
+  }
+  if (board.containers.some((container) => container.id === id)) {
+    const [content, rest] = split(containerContent);
+    const layout = Object.fromEntries(Object.entries(rest).filter(([key]) => containerGeometry.has(key)));
+    return {
+      ...board,
+      containers: board.containers.map((container) => container.id === id ? apply(container, content) : container),
+      layout: withLayout(layout),
+    };
+  }
+  if (board.edges.some((edge) => edge.id === id)) {
+    const { color, ...content } = patch;
+    return {
+      ...board,
+      edges: board.edges.map((edge) => edge.id === id ? apply(edge, content) : edge),
+      layout: "color" in patch ? withLayout({ color }) : board.layout,
+    };
+  }
+  return { ...board, decorations: board.decorations.map((item) => item.id === id ? apply(item, patch) : item) };
+}
+
+// Adds a node (and makes it the start of a board that had no nodes).
+export function insertNode(board, node, layout) {
   return {
-    id: newId(),
-    type,
-    ...position,
-    width,
-    height,
-    ...(type === "scene" && { title: "새 장면", markdown: "" }),
-    ...fields,
+    ...board,
+    nodes: [...board.nodes, node],
+    layout: layout ? { ...board.layout, [node.id]: layout } : board.layout,
+    start: board.nodes.length ? board.start : node.id,
   };
 }
 
-export function insertItem(board, item, link) {
-  return {
-    ...board,
-    items: [...board.items, item],
-    links: link ? [...board.links, link] : board.links,
-    startSceneId: item.type === "scene" && !board.items.some((other) => other.type === "scene")
-      ? item.id : board.startSceneId,
-  };
+export function makeNode(fields = {}) {
+  return { id: newId(), title: "새 노드", body: "", props: [], ...fields };
 }
 
-export function validLink(board, from, to, kind) {
-  if (from === to) return false;
-  const source = board.items.find((item) => item.id === from);
-  const target = board.items.find((item) => item.id === to);
-  if (!source || !target) return false;
-  if (kind === "story" && (source.type !== "scene" || target.type !== "scene")) return false;
-  return !board.links.some((link) => link.from === from && link.to === to && link.kind === kind);
+export function makeContainer(fields = {}) {
+  return { id: newId(), title: "새 컨테이너", nodes: [], props: [], ...fields };
 }
 
-export function keepUsedFiles(board) {
-  const used = new Set(board.items.map((item) => item.fileId).filter(Boolean));
-  return { ...board, files: Object.fromEntries(Object.entries(board.files).filter(([id]) => used.has(id))) };
-}
-
-export function deleteObjects(board, selection) {
-  return keepUsedFiles({
-    ...board,
-    items: board.items.filter((item) => !selection.items.includes(item.id)),
-    links: board.links.filter((link) => !selection.links.includes(link.id) &&
-      !selection.items.includes(link.from) && !selection.items.includes(link.to)),
-    startSceneId: selection.items.includes(board.startSceneId) ? null : board.startSceneId,
-  });
-}
 
 export async function readImage(file) {
   if (!["image/png", "image/jpeg", "image/gif", "image/webp"].includes(file.type)) {

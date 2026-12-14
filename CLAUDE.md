@@ -1,5 +1,5 @@
 # CLAUDE.md
-FronyCanvas: a local-first story-planning canvas of scene cards (title, Markdown body, optional image) joined into playable story branches, run by one person on their own machine; no accounts, hosting or collaboration. Stack: Node 24 ESM, Express 5 API in `server/`, React 18 + @xyflow/react built by Vite in `src/`, Docker Compose.
+FronyCanvas: a story-planning canvas of nodes (title, Markdown body, image), list-like containers of nodes and edges, each with a type and key-value props, playable as story branches and meant to be read and edited by AI; one person, no accounts or collaboration. Stack: Node 24 ESM, Express 5 API in `server/`, React 18 + @xyflow/react built by Vite in `src/`, Docker Compose.
 ## Commands
 - `npm ci`; `npm test` (unit and API); `npm run build && npm run test:e2e` (e2e serves `dist/`, so build first; once per machine: `npx playwright install chromium webkit`)
 - `./start-mac.sh [stop|status|logs]` (Windows: `start-windows.bat`) with Docker Desktop running → http://127.0.0.1:5000

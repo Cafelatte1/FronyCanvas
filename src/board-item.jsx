@@ -1,6 +1,6 @@
 import React, { memo, useLayoutEffect, useMemo, useRef } from "react";
 import { Handle, NodeResizer, Position } from "@xyflow/react";
-import { safeColor } from "./board-model.js";
+import { kindChips, safeColor } from "./board-model.js";
 import { BoardIcon } from "./board-icons.jsx";
 import { MarkdownText } from "./markdown.jsx";
 import { sketchFontFamily } from "./sketch-fonts.js";
@@ -12,12 +12,13 @@ const fonts = {
   sans: "system-ui, sans-serif",
   mono: "ui-monospace, monospace",
 };
-// Scene cards write the handwritten option as Gaegu titles over a Gowun Dodum body.
+// Node cards write the handwritten option as Gaegu titles over a Gowun Dodum body.
 const sceneBodyFont = "var(--font-body)";
-const chips = { start: "시작", end: "끝" };
+// Cards and container headers show at most this many props; the inspector shows them all.
+export const visibleProps = 4;
 
-export function isTextComponent(item) {
-  return item.type === "text" || item.type === "scene" || shapes.has(item.type);
+export function isTextDecoration(item) {
+  return item.type === "text" || shapes.has(item.type);
 }
 
 function SketchOutline({ width, height, paths }) {
@@ -48,26 +49,30 @@ function CanvasMarkdown({ children }) {
   );
 }
 
-export const CanvasItem = memo(function CanvasItem({ data, selected, isConnectable }) {
-  const { item, file, kind, dark, editing, update, finish, pickImage } = data;
-  const { id, type, width, height, roughness, fill, strokeWidth } = item;
-  const isScene = type === "scene";
-  const isShape = shapes.has(type);
-  const connectable = isConnectable && !editing && isScene;
-  const handwritten = !fonts[item.fontFamily] || item.fontFamily === "handwritten";
-  const visual = {
-    transform: item.angle ? `rotate(${item.angle}deg)` : undefined,
-    color: isScene && !item.color ? undefined : canvasInk(item.color ?? (type === "text" ? item.stroke : undefined), dark),
-    fontSize: item.fontSize ?? (isScene ? 18 : type === "text" ? 22 : 16),
-    fontFamily: isScene && handwritten ? sceneBodyFont : fonts[item.fontFamily] ?? fonts.handwritten,
-    textAlign: item.textAlign ?? (isShape ? "center" : "left"),
-  };
-  const caption = item.text ?? "";
-  const stroke = canvasInk(item.stroke, dark);
-  const outline = useMemo(() => (isShape || isScene) ? sketchShape(isScene ? "rect" : type, width, height, {
-    id, stroke, fill: isScene ? undefined : fill, strokeWidth, roughness, radius: isScene ? sceneRadius : undefined,
-  }) : [], [isScene, isShape, type, width, height, id, stroke, fill, strokeWidth, roughness]);
+function PropRows({ props }) {
+  if (!props?.length) return null;
+  return (
+    <dl className="prop-rows">
+      {props.slice(0, visibleProps).map(({ key, value }) => (
+        <div className="prop-row" key={key}><dt>{key}:</dt><dd>{value}</dd></div>
+      ))}
+    </dl>
+  );
+}
 
+function InlineActions({ children }) {
+  return <div className="node-edit-actions nodrag nopan" onClick={stop}>{children}</div>;
+}
+
+function finishWith(finish) {
+  return (event) => {
+    if (event.isComposing || event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return;
+    event.preventDefault();
+    finish();
+  };
+}
+
+function useFirstEdit(editing) {
   const firstEdit = useRef(null);
   useLayoutEffect(() => {
     if (editing && firstEdit.current) {
@@ -75,15 +80,146 @@ export const CanvasItem = memo(function CanvasItem({ data, selected, isConnectab
       firstEdit.current.select();
     }
   }, [editing]);
+  return firstEdit;
+}
 
-  function finishWithKey(event) {
-    if (event.isComposing || event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return;
-    event.preventDefault();
-    finish();
-  }
+function FlowHandles({ connectable, children }) {
+  return (
+    <>
+      <Handle id="in" type="target" position={Position.Left}
+        isConnectable={connectable} className={connectable ? "board-handle" : "board-handle handle-off"} />
+      {children}
+      <Handle id="out" type="source" position={Position.Right}
+        isConnectable={connectable} className={connectable ? "board-handle handle-out" : "board-handle handle-off"} />
+    </>
+  );
+}
+
+// A story node: an index card with its type chip, first props and Markdown body.
+export const NodeCard = memo(function NodeCard({ data, selected, isConnectable }) {
+  const { node, look, file, role, dark, editing, update, finish, pickImage, fixedWidth } = data;
+  const { id } = node;
+  const { width, height, roughness, strokeWidth } = look;
+  const connectable = isConnectable && !editing;
+  const handwritten = !fonts[look.fontFamily] || look.fontFamily === "handwritten";
+  const fontSize = look.fontSize ?? 18;
+  const color = look.color ? canvasInk(look.color, dark) : undefined;
+  const stroke = canvasInk(look.stroke, dark);
+  const outline = useMemo(() => sketchShape("rect", width, height, {
+    id, stroke, strokeWidth, roughness, radius: sceneRadius,
+  }), [width, height, id, stroke, strokeWidth, roughness]);
+  const firstEdit = useFirstEdit(editing);
+  const inlineProps = editing ? {
+    onClick: stop, onDoubleClick: stop, onContextMenu: stop, onKeyDown: finishWith(finish),
+  } : undefined;
+
+  return (
+    <div className={`flow-item type-node${selected ? " is-selected" : ""}${editing ? " is-editing" : ""}`}
+      data-kind="node" data-item-id={id}>
+      <NodeResizer isVisible={selected && !editing} minWidth={fixedWidth ?? 24} maxWidth={fixedWidth} minHeight={20}
+        handleClassName="board-resize-handle" lineClassName="board-resize-edge" />
+      <FlowHandles connectable={connectable}>
+        <article className={`scene-card kind-${role}${handwritten ? " hand" : ""}`} style={{
+          transform: look.angle ? `rotate(${look.angle}deg)` : undefined,
+          color, fontSize,
+          fontFamily: handwritten ? sceneBodyFont : fonts[look.fontFamily],
+          textAlign: look.textAlign ?? "left",
+          "--scene-title-size": `${Math.round(fontSize * 25 / 18)}px`,
+          "--scene-body-size": `${Math.max(9, Math.round(fontSize * 14 / 18))}px`,
+          "--scene-stroke": look.stroke ? stroke : undefined,
+          "--scene-heading": look.color ? color : undefined,
+        }} {...inlineProps}>
+          <div className="scene-backing" style={{
+            borderRadius: rectangleRadius(width, height, sceneRadius),
+            background: look.fill ? safeColor(look.fill, undefined) : undefined,
+          }}><div className="scene-band" /></div>
+          <SketchOutline width={width} height={height} paths={outline} />
+          <div className="scene-card-content">
+            <div className="scene-card-head">
+              {editing ? (
+                <input className="node-inline-title nodrag nopan" ref={firstEdit} aria-label="노드 제목"
+                  value={node.title} maxLength={500} onChange={(event) => update(id, { title: event.target.value })} />
+              ) : <strong className="scene-title">{node.title || "제목 없는 노드"}</strong>}
+              {kindChips[role].map((chip) => <span key={chip} className={`scene-chip chip-${chip === "끝" ? "end" : "start"}`}>{chip}</span>)}
+            </div>
+            {(node.type || node.props.length > 0) && (
+              <div className="card-meta">
+                {node.type && <span className="type-chip">{node.type}</span>}
+                <PropRows props={node.props} />
+              </div>
+            )}
+            {file && <img src={file.dataURL} alt="" draggable={false} />}
+            {editing ? (
+              <textarea className="node-inline-body nodrag nopan nowheel" aria-label="노드 설명 (Markdown)"
+                placeholder="노드 설명" value={node.body} maxLength={500000}
+                onChange={(event) => update(id, { body: event.target.value })} />
+            ) : node.body && (
+              <CanvasMarkdown>{node.body}</CanvasMarkdown>
+            )}
+          </div>
+        </article>
+        {editing && (
+          <InlineActions>
+            <button type="button" className="board-tool icon-tool"
+              aria-label={file ? "대표 이미지 변경" : "대표 이미지 추가"} title={file ? "대표 이미지 변경" : "대표 이미지 추가"}
+              onClick={() => pickImage(id)}><BoardIcon icon="image" size={16} /></button>
+            <button type="button" className="board-tool icon-tool" aria-label="편집 완료" title="편집 완료"
+              onClick={finish}><BoardIcon icon="check" size={16} /></button>
+          </InlineActions>
+        )}
+      </FlowHandles>
+    </div>
+  );
+});
+
+// An ordered container drawn as an index-card folder; React Flow places its children inside.
+export const ContainerCard = memo(function ContainerCard({ data, selected, isConnectable, height }) {
+  const { container, look, dark } = data;
+  const style = {
+    "--folder-fill": look.fill ? safeColor(look.fill, undefined) : undefined,
+    "--folder-stroke": look.stroke ? canvasInk(look.stroke, dark) : undefined,
+    "--folder-ink": look.color ? canvasInk(look.color, dark) : undefined,
+  };
+  return (
+    <div className={`flow-item type-container${selected ? " is-selected" : ""}`} data-kind="container"
+      data-item-id={container.id} style={style}>
+      <NodeResizer isVisible={selected} minWidth={160} minHeight={height} maxHeight={height}
+        handleClassName="board-resize-handle" lineClassName="board-resize-edge" />
+      <FlowHandles connectable={isConnectable}>
+        <section className="container-folder">
+          <header className="container-head">
+            <strong className="container-title">{container.title || "제목 없는 컨테이너"}</strong>
+            {container.type && <span className="type-chip">{container.type}</span>}
+          </header>
+          <PropRows props={container.props} />
+          {!container.nodes.length && <p className="container-empty">노드를 끌어다 놓으세요</p>}
+        </section>
+      </FlowHandles>
+    </div>
+  );
+});
+
+// Legacy v1 decorations: drawn, selectable, movable and deletable, never created.
+export const CanvasItem = memo(function CanvasItem({ data, selected }) {
+  const { item, file, dark, editing, update, finish } = data;
+  const { id, type, width, height, roughness, fill, strokeWidth } = item;
+  const isShape = shapes.has(type);
+  const visual = {
+    transform: item.angle ? `rotate(${item.angle}deg)` : undefined,
+    color: canvasInk(item.color ?? (type === "text" ? item.stroke : undefined), dark),
+    fontSize: item.fontSize ?? (type === "text" ? 22 : 16),
+    fontFamily: fonts[item.fontFamily] ?? fonts.handwritten,
+    textAlign: item.textAlign ?? (isShape ? "center" : "left"),
+  };
+  const caption = item.text ?? "";
+  const stroke = canvasInk(item.stroke, dark);
+  const outline = useMemo(() => isShape ? sketchShape(type, width, height, {
+    id, stroke, fill, strokeWidth, roughness,
+  }) : [], [isShape, type, width, height, id, stroke, fill, strokeWidth, roughness]);
+  const firstEdit = useFirstEdit(editing);
 
   const inlineProps = editing ? {
-    onClick: stop, onDoubleClick: stop, onContextMenu: stop, onKeyDown: finishWithKey,
+    onClick: stop, onDoubleClick: stop, onContextMenu: stop, onKeyDown: finishWith(finish),
   } : undefined;
   const captionContent = editing ? (
     <textarea className="node-inline-caption nodrag nopan nowheel" ref={firstEdit}
@@ -98,70 +234,34 @@ export const CanvasItem = memo(function CanvasItem({ data, selected, isConnectab
       data-kind={type} data-item-id={id} title={!editing ? item.name || undefined : undefined}>
       <NodeResizer isVisible={selected && !editing} minWidth={24} minHeight={20}
         handleClassName="board-resize-handle" lineClassName="board-resize-edge" />
-      <Handle id="in" type="target" position={Position.Left}
-        isConnectable={connectable} className={connectable ? "board-handle" : "board-handle handle-off"} />
-      {isScene ? (
-        <article className={`scene-card kind-${kind}${handwritten ? " hand" : ""}`} style={{
-          ...visual,
-          "--scene-title-size": `${Math.round(visual.fontSize * 25 / 18)}px`,
-          "--scene-body-size": `${Math.max(9, Math.round(visual.fontSize * 14 / 18))}px`,
-          "--scene-stroke": item.stroke ? stroke : undefined,
-          "--scene-heading": item.color ? visual.color : undefined,
-        }} {...inlineProps}>
-          <div className="scene-backing" style={{
-            borderRadius: rectangleRadius(width, height, sceneRadius),
-            background: item.fill ? safeColor(item.fill, undefined) : undefined,
-          }}><div className="scene-band" /></div>
-          <SketchOutline width={width} height={height} paths={outline} />
-          <div className="scene-card-content">
-            <div className="scene-card-head">
-              {editing ? (
-                <input className="node-inline-title nodrag nopan" ref={firstEdit} aria-label="장면 제목"
-                  value={item.title ?? ""} maxLength={500} onChange={(event) => update(id, { title: event.target.value })} />
-              ) : <strong className="scene-title">{item.title || "제목 없는 장면"}</strong>}
-              {chips[kind] && <span className="scene-chip">{chips[kind]}</span>}
-            </div>
-            {file && <img src={file.dataURL} alt="" draggable={false} />}
-            {editing ? (
-              <textarea className="node-inline-body nodrag nopan nowheel" aria-label="장면 설명 (Markdown)"
-                placeholder="장면 설명" value={item.markdown ?? ""} maxLength={500000}
-                onChange={(event) => update(id, { markdown: event.target.value })} />
-            ) : item.markdown && (
-              <CanvasMarkdown>{item.markdown}</CanvasMarkdown>
-            )}
+      <FlowHandles connectable={false}>
+        {type === "image" ? (
+          <img className="board-image" src={file?.dataURL} alt={file?.name || "첨부 이미지"} style={visual} draggable={false} />
+        ) : type === "stroke" ? (
+          <svg className="board-stroke" viewBox="0 0 100 100" preserveAspectRatio="none" style={visual} aria-hidden="true">
+            {item.arrowhead && <defs><marker id={`arrow-${id}`} markerWidth="8" markerHeight="7" refX="7" refY="3.5" orient="auto" markerUnits="userSpaceOnUse">
+              <path d="M0 0 L8 3.5 L0 7 Z" fill={stroke} />
+            </marker></defs>}
+            <polyline points={item.points?.map(([x, y]) => `${x * 100},${y * 100}`).join(" ")}
+              stroke={stroke} strokeWidth={strokeWidth ?? 2}
+              fill="none" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke"
+              markerEnd={item.arrowhead ? `url(#arrow-${id})` : undefined} />
+          </svg>
+        ) : type === "text" ? (
+          <div className="free-text" style={visual} {...inlineProps}>{captionContent}</div>
+        ) : (
+          <div className="shape-face" style={visual} {...inlineProps}>
+            <SketchOutline width={width} height={height} paths={outline} />
+            {captionContent}
           </div>
-        </article>
-      ) : type === "image" ? (
-        <img className="board-image" src={file?.dataURL} alt={file?.name || "첨부 이미지"} style={visual} draggable={false} />
-      ) : type === "stroke" ? (
-        <svg className="board-stroke" viewBox="0 0 100 100" preserveAspectRatio="none" style={visual} aria-hidden="true">
-          {item.arrowhead && <defs><marker id={`arrow-${id}`} markerWidth="8" markerHeight="7" refX="7" refY="3.5" orient="auto" markerUnits="userSpaceOnUse">
-            <path d="M0 0 L8 3.5 L0 7 Z" fill={stroke} />
-          </marker></defs>}
-          <polyline points={item.points?.map(([x, y]) => `${x * 100},${y * 100}`).join(" ")}
-            stroke={stroke} strokeWidth={strokeWidth ?? 2}
-            fill="none" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke"
-            markerEnd={item.arrowhead ? `url(#arrow-${id})` : undefined} />
-        </svg>
-      ) : type === "text" ? (
-        <div className="free-text" style={visual} {...inlineProps}>{captionContent}</div>
-      ) : (
-        <div className="shape-face" style={visual} {...inlineProps}>
-          <SketchOutline width={width} height={height} paths={outline} />
-          {captionContent}
-        </div>
-      )}
-      {editing && (
-        <div className="node-edit-actions nodrag nopan" onClick={stop}>
-          {isScene && <button type="button" className="board-tool icon-tool"
-            aria-label={file ? "대표 이미지 변경" : "대표 이미지 추가"} title={file ? "대표 이미지 변경" : "대표 이미지 추가"}
-            onClick={() => pickImage(id)}><BoardIcon icon="image" size={16} /></button>}
-          <button type="button" className="board-tool icon-tool" aria-label="편집 완료" title="편집 완료"
-            onClick={finish}><BoardIcon icon="check" size={16} /></button>
-        </div>
-      )}
-      <Handle id="out" type="source" position={Position.Right}
-        isConnectable={connectable} className={connectable ? "board-handle handle-out" : "board-handle handle-off"} />
+        )}
+        {editing && (
+          <InlineActions>
+            <button type="button" className="board-tool icon-tool" aria-label="편집 완료" title="편집 완료"
+              onClick={finish}><BoardIcon icon="check" size={16} /></button>
+          </InlineActions>
+        )}
+      </FlowHandles>
     </div>
   );
 });

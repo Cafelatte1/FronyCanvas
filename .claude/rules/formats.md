@@ -10,10 +10,19 @@ paths:
   - "test/server.test.mjs"
   - "test/board-clipboard.test.mjs"
   - "test/e2e/workspace.spec.mjs"
+  - "src/board-graph.js"
+  - "src/board-model.js"
+  - "server/migrate-data.mjs"
+  - "test/board-v2.test.mjs"
+  - "test/board-graph.test.mjs"
 ---
 # Board, backup and clipboard formats
-- `validateBoard` in `server/board.mjs` is the one gate for saves, canvas imports, backup restores and clipboard pastes; it returns the board with `type: "fronycanvas-board"`.
+- `validateBoard` in `server/board.mjs` is the one gate for saves, canvas imports, backup restores and clipboard pastes: it accepts v1 (migrated through `migrateBoard`) or v2 and always returns v2 with `type: "fronycanvas-board"` (FCV-017).
+- v2 keeps content (`nodes`, `containers`, `edges`, `start`, `ends`) apart from `layout`, and every layout entry is optional so AI can add elements without coordinates; the client places missing ones (`placeMissing`) (FCV-017).
+- Containers hold node ids only, never containers, and a node sits in at most one; edges join any node or container; prop keys are trimmed and unique per element, so trim before saving (FCV-017).
+- Edit boards only through the pure helpers in `src/board-graph.js` (`removeElements`, `placeInContainer`, `groupNodes`, ...): a dangling id anywhere makes the save a 400 (FCV-017).
+- Playback (`nextChoices`) follows directed edges and container order only; undirected edges are relations, not choices (FCV-017).
 - Readers keep accepting the names from before the rename (`mycanvas-board`, `mycanvas-project`, the `MyCanvas selection v1` clipboard prefix, `.mycanvas.json` file names, the `mycanvas-theme` key); writers emit only the FronyCanvas names — the owner's `data/` and old exports still carry them (FCV-001).
-- `GET /api/projects/:id/canvases/:canvasId` returns `board.json` (or a legacy `drawing.excalidraw`) exactly as stored, so the client can receive either board id until the next save.
+- `GET /api/projects/:id/canvases/:canvasId` returns `board.json` (or a legacy `drawing.excalidraw`) exactly as stored, v1 or v2, so the client converts on load (`loadBoard`) until the next save.
 - A downloaded project backup must re-import through `POST /api/projects/import` as the same JSON: backups stay within the 96 MiB import limit and boards within the 48 MiB save limit.
 - Tests keep fixtures in the old names to prove they still load; do not convert them.

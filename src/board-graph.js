@@ -22,12 +22,11 @@ export function childOffsets(board, container) {
   });
 }
 
+// Undirected edges are relations (친구, 복선), not story choices, so playback follows only directed ones.
 function outgoing(board, elementId, skipEdgeId) {
   return board.edges.flatMap((edge) => {
-    if (edge.id === skipEdgeId) return [];
-    if (edge.from === elementId) return [{ edge, other: edge.to }];
-    if (edge.directed === false && edge.to === elementId) return [{ edge, other: edge.from }];
-    return [];
+    if (edge.id === skipEdgeId || edge.directed === false) return [];
+    return edge.from === elementId ? [{ edge, other: edge.to }] : [];
   });
 }
 
@@ -61,7 +60,7 @@ export function nextChoices(board, nodeId) {
   return [...choices, ...choicesFrom(board, container.id)];
 }
 
-function usedFiles(board) {
+export function usedFiles(board) {
   const used = new Set([
     ...board.nodes.map((node) => node.image),
     ...board.decorations.map((decoration) => decoration.fileId),

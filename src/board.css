@@ -103,7 +103,7 @@
 
 /* Components */
 .flow-item { width: 100%; height: 100%; position: relative; }
-.flow-item.is-selected:not(.type-scene) { outline: 1.5px dashed var(--accent); outline-offset: 3px; }
+.flow-item.is-selected:not(.type-node, .type-container) { outline: 1.5px dashed var(--accent); outline-offset: 3px; }
 .flow-item .board-resize-handle {
   z-index: 2; width: 22px; height: 22px; border: 0; background: transparent;
 }
@@ -131,6 +131,9 @@
 .scene-card { position: relative; height: 100%; width: 100%; --band: var(--accent); --chip: var(--accent); --chip-ink: var(--accent); }
 .scene-card.kind-start { --band: var(--start); --chip: var(--start); --chip-ink: var(--start-ink); }
 .scene-card.kind-end { --band: var(--end); --chip: var(--end); --chip-ink: var(--end-ink); }
+.scene-card.kind-both { --band: var(--start); }
+.scene-chip.chip-start { --chip: var(--start); --chip-ink: var(--start-ink); }
+.scene-chip.chip-end { --chip: var(--end); --chip-ink: var(--end-ink); }
 .scene-backing {
   position: absolute; inset: 0; overflow: hidden; background: var(--card);
   box-shadow: 3px 4px 0 var(--shadow);
@@ -151,6 +154,21 @@
   flex: none; margin-top: 3px; padding: 1px 8px; border: 1.5px solid var(--chip); border-radius: 999px;
   color: var(--chip-ink); background: var(--card); font: 12px/1.4 var(--font-body); white-space: nowrap;
 }
+.scene-card-head + .card-meta { margin-top: -2px; }
+.card-meta { display: grid; gap: 4px; justify-items: start; min-width: 0; }
+.type-chip {
+  flex: none; max-width: 100%; padding: 0 8px; border: 1.2px solid var(--muted); border-radius: 999px;
+  color: var(--muted); background: var(--card); font: 12px/18px var(--font-body);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.prop-rows { margin: 0; display: grid; width: 100%; min-width: 0; }
+.prop-row {
+  display: flex; gap: 4px; min-width: 0; height: 20px; align-items: center;
+  font: 12px/20px var(--font-body); color: var(--muted);
+}
+.prop-row dt { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
+.prop-row dd { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scene-card .prop-row { height: 18px; line-height: 18px; }
 .scene-card img { min-height: 25px; max-height: 70%; width: 100%; object-fit: cover; border-radius: 8px; }
 .canvas-markdown {
   position: relative; width: 100%; min-height: 0; max-height: 100%;
@@ -173,6 +191,29 @@
 .canvas-markdown blockquote { border-inline-start: 2px solid currentColor; padding-inline-start: .55em; }
 .canvas-markdown pre { white-space: pre-wrap; }
 .canvas-markdown a { color: var(--accent); }
+
+/* Containers: an index-card folder whose header is exactly containerHeader (56px) plus 20px per prop row,
+   so children sit where childOffsets in board-graph.js puts them. */
+.container-folder {
+  position: absolute; inset: 0; border: 2px solid var(--folder-stroke, var(--ink)); border-radius: 16px;
+  background: var(--folder-fill, var(--desk)); box-shadow: 3px 4px 0 var(--shadow);
+  color: var(--folder-ink, var(--ink)); overflow: hidden;
+}
+.is-selected > .container-folder { border-color: var(--accent); box-shadow: 3px 4px 0 var(--accent); }
+:root[data-theme="dark"] .is-selected > .container-folder { box-shadow: 3px 4px 0 var(--shadow); }
+.container-head {
+  height: 48px; margin-bottom: 6px; padding: 0 10px; display: flex; align-items: center; gap: 8px;
+  background: var(--card); border-bottom: 1.5px dashed var(--line);
+}
+.container-title {
+  flex: 1; min-width: 0; font-family: var(--font-hand); font-weight: 700; font-size: 24px; line-height: 1;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.container-folder > .prop-rows { padding: 0 10px; }
+.container-empty {
+  margin: 8px 12px; height: 56px; display: grid; place-items: center; border: 1.5px dashed var(--line);
+  border-radius: 10px; color: var(--muted); font-size: 13px;
+}
 
 .shape-face, .free-text, .board-image, .board-stroke { width: 100%; height: 100%; }
 .shape-face, .free-text { display: flex; align-items: center; }
@@ -226,6 +267,27 @@
 }
 .edge-endpoints span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .edge-color { display: flex; align-items: center; justify-content: space-between; }
+.inspector-section { display: grid; gap: 9px; }
+.inspector-section h3, .inspector-details summary {
+  margin: 4px 0 0; font-size: 12px; font-weight: 700; font-variant: small-caps; letter-spacing: .08em; color: var(--accent);
+}
+.inspector-details { display: grid; gap: 9px; }
+.inspector-details[open] { padding-bottom: 2px; }
+.inspector-details summary { cursor: pointer; padding: 2px 0; }
+.inspector-details[open] > summary { margin-bottom: 9px; }
+.inspector-details > .board-field + .board-field { margin-top: 9px; }
+.inspector-note { margin: 0; color: var(--muted); font-size: 12px; }
+.board-check { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink); }
+.props-editor { display: grid; gap: 8px; font-size: 13px; }
+.prop-edit-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 4px; }
+.prop-edit-row input { width: 100%; min-width: 0; }
+.prop-edit-actions { grid-column: 1 / -1; display: flex; justify-content: end; gap: 2px; }
+.prop-edit-actions .quiet { padding: 1px 8px; font-size: 12px !important; }
+.props-error { margin: 0; color: var(--danger); font-size: 12px; }
+.board-inspector .props-add { padding-inline: 8px; }
+.edge-order { display: flex; align-items: center; gap: 4px; font-size: 13px; }
+.edge-order span { flex: 1; color: var(--muted); }
+.edge-order .quiet { padding: 2px 8px; }
 
 /* Story preview */
 .board-preview {
@@ -238,7 +300,9 @@
   background: var(--card); color: var(--ink); box-shadow: 4px 5px 0 var(--shadow); padding: 26px 24px 20px;
 }
 .board-preview-sheet::before { content: ""; position: absolute; inset: 0 0 auto; height: 10px; background: var(--accent); }
-.board-preview-sheet > h2 { margin: 0 0 14px; font-family: var(--font-hand); font-weight: 700; font-size: 32px; line-height: 1.1; overflow-wrap: anywhere; }
+.board-preview-head { display: flex; align-items: flex-start; gap: 10px; margin: 0 0 14px; }
+.board-preview-head .scene-chip { margin-top: 8px; }
+.board-preview-head > h2 { flex: 1; margin: 0; font-family: var(--font-hand); font-weight: 700; font-size: 32px; line-height: 1.1; overflow-wrap: anywhere; }
 .board-preview-sheet > img { display: block; max-width: 100%; max-height: 300px; margin: 0 auto 12px; border-radius: 10px; }
 .board-preview-sheet .markdown { min-height: auto; border: none; background: transparent; padding: 0; line-height: 1.6; }
 .board-preview-actions { display: flex; justify-content: end; gap: 7px; }

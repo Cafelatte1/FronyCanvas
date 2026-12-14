@@ -1,10 +1,13 @@
-import React from "react";
+import React, { useEffect, useId, useState } from "react";
+import { nextChoices, propsError } from "./board-graph.js";
 import { defaultLinkColor } from "./board-model.js";
 import { colorsFor } from "./palette.js";
 import { MarkdownText } from "./markdown.jsx";
 
-function previewImage(board, item) {
-  const file = item?.fileId && board.files?.[item.fileId];
+const decorationLabels = { text: "텍스트", rect: "사각형", ellipse: "원", diamond: "마름모", image: "이미지", stroke: "선" };
+
+function previewImage(board, fileId) {
+  const file = fileId && board.files?.[fileId];
   if (!file || !["image/png", "image/jpeg", "image/webp", "image/gif"].includes(file.mimeType)) {
     return null;
   }
@@ -16,51 +19,99 @@ function colorValue(value, fallback) {
   return /^#[0-9a-f]{6}$/i.test(value || "") ? value : fallback;
 }
 
-export function BoardInspector({
-  item, link, board, updateItem, updateLink, setStart, remove, close, colorMode,
-}) {
-  if (!item && !link) return null;
+const sameProps = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const trimmedProps = (rows) => rows.map(({ key, value }) => ({ key: key.trim(), value }));
 
-  const shapes = ["rect", "ellipse", "diamond"];
-  const isShape = item && shapes.includes(item.type);
-  const hasText = item && (item.type === "scene" || item.type === "text" || isShape);
-  const defaultFontSize = item?.type === "text" ? 22 : item?.type === "scene" ? 18 : 16;
-  const defaultAlignment = isShape ? "center" : "left";
-  const hasBorder = item && (item.type === "scene" || isShape || item.type === "stroke");
-  const hasFill = item && (item.type === "scene" || isShape);
-  const label = item
-    ? ({ scene: "장면", text: "텍스트", rect: "사각형", ellipse: "원", diamond: "마름모", image: "이미지", stroke: "선" }[item.type] || "요소")
-    : link.kind === "story" ? "장면 연결" : "일반 연결";
-  const story = link?.kind === "story";
-  const scene = item?.type === "scene";
-  const ink = scene ? colorsFor(colorMode).ink : "#1e1e1e";
-  const endpointName = (id) => {
-    const endpoint = board.items.find((item) => item.id === id);
-    return endpoint?.title || endpoint?.name || endpoint?.text || "이름 없는 컴포넌트";
+function Section({ title, children }) {
+  return (
+    <section className="inspector-section">
+      <h3>{title}</h3>
+      {children}
+    </section>
+  );
+}
+
+// 유형: saved trimmed, removed when empty; the draft keeps what is being typed.
+function TypeField({ value, used, onChange }) {
+  const list = useId();
+  const [draft, setDraft] = useState(value ?? "");
+  useEffect(() => {
+    if ((value ?? "") !== draft.trim()) setDraft(value ?? "");
+  }, [value]);
+  return (
+    <label className="board-field">
+      <span>유형</span>
+      <input type="text" list={list} value={draft} maxLength={60}
+        onChange={(event) => {
+          setDraft(event.target.value);
+          onChange(event.target.value.trim() || undefined);
+        }} />
+      <datalist id={list}>{used.map((type) => <option key={type} value={type} />)}</datalist>
+    </label>
+  );
+}
+
+// 속성: rows of key and value, saved only while every key is filled in and unique.
+function PropsEditor({ props, onChange }) {
+  const [rows, setRows] = useState(props);
+  const error = propsError(rows);
+  useEffect(() => {
+    if (!propsError(rows) && !sameProps(trimmedProps(rows), props)) setRows(props);
+  }, [props]);
+
+  function change(next) {
+    setRows(next);
+    if (!propsError(next)) onChange(trimmedProps(next));
+  }
+  const move = (index, delta) => {
+    const next = [...rows];
+    [next[index], next[index + delta]] = [next[index + delta], next[index]];
+    change(next);
   };
 
   return (
-    <aside className="board-inspector" aria-label="컴포넌트 설정">
-      <div className="board-inspector-head">
-        <strong>{label}</strong>
-        <button type="button" className="quiet" onClick={close} aria-label="편집 패널 닫기">닫기</button>
-      </div>
+    <div className="props-editor">
+      {rows.map((row, index) => (
+        <div className="prop-edit-row" role="group" aria-label={`속성 ${index + 1}`} key={index}>
+          <input type="text" aria-label="키" placeholder="키" value={row.key} maxLength={120}
+            onChange={(event) => change(rows.with(index, { ...row, key: event.target.value }))} />
+          <input type="text" aria-label="값" placeholder="값" value={row.value} maxLength={10000}
+            onChange={(event) => change(rows.with(index, { ...row, value: event.target.value }))} />
+          <div className="prop-edit-actions">
+            <button type="button" className="quiet" aria-label="위로" title="위로" disabled={index === 0}
+              onClick={() => move(index, -1)}>↑</button>
+            <button type="button" className="quiet" aria-label="아래로" title="아래로" disabled={index === rows.length - 1}
+              onClick={() => move(index, 1)}>↓</button>
+            <button type="button" className="quiet" aria-label="삭제" title="삭제"
+              onClick={() => change(rows.toSpliced(index, 1))}>✕</button>
+          </div>
+        </div>
+      ))}
+      {error && <p className="props-error" role="alert">{error}</p>}
+      <button type="button" className="quiet props-add" disabled={rows.length >= 200}
+        onClick={() => change([...rows, { key: "", value: "" }])}>속성 추가</button>
+    </div>
+  );
+}
 
-      {item && (
-        <label className="board-field">
-          <span>컴포넌트 이름</span>
-          <input type="text" value={item.name || ""} maxLength={120}
-            placeholder={label}
-            onChange={(event) => updateItem(item.id, { name: event.target.value })} />
-        </label>
-      )}
+function ColorField({ label, value, fallback, onChange }) {
+  return (
+    <label className="board-field edge-color">
+      <span>{label}</span>
+      <input type="color" value={colorValue(value, fallback)} onChange={(event) => onChange(event.target.value)} />
+    </label>
+  );
+}
 
+// Text and outline controls shared by nodes and legacy decorations.
+function StyleFields({ look, update, ink, fill, defaultFontSize, defaultAlignment, hasText, hasBorder }) {
+  return (
+    <>
       {hasText && (
         <>
           <label className="board-field">
             <span>서체</span>
-            <select value={item.fontFamily || "handwritten"}
-              onChange={(event) => updateItem(item.id, { fontFamily: event.target.value })}>
+            <select value={look.fontFamily || "handwritten"} onChange={(event) => update({ fontFamily: event.target.value })}>
               <option value="handwritten">손글씨</option>
               <option value="sans">산세리프</option>
               <option value="mono">고정폭</option>
@@ -68,23 +119,16 @@ export function BoardInspector({
           </label>
           <label className="board-field">
             <span>글자 크기</span>
-            <input type="number" min="8" max="120" value={item.fontSize ?? defaultFontSize}
+            <input type="number" min="8" max="120" value={look.fontSize ?? defaultFontSize}
               onChange={(event) => {
                 const value = Number(event.target.value);
-                if (Number.isFinite(value) && value >= 8 && value <= 120) {
-                  updateItem(item.id, { fontSize: value });
-                }
+                if (Number.isFinite(value) && value >= 8 && value <= 120) update({ fontSize: value });
               }} />
           </label>
-          <label className="board-field">
-            <span>글자 색상</span>
-            <input type="color" value={colorValue(item.color, ink)}
-              onChange={(event) => updateItem(item.id, { color: event.target.value })} />
-          </label>
+          <ColorField label="글자 색상" value={look.color} fallback={ink} onChange={(color) => update({ color })} />
           <label className="board-field">
             <span>텍스트 정렬</span>
-            <select value={item.textAlign || defaultAlignment}
-              onChange={(event) => updateItem(item.id, { textAlign: event.target.value })}>
+            <select value={look.textAlign || defaultAlignment} onChange={(event) => update({ textAlign: event.target.value })}>
               <option value="left">왼쪽</option>
               <option value="center">가운데</option>
               <option value="right">오른쪽</option>
@@ -94,94 +138,180 @@ export function BoardInspector({
       )}
       {hasBorder && (
         <>
-          <label className="board-field">
-            <span>선 색상</span>
-            <input type="color" value={colorValue(item.stroke, ink)}
-              onChange={(event) => updateItem(item.id, { stroke: event.target.value })} />
-          </label>
+          <ColorField label="선 색상" value={look.stroke} fallback={ink} onChange={(stroke) => update({ stroke })} />
           <label className="board-field">
             <span>선 두께</span>
-            <input type="number" min="0.5" max="24" step="0.5" value={item.strokeWidth ?? 2}
+            <input type="number" min="0.5" max="24" step="0.5" value={look.strokeWidth ?? 2}
               onChange={(event) => {
                 const value = Number(event.target.value);
-                if (value >= 0.5 && value <= 24) updateItem(item.id, { strokeWidth: value });
+                if (value >= 0.5 && value <= 24) update({ strokeWidth: value });
               }} />
           </label>
         </>
       )}
-      {hasFill && (
-        <label className="board-field">
-          <span>채우기 색상</span>
-          <input type="color" value={colorValue(item.fill, scene ? colorsFor(colorMode).card : "#ffffff")}
-            onChange={(event) => updateItem(item.id, { fill: event.target.value })} />
-        </label>
-      )}
-      {item?.type === "scene" && (
-        <button type="button" className="quiet" onClick={() => setStart(item.id)}
-          disabled={board.startSceneId === item.id}>
-          {board.startSceneId === item.id ? "시작 장면" : "시작 장면으로 지정"}
-        </button>
-      )}
-      {link && (
-        <>
-          <div className="edge-endpoints" aria-label="연결 경로">
-            <span>{endpointName(link.from)}</span>
-            <span aria-label="에서 다음으로">→</span>
-            <span>{endpointName(link.to)}</span>
+      {fill && <ColorField label="채우기 색상" value={look.fill} fallback={fill} onChange={(value) => update({ fill: value })} />}
+    </>
+  );
+}
+
+function elementName(board, id) {
+  const element = board.nodes.find((node) => node.id === id) ?? board.containers.find((container) => container.id === id);
+  if (element) return element.title || (element.nodes ? "제목 없는 컨테이너" : "제목 없는 노드");
+  const item = board.decorations.find((decoration) => decoration.id === id);
+  return item?.text || item?.name || decorationLabels[item?.type] || "요소";
+}
+
+function Endpoints({ board, from, to }) {
+  return (
+    <div className="edge-endpoints" aria-label="연결 경로">
+      <span>{elementName(board, from)}</span>
+      <span aria-label="에서 다음으로">→</span>
+      <span>{elementName(board, to)}</span>
+    </div>
+  );
+}
+
+function usedTypes(elements) {
+  return [...new Set(elements.map((element) => element.type).filter(Boolean))].sort();
+}
+
+// The settings of one selected node, container, connection or legacy decoration.
+export function BoardInspector({ id, kind, board, update, setStart, setEnd, moveEdge, remove, close, colorMode }) {
+  const colors = colorsFor(colorMode);
+  const set = (patch) => update(id, patch);
+  const look = board.layout[id] ?? {};
+  let label;
+  let body;
+
+  if (kind === "node") {
+    const node = board.nodes.find((item) => item.id === id);
+    label = "노드";
+    body = (
+      <>
+        <Section title="내용">
+          <label className="board-field">
+            <span>제목</span>
+            <input type="text" value={node.title} maxLength={500} onChange={(event) => set({ title: event.target.value })} />
+          </label>
+          <TypeField value={node.type} used={usedTypes(board.nodes)} onChange={(type) => set({ type })} />
+        </Section>
+        <Section title="속성"><PropsEditor props={node.props} onChange={(props) => set({ props })} /></Section>
+        <Section title="재생">
+          <label className="board-check">
+            <input type="checkbox" checked={board.start === id} onChange={(event) => setStart(id, event.target.checked)} />
+            <span>시작 노드</span>
+          </label>
+          <label className="board-check">
+            <input type="checkbox" checked={board.ends.includes(id)} onChange={(event) => setEnd(id, event.target.checked)} />
+            <span>끝 노드</span>
+          </label>
+        </Section>
+        <details className="inspector-details">
+          <summary>모양</summary>
+          <StyleFields look={look} update={set} ink={colors.ink} fill={colors.card}
+            defaultFontSize={18} defaultAlignment="left" hasText hasBorder />
+        </details>
+      </>
+    );
+  } else if (kind === "container") {
+    const container = board.containers.find((item) => item.id === id);
+    label = "컨테이너";
+    body = (
+      <>
+        <Section title="내용">
+          <label className="board-field">
+            <span>제목</span>
+            <input type="text" value={container.title} maxLength={500} onChange={(event) => set({ title: event.target.value })} />
+          </label>
+          <TypeField value={container.type} used={usedTypes(board.containers)} onChange={(type) => set({ type })} />
+          <p className="inspector-note">노드 {container.nodes.length}개를 순서대로 담고 있습니다.</p>
+        </Section>
+        <Section title="속성"><PropsEditor props={container.props} onChange={(props) => set({ props })} /></Section>
+        <details className="inspector-details">
+          <summary>모양</summary>
+          <ColorField label="채우기 색상" value={look.fill} fallback={colors.card} onChange={(fill) => set({ fill })} />
+          <ColorField label="선 색상" value={look.stroke} fallback={colors.ink} onChange={(stroke) => set({ stroke })} />
+          <ColorField label="글자 색상" value={look.color} fallback={colors.ink} onChange={(color) => set({ color })} />
+        </details>
+      </>
+    );
+  } else if (kind === "edge") {
+    const edge = board.edges.find((item) => item.id === id);
+    const siblings = board.edges.filter((other) => other.from === edge.from);
+    const order = siblings.indexOf(edge);
+    label = "연결";
+    body = (
+      <>
+        <Endpoints board={board} from={edge.from} to={edge.to} />
+        <Section title="내용">
+          <label className="board-field">
+            <span>제목</span>
+            <input type="text" value={edge.title} maxLength={5000} aria-describedby={`${id}-title-hint`}
+              onChange={(event) => set({ title: event.target.value })} />
+            <small id={`${id}-title-hint`}>재생할 때 선택지 문구</small>
+          </label>
+          <TypeField value={edge.type} used={usedTypes(board.edges)} onChange={(type) => set({ type })} />
+          <label className="board-check">
+            <input type="checkbox" checked={edge.directed !== false}
+              onChange={(event) => set({ directed: event.target.checked ? undefined : false })} />
+            <span>방향 있음</span>
+          </label>
+        </Section>
+        <Section title="속성"><PropsEditor props={edge.props} onChange={(props) => set({ props })} /></Section>
+        <Section title="재생 순서">
+          <div className="edge-order" role="group" aria-label="재생 순서">
+            <span>{siblings.length > 1 ? `${order + 1} / ${siblings.length}번째 선택지` : "하나뿐인 선택지"}</span>
+            <button type="button" className="quiet" disabled={order === 0} onClick={() => moveEdge(id, -1)}>위로</button>
+            <button type="button" className="quiet" disabled={order === siblings.length - 1} onClick={() => moveEdge(id, 1)}>아래로</button>
           </div>
-          <label className="board-field">
-            <span>연결선 이름</span>
-            <input type="text" value={link.name || ""} maxLength={120}
-              onChange={(event) => updateLink(link.id, { name: event.target.value })} />
-          </label>
-          <label className="board-field">
-            <span>{story ? "선택지 문구" : "캔버스 라벨"}</span>
-            <input type="text" value={link.label || ""} maxLength={5000}
-              onChange={(event) => updateLink(link.id, { label: event.target.value })} />
-          </label>
-          <label className="board-field">
-            <span>{story ? "조건·전환 메모" : "연결 메모"}</span>
-            <textarea rows={3} maxLength={2000} value={link.note || ""}
-              placeholder={story ? "예: 편지를 읽은 뒤에만 이어짐" : undefined}
-              onChange={(event) => updateLink(link.id, { note: event.target.value })} />
-          </label>
-          {story && (
-            <label className="board-field">
-              <span>선택지 순서</span>
-              <input type="number" min="1" max="9999" step="1" value={link.order ?? ""}
-                placeholder="기본 순서" aria-describedby="edge-order-hint"
-                onChange={(event) => {
-                  const input = event.currentTarget;
-                  if (input.validity.valid) {
-                    updateLink(link.id, { order: input.value ? input.valueAsNumber : undefined });
-                  }
-                }} />
-              <small id="edge-order-hint">숫자가 작을수록 재생에서 먼저 표시됩니다.</small>
-            </label>
-          )}
-          <label className="board-field edge-color">
-            <span>선 색상</span>
-            <input type="color" value={colorValue(link.color, defaultLinkColor(link.kind, colorMode))}
-              onChange={(event) => updateLink(link.id, { color: event.target.value })} />
-          </label>
-        </>
-      )}
-      <button type="button" className="quiet inspector-remove" onClick={remove}>
-        {item ? "컴포넌트 삭제" : "연결선 삭제"}
-      </button>
+        </Section>
+        <details className="inspector-details">
+          <summary>모양</summary>
+          <ColorField label="선 색상" value={look.color} fallback={defaultLinkColor("edge", colorMode)} onChange={(color) => set({ color })} />
+        </details>
+      </>
+    );
+  } else if (kind === "link") {
+    const link = board.decorations.find((item) => item.id === id);
+    label = "주석 연결";
+    body = (
+      <>
+        <Endpoints board={board} from={link.from} to={link.to} />
+        <label className="board-field">
+          <span>라벨</span>
+          <input type="text" value={link.label || ""} maxLength={5000} onChange={(event) => set({ label: event.target.value })} />
+        </label>
+        <ColorField label="선 색상" value={link.color} fallback={defaultLinkColor("link", colorMode)} onChange={(color) => set({ color })} />
+      </>
+    );
+  } else {
+    const item = board.decorations.find((decoration) => decoration.id === id);
+    const isShape = ["rect", "ellipse", "diamond"].includes(item.type);
+    label = decorationLabels[item.type] || "요소";
+    body = (
+      <StyleFields look={item} update={set} ink="#1e1e1e" fill={isShape ? "#ffffff" : null}
+        defaultFontSize={item.type === "text" ? 22 : 16} defaultAlignment={isShape ? "center" : "left"}
+        hasText={item.type === "text" || isShape} hasBorder={isShape || item.type === "stroke"} />
+    );
+  }
+
+  return (
+    <aside className="board-inspector" aria-label="컴포넌트 설정">
+      <div className="board-inspector-head">
+        <strong>{label}</strong>
+        <button type="button" className="quiet" onClick={close} aria-label="편집 패널 닫기">닫기</button>
+      </div>
+      {body}
+      <button type="button" className="quiet inspector-remove" onClick={remove}>{label} 삭제</button>
     </aside>
   );
 }
 
 export function StoryPreview({ board, nodeId, history, choose, previous, restart, close }) {
-  const scene = board.items.find((item) => item.id === nodeId && item.type === "scene");
-  const image = previewImage(board, scene);
-  const choices = scene
-    ? board.links.filter((link) => link.kind === "story" && link.from === scene.id)
-      .map((link) => ({ link, target: board.items.find((item) => item.id === link.to && item.type === "scene") }))
-      .filter(({ target }) => target)
-      .sort((a, b) => (a.link.order ?? 10_000) - (b.link.order ?? 10_000))
-    : [];
+  const node = board.nodes.find((item) => item.id === nodeId);
+  const image = previewImage(board, node?.image);
+  const choices = node ? nextChoices(board, node.id) : [];
+  const end = node && board.ends.includes(node.id);
 
   return (
     <div className="board-preview" role="dialog" aria-modal="true" aria-label="이야기 미리보기">
@@ -189,24 +319,27 @@ export function StoryPreview({ board, nodeId, history, choose, previous, restart
         <div className="board-preview-actions">
           <button type="button" className="quiet" onClick={close}>닫기</button>
         </div>
-        {scene ? (
+        {node ? (
           <>
-            <h2>{scene.title || "제목 없는 장면"}</h2>
-            {image && <img src={image} alt={scene.title || "장면 이미지"} />}
+            <div className="board-preview-head">
+              <h2>{node.title || "제목 없는 노드"}</h2>
+              {end && <span className="scene-chip chip-end">끝</span>}
+            </div>
+            {image && <img src={image} alt={node.title || "노드 이미지"} />}
             <div className="markdown">
-              <MarkdownText>{scene.markdown || ""}</MarkdownText>
+              <MarkdownText>{node.body}</MarkdownText>
             </div>
             {choices.length ? (
               <div className="board-choice-list">
-                {choices.map(({ link, target }) => (
-                  <button type="button" key={link.id} onClick={() => choose(target.id)}>
-                    {link.label || target.title || "다음 장면"}
+                {choices.map(({ label, target, edgeId }, index) => (
+                  <button type="button" key={`${edgeId ?? "next"}-${target}-${index}`} onClick={() => choose(target)}>
+                    {label}
                   </button>
                 ))}
               </div>
             ) : <p>이야기 끝</p>}
           </>
-        ) : <p>시작할 장면이 없습니다.</p>}
+        ) : <p>시작할 노드가 없습니다.</p>}
         <div className="board-preview-actions">
           <button type="button" className="quiet" disabled={!history?.length} onClick={previous}>이전 장면</button>
           <button type="button" className="quiet" onClick={restart}>처음부터</button>

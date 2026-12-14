@@ -1,5 +1,6 @@
 import { boardType } from "../server/board.mjs";
-import { defaultLinkColor, nodeKind, plainMarkdown, safeColor } from "./board-model.js";
+import { containerHeader, containerPadding, containerPropRow } from "./board-graph.js";
+import { defaultLinkColor, elementFrame, kindChips, nodeKind, plainMarkdown, safeColor } from "./board-model.js";
 import { bodyFontFamily, embeddedCardFontCss, titleFontFamily } from "./card-fonts.js";
 import { palette } from "./palette.js";
 import { sketchFontFamily, embeddedSketchFontCss } from "./sketch-fonts.js";
@@ -13,7 +14,7 @@ const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif
 const colors = palette.light;
 const titleFont = `"${titleFontFamily}", cursive`;
 const bodyFont = `"${bodyFontFamily}", system-ui, sans-serif`;
-const chipLabels = { start: "시작", end: "끝" };
+const visibleProps = 4;
 
 function escapeXml(value) {
   return String(value ?? "").replace(/[&<>"']/g, (character) => ({
@@ -140,14 +141,26 @@ function boundsFor(item) {
   };
 }
 
-function canvasBounds(items) {
-  if (!items.length) return { x: 0, y: 0, width: 800, height: 600 };
-  const bounds = items.map(boundsFor);
+function canvasBounds(frames) {
+  if (!frames.length) return { x: 0, y: 0, width: 800, height: 600 };
+  const bounds = frames.map(boundsFor);
   const left = Math.min(...bounds.map((value) => value.left)) - PADDING;
   const top = Math.min(...bounds.map((value) => value.top)) - PADDING;
   const right = Math.max(...bounds.map((value) => value.right)) + PADDING;
   const bottom = Math.max(...bounds.map((value) => value.bottom)) + PADDING;
   return { x: left, y: top, width: right - left, height: bottom - top };
+}
+
+// Every drawable element with its absolute frame, in drawing order.
+function drawables(board) {
+  const items = board.decorations.filter((item) => item.kind !== "link");
+  const placed = (id) => elementFrame(board, id) ?? { x: 0, y: 0, width: 1, height: 1 };
+  const nodes = board.nodes.map((node) => ({
+    ...board.layout[node.id], ...placed(node.id),
+    id: node.id, type: "node", title: node.title, markdown: node.body, fileId: node.image, nodeType: node.type, props: node.props,
+  }));
+  const containers = board.containers.map((container) => ({ container, frame: placed(container.id) }));
+  return { items, nodes, containers };
 }
 
 function endpoint(item, other) {
@@ -166,15 +179,36 @@ function endpoint(item, other) {
   return { x: x + dx * scale, y: y + dy * scale };
 }
 
-function renderLink(link, itemById) {
-  const source = itemById.get(link.from);
-  const target = itemById.get(link.to);
+function propLine({ key, value }) {
+  return `${key}: ${value}`;
+}
+
+// A type chip at (x, y); returns the markup and its width.
+function typeChip(type, x, y) {
+  const width = textWidth(type, 12) + 16;
+  return {
+    width,
+    markup: `<rect x="${x}" y="${y}" width="${width}" height="20" rx="10" fill="${colors.card}" stroke="${colors.muted}" stroke-width="1.2"/><text x="${x + width / 2}" y="${y + 14}" text-anchor="middle" font-family="${escapeXml(bodyFont)}" font-size="12" fill="${colors.muted}">${escapeXml(type)}</text>`,
+  };
+}
+
+// Prop rows as `key: value`, one per `rowHeight`, cut to the width.
+function propRows(props, x, y, width, rowHeight, color = colors.muted) {
+  return props.slice(0, visibleProps).map((prop, row) => {
+    const [line] = lineText(propLine(prop), width, 12, 1, bodyCjk);
+    return `<text x="${x}" y="${y + row * rowHeight + 14}" font-family="${escapeXml(bodyFont)}" font-size="12" fill="${escapeXml(color)}">${escapeXml(line)}</text>`;
+  }).join("");
+}
+
+// `directed` draws an arrowhead; story edges are dashed, annotation links dotted.
+function renderLink({ from, to, label, color, directed, annotation }, frames) {
+  const source = frames.get(from);
+  const target = frames.get(to);
   if (!source || !target) return "";
   const start = endpoint(source, target);
   const end = endpoint(target, source);
-  const story = link.kind === "story";
-  const stroke = safeColor(link.color, defaultLinkColor(link.kind, "light"));
-  const label = String(link.label ?? "");
+  const stroke = safeColor(color, defaultLinkColor(annotation ? "link" : "edge", "light"));
+  const text = String(label ?? "");
   const labelX = (start.x + end.x) / 2;
   const labelY = (start.y + end.y) / 2;
   const angle = Math.atan2(end.y - start.y, end.x - start.x);
@@ -183,11 +217,28 @@ function renderLink(link, itemById) {
   const arrowLeftY = end.y - arrowSize * Math.sin(angle - Math.PI / 6);
   const arrowRightX = end.x - arrowSize * Math.cos(angle + Math.PI / 6);
   const arrowRightY = end.y - arrowSize * Math.sin(angle + Math.PI / 6);
-  const tagWidth = textWidth(label, 12) + 16;
-  const tag = label
-    ? `<rect x="${labelX - tagWidth / 2}" y="${labelY - 11}" width="${tagWidth}" height="22" rx="6" fill="${colors.card}" stroke="${colors.ink}" stroke-width="1.5"/><text x="${labelX}" y="${labelY + 4}" text-anchor="middle" fill="${colors.ink}" font-family="${escapeXml(bodyFont)}" font-size="12">${escapeXml(label)}</text>`
+  const tagWidth = textWidth(text, 12) + 16;
+  const tag = text
+    ? `<rect x="${labelX - tagWidth / 2}" y="${labelY - 11}" width="${tagWidth}" height="22" rx="6" fill="${colors.card}" stroke="${colors.ink}" stroke-width="1.5"/><text x="${labelX}" y="${labelY + 4}" text-anchor="middle" fill="${colors.ink}" font-family="${escapeXml(bodyFont)}" font-size="12">${escapeXml(text)}</text>`
     : "";
-  return `<g fill="none" stroke="${escapeXml(stroke)}" stroke-width="${story ? 2 : 1.6}" stroke-linecap="round" stroke-linejoin="round"><path d="M ${start.x} ${start.y} L ${end.x} ${end.y}" stroke-dasharray="${story ? "6 5" : "1 5"}"/><path d="M ${arrowLeftX} ${arrowLeftY} L ${end.x} ${end.y} L ${arrowRightX} ${arrowRightY}"/></g>${tag}`;
+  const arrow = directed ? `<path d="M ${arrowLeftX} ${arrowLeftY} L ${end.x} ${end.y} L ${arrowRightX} ${arrowRightY}"/>` : "";
+  return `<g fill="none" stroke="${escapeXml(stroke)}" stroke-width="${annotation ? 1.6 : 2}" stroke-linecap="round" stroke-linejoin="round"><path d="M ${start.x} ${start.y} L ${end.x} ${end.y}" stroke-dasharray="${annotation ? "1 5" : "6 5"}"/>${arrow}</g>${tag}`;
+}
+
+// A container folder: frame, handwritten title, type chip and prop rows; its nodes draw on top.
+function renderContainer(container, board, frame) {
+  const { x, y, width, height } = frame;
+  const look = board.layout[container.id] ?? {};
+  const ink = safeColor(look.color, colors.ink);
+  const radius = rectangleRadius(width, height, sceneRadius);
+  const outline = sketchPaths("rect", width, height, { id: container.id, stroke: safeColor(look.stroke, colors.ink), strokeWidth: 2, radius: sceneRadius });
+  const chip = container.type ? typeChip(container.type, 0, 0) : null;
+  const titleWidth = Math.max(10, width - containerPadding * 2 - (chip ? chip.width + 8 : 0));
+  const [title] = lineText(container.title || "컨테이너", titleWidth, 24, 1, titleCjk);
+  const chipMarkup = chip ? typeChip(container.type, width - containerPadding - chip.width, 18).markup : "";
+  const props = propRows(container.props, containerPadding, containerHeader - 4, width - containerPadding * 2, containerPropRow);
+  const empty = container.nodes.length ? "" : `<text x="${width / 2}" y="${height - 30}" text-anchor="middle" font-family="${escapeXml(bodyFont)}" font-size="13" fill="${colors.muted}">노드를 끌어다 놓으세요</text>`;
+  return `<g transform="translate(${x} ${y})"><rect x="3" y="4" width="${width}" height="${height}" rx="${radius}" fill="${colors.ink}"/><rect width="${width}" height="${height}" rx="${radius}" fill="${escapeXml(safeColor(look.fill, colors.desk))}"/><rect x="0" y="0" width="${width}" height="${containerHeader - 6}" rx="${radius}" fill="${colors.card}"/><rect x="0" y="${radius}" width="${width}" height="${containerHeader - 6 - radius}" fill="${colors.card}"/><path d="M 0 ${containerHeader - 6} H ${width}" stroke="${colors.line}" stroke-width="1.5" stroke-dasharray="4 3"/>${outline}${textLines([title], containerPadding, 36, { size: 24, color: ink, weight: 700, family: titleFont })}${chipMarkup}${props}${empty}</g>`;
 }
 
 function renderItem(item, board, index) {
@@ -200,11 +251,11 @@ function renderItem(item, board, index) {
   const fill = safeColor(item.fill, "none");
   const strokeWidth = Math.max(0.2, Math.min(50, Number(item.strokeWidth) || 2));
   const color = safeColor(item.color, "#1e1e1e");
-  const fontSize = Math.max(8, Math.min(120, Number(item.fontSize) || (item.type === "text" ? 22 : item.type === "scene" ? 18 : 16)));
+  const fontSize = Math.max(8, Math.min(120, Number(item.fontSize) || (item.type === "text" ? 22 : item.type === "node" ? 18 : 16)));
   const family = fontFor(item);
   let body = "";
 
-  if (item.type === "scene") {
+  if (item.type === "node") {
     const handwritten = !item.fontFamily || item.fontFamily === "handwritten";
     const inset = Math.min(15, width / 8);
     const innerWidth = Math.max(1, width - inset * 2);
@@ -212,28 +263,37 @@ function renderItem(item, board, index) {
     const bodySize = Math.max(9, Math.round(fontSize * 14 / 18));
     const ink = safeColor(item.color, colors.ink);
     const kind = nodeKind(board, item.id);
-    const band = { start: colors.start, end: colors.end }[kind] ?? colors.accent;
-    const chip = chipLabels[kind];
-    const chipWidth = chip ? textWidth(chip, 12) + 18 : 0;
-    const chipMarkup = chip && width >= 100
-      ? `<rect x="${width - inset - chipWidth}" y="22" width="${chipWidth}" height="20" rx="10" fill="${colors.card}" stroke="${band}" stroke-width="1.5"/><text x="${width - inset - chipWidth / 2}" y="36" text-anchor="middle" font-family="${escapeXml(bodyFont)}" font-size="12" fill="${kind === "start" ? colors.startInk : colors.endInk}">${chip}</text>`
-      : "";
-    const titleWidth = Math.max(10, innerWidth - (chip ? chipWidth + 8 : 0));
+    const band = { start: colors.start, end: colors.end, both: colors.start }[kind] ?? colors.accent;
+    let chipsWidth = 0;
+    let chipMarkup = "";
+    for (const chip of kindChips[kind].toReversed()) {
+      const chipWidth = textWidth(chip, 12) + 18;
+      const end = chip === "끝";
+      if (width >= 100) chipMarkup += `<rect x="${width - inset - chipsWidth - chipWidth}" y="22" width="${chipWidth}" height="20" rx="10" fill="${colors.card}" stroke="${end ? colors.end : colors.start}" stroke-width="1.5"/><text x="${width - inset - chipsWidth - chipWidth / 2}" y="36" text-anchor="middle" font-family="${escapeXml(bodyFont)}" font-size="12" fill="${end ? colors.endInk : colors.startInk}">${chip}</text>`;
+      chipsWidth += chipWidth + 6;
+    }
+    const titleWidth = Math.max(10, innerWidth - chipsWidth - 2);
     const textPosition = alignment(item, "left", inset, width - inset);
-    const title = lineText(String(item.title || "장면"), titleWidth, titleSize, 2, handwritten ? titleCjk : 1);
+    const title = lineText(String(item.title || "노드"), titleWidth, titleSize, 2, handwritten ? titleCjk : 1);
     const titleMarkup = textLines(title, textPosition.x, 20 + titleSize * 0.9, {
       size: titleSize, color: ink, weight: handwritten ? 700 : 400, lineHeight: 1.1,
       family: handwritten ? titleFont : family, anchor: textPosition.anchor,
     });
     const source = imageSource(board, item.fileId);
-    const imageTop = 28 + titleSize * 1.1 * title.length;
+    const metaTop = 28 + titleSize * 1.1 * title.length;
+    const chip = item.nodeType ? typeChip(item.nodeType, inset, metaTop - 4) : null;
+    const props = item.props.slice(0, visibleProps);
+    const propsTop = metaTop + (chip ? 22 : 0);
+    const metaMarkup = (chip?.markup ?? "") + propRows(props, inset, propsTop - 4, innerWidth, 18);
+    const imageTop = propsTop + props.length * 18 + (chip || props.length ? 6 : 0);
     const imageHeight = source ? Math.max(0, Math.min(110, height * 0.45)) : 0;
     const imageMarkup = imageHeight > 15
       ? `<image href="${escapeXml(source)}" x="${inset}" y="${imageTop}" width="${innerWidth}" height="${imageHeight}" preserveAspectRatio="xMidYMid slice" clip-path="url(#image-${index})"/>`
       : "";
     const bodyY = (imageHeight > 15 ? imageTop + imageHeight + 8 : imageTop) + bodySize;
     const lineHeight = bodySize * 1.55;
-    const count = Math.max(0, Math.floor((height - bodyY - 4) / lineHeight) + 1);
+    // Only whole lines that end above the card's bottom edge, as the canvas clips them.
+    const count = Math.max(0, Math.floor((height - 8 - bodySize * 0.3 - bodyY) / lineHeight) + 1);
     const bodyFamily = handwritten ? bodyFont : family;
     const preview = count ? sceneBodyLines(item.markdown, innerWidth, bodySize, count, handwritten ? bodyCjk : 1).map((line, row) => {
       if (!line.text) return "";
@@ -248,7 +308,7 @@ function renderItem(item, board, index) {
     const outline = sketchPaths("rect", width, height, {
       id: item.id, stroke: safeColor(item.stroke, colors.ink), strokeWidth, roughness: item.roughness, radius: sceneRadius,
     });
-    body = `<defs><clipPath id="scene-${index}"><rect width="${width}" height="${height}" rx="${radius}"/></clipPath><clipPath id="image-${index}"><rect x="${inset}" y="${imageTop}" width="${innerWidth}" height="${imageHeight}" rx="8"/></clipPath></defs><rect x="3" y="4" width="${width}" height="${height}" rx="${radius}" fill="${colors.ink}"/><rect width="${width}" height="${height}" rx="${radius}" fill="${escapeXml(sceneFill)}"/><rect width="${width}" height="10" fill="${band}" clip-path="url(#scene-${index})"/>${outline}<g clip-path="url(#scene-${index})">${titleMarkup}${chipMarkup}${imageMarkup}${preview}</g>`;
+    body = `<defs><clipPath id="scene-${index}"><rect width="${width}" height="${height}" rx="${radius}"/></clipPath><clipPath id="image-${index}"><rect x="${inset}" y="${imageTop}" width="${innerWidth}" height="${imageHeight}" rx="8"/></clipPath></defs><rect x="3" y="4" width="${width}" height="${height}" rx="${radius}" fill="${colors.ink}"/><rect width="${width}" height="${height}" rx="${radius}" fill="${escapeXml(sceneFill)}"/><rect width="${width}" height="10" fill="${band}" clip-path="url(#scene-${index})"/>${outline}<g clip-path="url(#scene-${index})">${titleMarkup}${chipMarkup}${metaMarkup}${imageMarkup}${preview}</g>`;
   } else if (item.type === "rect" || item.type === "ellipse" || item.type === "diamond") {
     body = sketchPaths(item.type, width, height, {
       id: item.id, stroke: border, fill, strokeWidth, roughness: item.roughness,
@@ -294,12 +354,23 @@ function renderItem(item, board, index) {
   return `<g transform="translate(${x} ${y}) rotate(${angle} ${width / 2} ${height / 2})">${body}</g>`;
 }
 
+function boardFrames(board) {
+  const { items, nodes, containers } = drawables(board);
+  return [...items, ...containers.map(({ frame }) => frame), ...nodes];
+}
+
 export function boardToSvg(board, fontCss = "") {
-  const items = Array.isArray(board.items) ? board.items : [];
-  const links = Array.isArray(board.links) ? board.links : [];
-  const bounds = canvasBounds(items);
-  const itemById = new Map(items.map((item) => [item.id, item]));
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${bounds.width}" height="${bounds.height}" viewBox="${bounds.x} ${bounds.y} ${bounds.width} ${bounds.height}">${fontCss ? `<defs><style>${escapeXml(fontCss)}</style></defs>` : ""}<rect x="${bounds.x}" y="${bounds.y}" width="${bounds.width}" height="${bounds.height}" fill="${colors.desk}"/>${links.map((link) => renderLink(link, itemById)).join("")}${items.map((item, index) => renderItem(item, board, index)).join("")}</svg>`;
+  const { items, nodes, containers } = drawables(board);
+  const bounds = canvasBounds(boardFrames(board));
+  const frames = new Map([...items, ...nodes, ...containers.map(({ container, frame }) => ({ ...frame, id: container.id }))]
+    .map((frame) => [frame.id, frame]));
+  const links = [
+    ...board.edges.map((edge) => ({
+      from: edge.from, to: edge.to, label: edge.title, color: board.layout[edge.id]?.color, directed: edge.directed !== false,
+    })),
+    ...board.decorations.filter((item) => item.kind === "link").map((link) => ({ ...link, directed: true, annotation: true })),
+  ];
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${bounds.width}" height="${bounds.height}" viewBox="${bounds.x} ${bounds.y} ${bounds.width} ${bounds.height}">${fontCss ? `<defs><style>${escapeXml(fontCss)}</style></defs>` : ""}<rect x="${bounds.x}" y="${bounds.y}" width="${bounds.width}" height="${bounds.height}" fill="${colors.desk}"/>${items.map((item, index) => renderItem(item, board, `d${index}`)).join("")}${links.map((link) => renderLink(link, frames)).join("")}${containers.map(({ container, frame }) => renderContainer(container, board, frame)).join("")}${nodes.map((node, index) => renderItem(node, board, `n${index}`)).join("")}</svg>`;
 }
 
 function saveBlob(blob, filename) {
@@ -350,16 +421,19 @@ export async function downloadBoard(board, name, format) {
     return;
   }
   if (format !== "svg" && format !== "png") throw new Error("지원하지 않는 내보내기 형식입니다.");
-  const handwritten = (board.items || []).filter((item) => !item.fontFamily || item.fontFamily === "handwritten");
-  const scenes = handwritten.filter((item) => item.type === "scene");
-  const sketchText = handwritten.filter((item) => ["text", "rect", "ellipse", "diamond"].includes(item.type))
+  const { items, nodes } = drawables(board);
+  const handwritten = (item) => !item.fontFamily || item.fontFamily === "handwritten";
+  const sketchText = items.filter((item) => handwritten(item) && ["text", "rect", "ellipse", "diamond"].includes(item.type))
     .map((item) => item.text || "").join("");
-  const titleText = scenes.map((item) => item.title || "장면").join("");
-  // Chips and connection labels use the body font on every board.
+  const cards = nodes.filter(handwritten);
+  const titleText = [...cards.map((node) => node.title || "노드"), ...board.containers.map((container) => container.title || "컨테이너")].join("");
+  // Chips, props, connection labels and container hints use the body font on every board.
   const bodyText = [
-    ...scenes.map((item) => { const text = plainMarkdown(item.markdown); return text + text.toUpperCase(); }),
-    ...(board.items || []).some((item) => item.type === "scene") ? Object.values(chipLabels) : [],
-    ...(board.links || []).map((link) => link.label || ""),
+    ...cards.map((node) => { const text = plainMarkdown(node.markdown); return text + text.toUpperCase(); }),
+    ...[...board.nodes, ...board.containers].flatMap((element) => [element.type ?? "", ...element.props.slice(0, visibleProps).map(propLine)]),
+    board.nodes.length ? "시작끝" : "", board.containers.some((container) => !container.nodes.length) ? "노드를 끌어다 놓으세요" : "",
+    ...board.edges.map((edge) => edge.title),
+    ...board.decorations.filter((item) => item.kind === "link").map((link) => link.label || ""),
   ].join("");
   const fontCss = [
     sketchText ? await embeddedSketchFontCss(sketchText) : "",
@@ -368,6 +442,6 @@ export async function downloadBoard(board, name, format) {
   const svg = boardToSvg(board, fontCss);
   const blob = format === "svg"
     ? new Blob([svg], { type: "image/svg+xml;charset=utf-8" })
-    : await svgToPng(svg, canvasBounds(board.items || []));
+    : await svgToPng(svg, canvasBounds(boardFrames(board)));
   saveBlob(blob, `${filename}.${format}`);
 }

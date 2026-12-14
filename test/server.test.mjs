@@ -5,7 +5,13 @@ import { spawn } from "node:child_process";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { emptyBoard } from "../server/board.mjs";
+import { emptyBoard, validateBoard } from "../server/board.mjs";
+
+// A v1 board in the shape saved before FCV-017; saves and restores migrate it to v2.
+const v1Board = (fields) => ({
+  type: "fronycanvas-board", version: 1, items: [], links: [], files: {}, startSceneId: null,
+  viewport: { x: 0, y: 0, zoom: 1 }, ...fields,
+});
 
 let processHandle;
 let dataDir;
@@ -90,11 +96,10 @@ test("conflicting parallel saves cannot overwrite the newer canvas", async () =>
 test("backup and restore preserve scenes, images, legacy bytes and archived canvases", async () => {
   const project = await created("", { name: "영화", description: "# 메모\n사진과 이야기" });
   const dataURL = "data:image/png;base64,iVBORw0KGgo=";
-  const board = {
-    ...emptyBoard(),
+  const board = v1Board({
     items: [{ id: "pic", type: "image", x: 10, y: 20, width: 80, height: 60, fileId: "file1" }],
     files: { file1: { mimeType: "image/png", dataURL } },
-  };
+  });
   const canvas = await created(`/${project.id}/canvases`, {
     name: "현재", board,
     legacy: { type: "excalidraw", version: 2, elements: [], appState: {}, files: {} },
@@ -113,6 +118,7 @@ test("backup and restore preserve scenes, images, legacy bytes and archived canv
   const backup = await backupResponse.json();
   assert.equal(backup.project.description, "# 메모\n사진과 이야기");
   assert.equal(backup.canvases.find((c) => c.name === "현재").legacy, original);
+  assert.equal(backup.canvases.find((c) => c.name === "현재").board.version, 2);
   assert.equal(backup.canvases.find((c) => c.name === "현재").board.files.file1.dataURL, dataURL);
   assert.equal(backup.canvases.find((c) => c.name === "지난 작업").archived, true);
   const restored = await created("/import", backup);
@@ -120,7 +126,9 @@ test("backup and restore preserve scenes, images, legacy bytes and archived canv
   assert.equal(restored.canvases.length, 1);
   assert.equal(restored.archivedCanvases.length, 1);
   const restoredPath = `/${restored.id}/canvases/${restored.canvases[0].id}`;
-  assert.deepEqual(await (await request(restoredPath)).json(), board);
+  const migrated = validateBoard(board);
+  assert.deepEqual(migrated.decorations, board.items);
+  assert.deepEqual(await (await request(restoredPath)).json(), migrated);
   assert.equal(await (await request(restoredPath + "/original")).text(), original);
   assert.equal((await request(`/${restored.id}/canvases/${restored.archivedCanvases[0].id}/archive`, "PUT", { archived: false })).status, 200);
   assert.equal((await (await request(`/${restored.id}`)).json()).canvases.length, 2);
@@ -161,13 +169,26 @@ test("project and canvas renaming and archive transitions reject invalid mutatio
 
 test("boards and backups saved as MyCanvas still load and are written under the new names", async () => {
   assert.equal(emptyBoard().type, "fronycanvas-board");
-  const legacyBoard = { ...emptyBoard(), type: "mycanvas-board", viewport: { x: 5, y: 0, zoom: 1 } };
+  assert.equal(emptyBoard().version, 2);
+  const legacyBoard = v1Board({
+    type: "mycanvas-board", viewport: { x: 5, y: 0, zoom: 1 }, startSceneId: "a",
+    items: [
+      { id: "a", type: "scene", x: 0, y: 0, width: 244, height: 165, title: "옛 장면", markdown: "본문", name: "이름표" },
+      { id: "b", type: "scene", x: 300, y: 0, width: 244, height: 165, title: "다음" },
+    ],
+    links: [{ id: "ab", from: "a", to: "b", kind: "story", label: "간다", order: 1 }],
+  });
   const project = await created("", { name: "Legacy" });
   const canvas = await created(`/${project.id}/canvases`, { name: "Old board" });
   const path = `/${project.id}/canvases/${canvas.id}`;
   const tag = (await request(path)).headers.get("etag");
   assert.equal((await request(path, "PUT", legacyBoard, { "If-Match": tag })).status, 204);
-  assert.deepEqual(await (await request(path)).json(), { ...legacyBoard, type: "fronycanvas-board" });
+  const stored = await (await request(path)).json();
+  assert.deepEqual(stored, validateBoard(legacyBoard));
+  assert.equal(stored.type, "fronycanvas-board");
+  assert.equal(stored.start, "a");
+  assert.deepEqual(stored.nodes[0], { id: "a", title: "옛 장면", body: "본문", props: [{ key: "이름", value: "이름표" }] });
+  assert.deepEqual(stored.edges.map(({ from, to, title }) => [from, to, title]), [["a", "b", "간다"]]);
 
   const restored = await created("/import", {
     type: "mycanvas-project", version: 1,
@@ -176,6 +197,8 @@ test("boards and backups saved as MyCanvas still load and are written under the 
   });
   const restoredBoard = await (await request(`/${restored.id}/canvases/${restored.canvases[0].id}`)).json();
   assert.equal(restoredBoard.type, "fronycanvas-board");
+  assert.equal(restoredBoard.version, 2);
+  assert.equal(restoredBoard.nodes.length, 2);
   const backupResponse = await request(`/${restored.id}/backup`);
   assert.match(backupResponse.headers.get("content-disposition"), /fronycanvas-project\.json/);
   assert.equal((await backupResponse.json()).type, "fronycanvas-project");

@@ -74,16 +74,28 @@ function validateItem(item, files) {
 export function emptyBoard() {
   return {
     type: boardType,
-    version: 1,
-    items: [],
-    links: [],
+    version: 2,
+    nodes: [],
+    containers: [],
+    edges: [],
+    start: null,
+    ends: [],
+    layout: {},
+    decorations: [],
     files: {},
-    startSceneId: null,
     viewport: { x: 0, y: 0, zoom: 1 },
   };
 }
 
+// The one gate for saves, imports, restores and pastes: accepts v1 or v2 and returns validated v2.
 export function validateBoard(board) {
+  return record(board) && board.version === 1
+    ? validateBoardV2(migrateBoard(validateBoardV1(board)))
+    : validateBoardV2(board);
+}
+
+// Validates a v1 board and returns it as v1; only migration reads v1 any more.
+export function validateBoardV1(board) {
   if (
     !record(board) || (board.type !== boardType && board.type !== legacyBoardType) || board.version !== 1 ||
     !Array.isArray(board.items) || board.items.length > 10_000 ||
@@ -120,7 +132,7 @@ export function validateBoard(board) {
   return { ...board, type: boardType };
 }
 
-// Board format v2 (FCV-017): not wired into the app yet.
+// Board format v2 (FCV-017).
 const nodeLayoutFields = new Set([
   "x", "y", "width", "height", "fill", "stroke", "color", "fontSize", "fontFamily", "textAlign", "roughness", "strokeWidth", "angle",
 ]);
@@ -251,7 +263,7 @@ export function validateBoardV2(board) {
   return { ...board, type: boardType };
 }
 
-// Takes a board that passes validateBoard and returns its v2 form; validateBoardV2
+// Takes a board that passes validateBoardV1 and returns its v2 form; validateBoardV2
 // still rejects the v1 boards v2 cannot express (an item id equal to a link id,
 // a story link from a scene to itself).
 export function migrateBoard(v1) {

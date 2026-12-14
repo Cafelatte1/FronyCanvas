@@ -5,9 +5,22 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join, relative, sep } from "node:path";
 import { migrateBoard, validateBoardV2 } from "../server/board.mjs";
-import { exampleProject } from "../src/project-files.js";
-
-const v1 = exampleProject.canvases[0].board;
+// The v1 sample project from before FCV-017.
+const v1 = {
+  type: "fronycanvas-board", version: 1,
+  items: [
+    { id: "opening", type: "scene", x: 80, y: 180, width: 244, height: 165, title: "낯선 편지", markdown: "문 앞에서 **오래된 편지**를 발견한다." },
+    { id: "read", type: "scene", x: 440, y: 80, width: 244, height: 165, title: "편지를 읽는다", markdown: "지도 한 장이 들어 있다." },
+    { id: "leave", type: "scene", x: 440, y: 300, width: 244, height: 165, title: "편지를 둔다", markdown: "다음 날 편지가 사라져 있다." },
+    { id: "box", type: "rect", x: 45, y: 30, width: 300, height: 85, text: "" },
+    { id: "note", type: "text", x: 90, y: 35, width: 230, height: 75, text: "여기에 자유롭게 메모해요", fontSize: 20 },
+  ],
+  links: [
+    { id: "read-choice", from: "opening", to: "read", kind: "story", label: "열어 본다" },
+    { id: "leave-choice", from: "opening", to: "leave", kind: "story", label: "그대로 둔다" },
+  ],
+  files: {}, startSceneId: "opening", viewport: { x: 30, y: 30, zoom: 0.85 },
+};
 const v2 = migrateBoard({ ...v1, startSceneId: "read" });
 const json = (value) => JSON.stringify(value, null, 2) + "\n";
 

@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { request } from "./storage.js";
 import { convertExcalidraw } from "./board-import.js";
 import { BoardEditor } from "./board-editor.jsx";
+import { loadBoard } from "./board-model.js";
 import { MarkdownText } from "./markdown.jsx";
 import { sketchFontCss } from "./sketch-fonts.js";
 import { cardFontCss } from "./card-fonts.js";
@@ -252,8 +253,9 @@ function App() {
       if (active?.id === canvas.id) return;
       await saveBeforeLeaving();
       const { data: document, etag } = await request(`${base}/canvases/${canvas.id}`, "GET", undefined, { details: true });
-      const loaded = document.type === "excalidraw"
-        ? { ...convertExcalidraw(document), fit: true } : { board: document };
+      const converted = document.type === "excalidraw" ? convertExcalidraw(document) : null;
+      const loaded = converted
+        ? { board: loadBoard(converted.board), skipped: converted.skipped, fit: true } : { board: loadBoard(document) };
       setRenameValue(null);
       setActive({ ...canvas, ...loaded, etag });
     });
@@ -263,7 +265,8 @@ function App() {
     const created = await request(base + "/canvases", "POST",
       legacy ? { name, legacy } : { name, board: converted?.board });
     const { data, etag } = await request(`${base}/canvases/${created.id}`, "GET", undefined, { details: true });
-    const board = converted?.board ?? data;
+    // The server stores v1 imports as v2; an Excalidraw drawing stays as it is and converts here.
+    const board = loadBoard(legacy ? converted.board : data);
     setProject((current) => ({ ...current, canvases: [...current.canvases, created] }));
     setCanvasName("");
     setRenameValue(null);

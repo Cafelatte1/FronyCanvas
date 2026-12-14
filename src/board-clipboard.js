@@ -1,19 +1,58 @@
 import { emptyBoard, validateBoard } from "../server/board.mjs";
-import { keepUsedFiles } from "./board-model.js";
+import { newId, usedFiles } from "./board-graph.js";
+import { elementFrame, placeMissing } from "./board-model.js";
 
 const prefix = "FronyCanvas selection v1\n";
 const legacyPrefix = "MyCanvas selection v1\n";
 let localCopy;
 
-export function selectedComponents(board, itemIds) {
-  const ids = new Set(itemIds);
-  const items = board.items.filter(({ id }) => ids.has(id));
-  if (!items.length) return null;
-  return keepUsedFiles({
-    ...emptyBoard(), items, files: board.files,
-    links: board.links.filter(({ from, to }) => ids.has(from) && ids.has(to)),
-    startSceneId: ids.has(board.startSceneId) ? board.startSceneId : null,
-  });
+// A v2 fragment: the selected nodes, selected containers with their children, the edges among them,
+// the selected decorations (and annotation links among what is copied) and the files they use.
+export function selectedComponents(board, ids) {
+  const selected = new Set(ids);
+  const containers = board.containers.filter(({ id }) => selected.has(id));
+  const nodeIds = new Set([
+    ...board.nodes.filter(({ id }) => selected.has(id)).map(({ id }) => id),
+    ...containers.flatMap((container) => container.nodes),
+  ]);
+  const items = board.decorations.filter((item) => item.kind !== "link" && selected.has(item.id));
+  if (!nodeIds.size && !containers.length && !items.length) return null;
+  const nodes = board.nodes.filter(({ id }) => nodeIds.has(id));
+  const included = new Set([...nodeIds, ...containers.map(({ id }) => id)]);
+  const edges = board.edges.filter(({ from, to }) => included.has(from) && included.has(to));
+  const annotated = new Set([...nodeIds, ...items.map(({ id }) => id)]);
+  const links = board.decorations.filter((item) => item.kind === "link" && annotated.has(item.from) && annotated.has(item.to));
+  const inCopiedContainer = new Set(containers.flatMap((container) => container.nodes));
+  const layout = {};
+  for (const id of [...included, ...edges.map(({ id }) => id)]) {
+    if (board.layout[id]) layout[id] = board.layout[id];
+  }
+  // A node copied out of a container that is not copied becomes free at the place it was drawn.
+  for (const node of nodes) {
+    if (inCopiedContainer.has(node.id) || !board.containers.some((container) => container.nodes.includes(node.id))) continue;
+    const frame = elementFrame(board, node.id);
+    if (frame) layout[node.id] = { ...layout[node.id], x: frame.x, y: frame.y };
+  }
+  const fragment = {
+    ...emptyBoard(), nodes, containers, edges, layout,
+    decorations: [...items, ...links],
+    start: nodeIds.has(board.start) ? board.start : null,
+    ends: board.ends.filter((id) => nodeIds.has(id)),
+    files: board.files,
+  };
+  return { ...fragment, files: usedFiles(fragment) };
+}
+
+// Top-left of the fragment's positioned top-level elements, for placing a paste.
+export function fragmentOrigin(fragment) {
+  const contained = new Set(fragment.containers.flatMap((container) => container.nodes));
+  const frames = [
+    ...fragment.nodes.filter(({ id }) => !contained.has(id)), ...fragment.containers,
+    ...fragment.decorations.filter((item) => item.kind !== "link"),
+  ].map(({ id }) => elementFrame(fragment, id)).filter(Boolean);
+  return frames.length
+    ? { x: Math.min(...frames.map(({ x }) => x)), y: Math.min(...frames.map(({ y }) => y)) }
+    : { x: 0, y: 0 };
 }
 
 export function clipboardText(components) {
@@ -21,6 +60,7 @@ export function clipboardText(components) {
   return prefix + JSON.stringify(components);
 }
 
+// Accepts v2 fragments and v1 or legacy-named selections, which validateBoard migrates.
 export function readClipboardText(text) {
   const start = [prefix, legacyPrefix].find((value) => text.startsWith(value));
   if (!start) return null;
@@ -49,27 +89,52 @@ export async function readClipboard() {
 }
 
 export function insertComponents(board, components, offset) {
-  const ids = new Map(components.items.map(({ id }) => [id, crypto.randomUUID()]));
+  const ids = new Map([
+    ...components.nodes, ...components.containers, ...components.edges, ...components.decorations,
+  ].map(({ id }) => [id, newId()]));
   const files = { ...board.files };
   const fileIds = new Map();
   for (const [id, file] of Object.entries(components.files)) {
     const existing = files[id];
-    const newId = existing && (existing.dataURL !== file.dataURL || existing.name !== file.name) ? crypto.randomUUID() : id;
-    files[newId] = file;
-    fileIds.set(id, newId);
+    const fileId = existing && (existing.dataURL !== file.dataURL || existing.name !== file.name) ? newId() : id;
+    files[fileId] = file;
+    fileIds.set(id, fileId);
   }
+  const moved = (at) => ({ ...at, x: at.x + offset.x, y: at.y + offset.y });
 
-  const items = components.items.map((item) => ({
-    ...item, id: ids.get(item.id), x: item.x + offset.x, y: item.y + offset.y,
-    ...(item.fileId ? { fileId: fileIds.get(item.fileId) } : {}),
+  const nodes = components.nodes.map((node) => ({
+    ...node, id: ids.get(node.id), ...(node.image !== undefined && { image: fileIds.get(node.image) }),
   }));
-  const links = components.links.map((link) => ({
-    ...link, id: crypto.randomUUID(), from: ids.get(link.from), to: ids.get(link.to),
+  const containers = components.containers.map((container) => ({
+    ...container, id: ids.get(container.id), nodes: container.nodes.map((id) => ids.get(id)),
   }));
-  const startSceneId = board.items.some((item) => item.type === "scene")
-    ? board.startSceneId : ids.get(components.startSceneId) ?? items.find((item) => item.type === "scene")?.id ?? null;
+  const edges = components.edges.map((edge) => ({ ...edge, id: ids.get(edge.id), from: ids.get(edge.from), to: ids.get(edge.to) }));
+  const decorations = components.decorations.map((item) => item.kind === "link"
+    ? { ...item, id: ids.get(item.id), from: ids.get(item.from), to: ids.get(item.to) }
+    : { ...moved(item), id: ids.get(item.id), ...(item.fileId !== undefined && { fileId: fileIds.get(item.fileId) }) });
+  const layout = { ...board.layout };
+  for (const [id, entry] of Object.entries(components.layout)) {
+    layout[ids.get(id)] = entry.x !== undefined && entry.y !== undefined ? moved(entry) : entry;
+  }
+  const contained = new Set(containers.flatMap((container) => container.nodes));
+  const next = placeMissing(validateBoard({
+    ...board,
+    nodes: [...board.nodes, ...nodes],
+    containers: [...board.containers, ...containers],
+    edges: [...board.edges, ...edges],
+    decorations: [...board.decorations, ...decorations],
+    layout, files,
+    start: board.nodes.length ? board.start : ids.get(components.start) ?? nodes[0]?.id ?? null,
+    ends: [...board.ends, ...components.ends.map((id) => ids.get(id))],
+  }));
   return {
-    board: validateBoard({ ...board, items: [...board.items, ...items], links: [...board.links, ...links], files, startSceneId }),
-    selection: { items: items.map(({ id }) => id), links: [] },
+    board: next,
+    selection: {
+      items: [
+        ...nodes.filter(({ id }) => !contained.has(id)), ...containers,
+        ...decorations.filter((item) => item.kind !== "link"),
+      ].map(({ id }) => id),
+      links: [],
+    },
   };
 }

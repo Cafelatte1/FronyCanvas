@@ -3,7 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
-import { migrateBoard, validateBoard, validateBoardV2 } from "./board.mjs";
+import { migrateBoard, validateBoardV1, validateBoardV2 } from "./board.mjs";
 
 const args = process.argv.slice(2);
 const dryRun = args.includes("--dry-run");
@@ -55,7 +55,7 @@ for (const project of await folders(join(dataDir, "projects"), false)) {
         console.log(`${name}: already v2, left as is`);
         continue;
       }
-      const v1 = validateBoard(board);
+      const v1 = validateBoardV1(board);
       const v2 = validateBoardV2(migrateBoard(v1));
       const links = v2.decorations.filter((decoration) => decoration.kind === "link").length;
       console.log(

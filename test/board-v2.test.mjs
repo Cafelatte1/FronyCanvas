@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { migrateBoard, validateBoard, validateBoardV2 } from "../server/board.mjs";
+import { migrateBoard, validateBoard, validateBoardV1, validateBoardV2 } from "../server/board.mjs";
 import { exampleProject } from "../src/project-files.js";
 
 const png = { mimeType: "image/png", name: "cover.png", dataURL: "data:image/png;base64,iVBORw0KGgo=" };
@@ -47,7 +47,7 @@ const fullV1 = v1Board({
 
 test("migration maps every v1 field and the result passes v2 validation", () => {
   const before = structuredClone(fullV1);
-  const migrated = migrateBoard(validateBoard(fullV1));
+  const migrated = migrateBoard(validateBoardV1(fullV1));
   assert.deepEqual(fullV1, before);
   assert.deepEqual(validateBoardV2(migrated), migrated);
   assert.equal(migrated.type, "fronycanvas-board");
@@ -98,14 +98,29 @@ test("a board without endSceneIds and an empty scene name migrate to no ends and
 
 test("legacy mycanvas-board boards migrate and v2 validation rewrites the legacy type", () => {
   const legacy = v1Board({ type: "mycanvas-board", items: [{ id: "note", type: "text", x: 80, y: 80, width: 220, height: 64, text: "옛 메모" }] });
-  const migrated = migrateBoard(validateBoard(legacy));
+  const migrated = migrateBoard(validateBoardV1(legacy));
   assert.equal(migrated.type, "fronycanvas-board");
   validateBoardV2(migrated);
   assert.equal(validateBoardV2({ ...v2Board(), type: "mycanvas-board" }).type, "fronycanvas-board");
 });
 
-// Copied from test/e2e/workspace.spec.mjs.
+// Copied from test/e2e/workspace.spec.mjs, plus the v1 sample project from before FCV-017.
 const e2eBoards = [
+  {
+    type: "fronycanvas-board", version: 1,
+    items: [
+      { id: "opening", type: "scene", x: 80, y: 180, width: 244, height: 165, title: "낯선 편지", markdown: "문 앞에서 **오래된 편지**를 발견한다." },
+      { id: "read", type: "scene", x: 440, y: 80, width: 244, height: 165, title: "편지를 읽는다", markdown: "지도 한 장이 들어 있다." },
+      { id: "leave", type: "scene", x: 440, y: 300, width: 244, height: 165, title: "편지를 둔다", markdown: "다음 날 편지가 사라져 있다." },
+      { id: "box", type: "rect", x: 45, y: 30, width: 300, height: 85, text: "" },
+      { id: "note", type: "text", x: 90, y: 35, width: 230, height: 75, text: "여기에 자유롭게 메모해요", fontSize: 20 },
+    ],
+    links: [
+      { id: "read-choice", from: "opening", to: "read", kind: "story", label: "열어 본다" },
+      { id: "leave-choice", from: "opening", to: "leave", kind: "story", label: "그대로 둔다" },
+    ],
+    files: {}, startSceneId: "opening", viewport: { x: 30, y: 30, zoom: 0.85 },
+  },
   v1Board({ type: "mycanvas-board", items: [{ id: "note", type: "text", x: 80, y: 80, width: 220, height: 64, text: "옛 메모" }] }),
   v1Board({ items: [{ id: "rect", type: "rect", x: 120, y: 130, width: 420, height: 220, stroke: "#101010", roughness: 0 }] }),
   v1Board({
@@ -143,20 +158,43 @@ const e2eBoards = [
   }),
 ];
 
-test("the sample project and the e2e fixture boards validate after migration", () => {
-  for (const board of [exampleProject.canvases[0].board, ...e2eBoards]) {
-    const migrated = migrateBoard(validateBoard(board));
+test("the old sample and the e2e fixture boards validate after migration", () => {
+  for (const board of e2eBoards) {
+    const migrated = migrateBoard(validateBoardV1(board));
     assert.deepEqual(validateBoardV2(migrated), migrated);
   }
-  const sample = migrateBoard(exampleProject.canvases[0].board);
+  const sample = migrateBoard(e2eBoards[0]);
   assert.deepEqual(sample.edges.map((edge) => edge.title), ["열어 본다", "그대로 둔다"]);
   assert.equal(sample.start, "opening");
 });
 
+test("the sample project is a v2 board showing containers, types, props, ends and an undirected edge", () => {
+  const sample = exampleProject.canvases[0].board;
+  assert.deepEqual(validateBoardV2(sample), sample);
+  assert.deepEqual(sample.containers.map((container) => [container.title, container.nodes.length]), [["1막", 3]]);
+  assert.equal(sample.start, "opening");
+  assert.equal(sample.ends.length, 2);
+  assert.ok(sample.edges.some((edge) => edge.directed === false));
+  assert.ok(sample.edges.filter((edge) => edge.title).length >= 3);
+  assert.ok(sample.nodes.some((node) => node.props.length) && sample.nodes.every((node) => node.type));
+});
+
+test("validateBoard migrates v1, passes v2 through and refuses anything else with a 400", () => {
+  const v1 = e2eBoards[0];
+  const before = structuredClone(v1);
+  assert.deepEqual(validateBoard(v1), migrateBoard(validateBoardV1(v1)));
+  assert.deepEqual(v1, before);
+  assert.equal(validateBoard({ ...v1, type: "mycanvas-board" }).version, 2);
+  assert.deepEqual(validateBoard(v2Board()), v2Board());
+  for (const bad of [null, [], { ...v2Board(), version: 3 }, { ...v1, items: "x" }]) {
+    assert.throws(() => validateBoard(bad), (error) => error.status === 400);
+  }
+});
+
 test("v1 boards v2 cannot express fail v2 validation instead of being repaired", () => {
   const items = [{ id: "a", type: "scene", x: 0, y: 0, width: 1, height: 1 }, { id: "b", type: "scene", x: 0, y: 0, width: 1, height: 1 }];
-  rejects(migrateBoard(validateBoard(v1Board({ items, links: [{ id: "a", from: "a", to: "b", kind: "story" }] }))));
-  rejects(migrateBoard(validateBoard(v1Board({ items, links: [{ id: "loop", from: "a", to: "a", kind: "story" }] }))));
+  rejects(migrateBoard(validateBoardV1(v1Board({ items, links: [{ id: "a", from: "a", to: "b", kind: "story" }] }))));
+  rejects(migrateBoard(validateBoardV1(v1Board({ items, links: [{ id: "loop", from: "a", to: "a", kind: "story" }] }))));
 });
 
 test("v2 accepts a board without layout entries and edges between any nodes and containers", () => {
