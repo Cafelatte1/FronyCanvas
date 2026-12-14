@@ -137,7 +137,7 @@
 }
 .scene-card-content > .canvas-markdown { font-size: var(--scene-body-size); line-height: 1.4; }
 .canvas-markdown :where(p, h1, h2, h3, h4, h5, h6, ul, ol, blockquote, pre) { margin: 0; }
-.canvas-markdown > * + * { margin-block-start: .45em; }
+.canvas-markdown > :not(.markdown-blank-lines) + :not(.markdown-blank-lines) { margin-block-start: .45em; }
 .canvas-markdown :is(p, li) { white-space: pre-line; }
 .canvas-markdown :is(h1, h2) { font-size: 1.2em; }
 .canvas-markdown :is(h3, h4, h5, h6) { font-size: 1.08em; }

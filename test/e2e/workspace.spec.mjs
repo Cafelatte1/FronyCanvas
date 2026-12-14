@@ -152,10 +152,12 @@ test("scene text edits in place and its separate settings persist", async ({ pag
   await expect(body.getByRole("listitem")).toHaveText("마지막 항목");
   const bold = await body.locator("strong").boundingBox();
   const italic = await body.locator("em").boundingBox();
-  const lastLine = await body.getByRole("listitem").boundingBox();
-  const cardBody = await body.boundingBox();
   expect(italic.y).toBeGreaterThan(bold.y);
-  expect(lastLine.y + lastLine.height).toBeLessThanOrEqual(cardBody.y + cardBody.height);
+  expect(await body.getByRole("listitem").evaluate((line) => {
+    const container = line.closest(".canvas-markdown");
+    container.scrollTop = container.scrollHeight;
+    return line.getBoundingClientRect().bottom - container.getBoundingClientRect().bottom;
+  })).toBeLessThanOrEqual(1);
 
   await row.getByRole("tab", { name: "컴포넌트" }).click();
   const settings = page.getByRole("complementary", { name: "컴포넌트 설정" });
@@ -279,6 +281,44 @@ test("Markdown pipe tables render with readable cells in a dark canvas", async (
   await expect(item.getByRole("textbox", { name: "캔버스 텍스트" })).toHaveValue(markdown);
   await button(item, "편집 완료").click();
   await expect(table.getByRole("row")).toHaveCount(3);
+});
+
+test("canvas Markdown keeps consecutive blank lines around rendered blocks", async ({ page, request }, info) => {
+  const name = "Markdown spacing " + info.project.name;
+  const project = await (await request.post("/api/projects", { data: { name } })).json();
+  const markdown = [
+    "", "첫 문단", "", "둘째 문단", "", "", "셋째 문단", "", " ", "", "넷째 문단", "",
+    "```txt", "코드 시작", "", "", "코드 끝", "```", "",
+    "| 열 | 값 |", "| --- | --- |", "| 이름 | 메모 |", "", "",
+  ].join("\n");
+  const board = {
+    type: "mycanvas-board", version: 1, files: {}, links: [], startSceneId: "scene",
+    viewport: { x: 0, y: 0, zoom: 1 },
+    items: [
+      { id: "scene", type: "scene", x: 60, y: 50, width: 235, height: 420, title: "장면", markdown },
+      { id: "caption", type: "rect", x: 340, y: 50, width: 235, height: 420, text: markdown },
+    ],
+  };
+  await request.post("/api/projects/" + project.id + "/canvases", { data: { name: "Blank lines", board } });
+  await open(page, name, "Blank lines");
+
+  for (const type of ["scene", "rect"]) {
+    const body = page.locator(".type-" + type + " .canvas-markdown");
+    await expect(body.getByRole("table")).toBeVisible();
+    const gaps = await body.evaluate((container) => {
+      const paragraphs = [...container.querySelectorAll(":scope > p")].map((p) => p.getBoundingClientRect());
+      const line = paragraphs[0].height;
+      const blankLines = (pixels) => Math.round(pixels / line);
+      const bounds = container.getBoundingClientRect();
+      return [
+        blankLines(paragraphs[0].top - bounds.top),
+        ...paragraphs.slice(1).map((paragraph, index) => blankLines(paragraph.top - paragraphs[index].bottom)),
+        blankLines(container.lastElementChild.getBoundingClientRect().bottom - container.querySelector("table").getBoundingClientRect().bottom),
+      ];
+    });
+    expect(gaps).toEqual([1, 1, 2, 3, 1]);
+    expect(await body.locator("pre code").textContent()).toBe("코드 시작\n\n\n코드 끝\n");
+  }
 });
 
 test("selection, panning, and zoom share the default tool", async ({ page, request }, info) => {
