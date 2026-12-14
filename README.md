@@ -56,6 +56,6 @@ npx playwright install --with-deps chromium webkit
 npm run test:e2e
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for isolated development and verification. For a second local instance, set `FRONYCANVAS_PORT=5001` and use a separate checkout and data directory. Detailed platform commands are in [AGENTS.md](AGENTS.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md) for isolated development and verification. For a second local instance, set `FRONYCANVAS_PORT=5001` and use a separate checkout and data directory.
 
 The repository's existing [LICENSE](LICENSE) retains the upstream Excalidraw MIT notice. Bundled fonts and other components have their own attribution and license details in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
