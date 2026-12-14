@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { crc32, deflateSync } from "node:zlib";
@@ -266,6 +266,20 @@ test("unused counts the files in image candidate sidecars, which outlive their n
   await mkdir(canvas, { recursive: true });
   await updateSet(canvas, "gone-node", (set) => addRefine(setPicked(addRetrieval(set, kept), kept, true), kept, refined));
   // The node is no longer on any board; its sidecar still holds both files.
+  assert.deepEqual(await unused(dir, []), [orphan]);
+}));
+
+test("unused counts the files that only an edit history snapshot still refers to", () => withProject(async (dir) => {
+  const [earlier, decoration, orphan] = await Promise.all([[5, 5], [6, 5], [7, 5]].map(async ([w, h]) =>
+    (await put(dir, await encoded["image/png"](w, h), "image/png")).id));
+  const history = join(dir, "canvases", "c1", "history");
+  await mkdir(history, { recursive: true });
+  const snapshot = {
+    type: "fronycanvas-board", version: 2, nodes: [{ id: "a", title: "a", body: "", props: [], image: earlier }],
+    containers: [], edges: [], decorations: [{ id: "pic", type: "image", fileId: decoration }],
+  };
+  await writeFile(join(history, "2026-12-15T09-00-00.000Z-0123456789ab.json"), JSON.stringify(snapshot));
+  // The live board no longer shows either image; the snapshot keeps both.
   assert.deepEqual(await unused(dir, []), [orphan]);
 }));
 

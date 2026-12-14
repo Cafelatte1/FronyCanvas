@@ -6,6 +6,7 @@ import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/p
 import { dirname, join } from "node:path";
 import sharp from "sharp";
 import { IMAGE_META_SCHEMA, mergeImageInput, validateImageInput } from "../shared/image-meta.mjs";
+import { snapshotRefs } from "./board-history.mjs";
 import { sidecarRefs } from "./image-sets.mjs";
 
 export const maxUploadBytes = 32 * 1024 * 1024;
@@ -229,9 +230,10 @@ export async function list(projectDir) {
 
 // Ids of stored files that none of the given (parsed v2) boards refers to, oldest first: node `image`
 // and decoration `fileId`, plus every file in the project's image candidate sidecars (FCV-024),
-// which outlive their node. Deletes nothing.
+// which outlive their node, and in its canvases' edit history (FCV-025). Deletes nothing.
 export async function unused(projectDir, boards) {
   const used = await sidecarRefs(projectDir);
+  for (const id of await snapshotRefs(projectDir)) used.add(id);
   for (const board of boards) {
     for (const node of board.nodes ?? []) if (node.image !== undefined) used.add(node.image);
     for (const decoration of board.decorations ?? []) if (decoration.fileId !== undefined) used.add(decoration.fileId);

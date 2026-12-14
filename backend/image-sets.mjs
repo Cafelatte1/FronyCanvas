@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { emptySet, isNodeId, setFiles, validateImageSet } from "../shared/image-set.mjs";
+import { emit } from "./events.mjs";
 
 const json = (value) => JSON.stringify(value, null, 2) + "\n";
 
@@ -43,6 +44,7 @@ const queues = new Map();
 
 // Runs `action(set)` alone for this sidecar: it reads the current set, may await other work and returns
 // the next set (or the same one to write nothing). Resolves to the set that is stored afterwards.
+// A write tells the canvas's open streams with an `images` event (FCV-025).
 export async function updateSet(canvasDir, nodeId, action) {
   const path = sidecarPath(canvasDir, nodeId);
   const previous = queues.get(path) ?? Promise.resolve();
@@ -53,7 +55,10 @@ export async function updateSet(canvasDir, nodeId, action) {
   try {
     const current = await readSet(canvasDir, nodeId);
     const next = await action(current);
-    if (next !== current) await writeAtomic(path, json(validateImageSet(next)));
+    if (next !== current) {
+      await writeAtomic(path, json(validateImageSet(next)));
+      emit(canvasDir, "images", { node: nodeId });
+    }
     return next;
   } finally {
     if (queues.get(path) === turn) queues.delete(path);

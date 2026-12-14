@@ -267,6 +267,32 @@ body { margin: 0; }
 .settings-option { display: flex; align-items: center; gap: 9px; padding: 8px 0; cursor: pointer; }
 .workspace .settings-option input[type=radio] { margin: 0; accent-color: var(--accent); }
 
+/* 변경 이력 dialog (FCV-025) */
+.history-dialog { width: min(520px, 100%); max-height: min(640px, calc(100dvh - 40px)); display: flex; flex-direction: column; }
+.history-dialog:focus { outline: none; }
+.history-heading { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.history-canvas { min-width: 0; color: var(--muted); font-size: 14px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.history-note { margin: 8px 0 12px; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.history-problem { margin: 0 0 10px; font-size: 14px; }
+.history-list { list-style: none; margin: 0; padding: 0 2px 2px; overflow: auto; display: grid; gap: 8px; }
+.history-entry {
+  border: 1.5px solid var(--line); border-radius: 10px 13px 11px 12px; padding: 9px 12px; background: var(--panel);
+  display: grid; gap: 4px;
+}
+.history-entry.is-confirming { border-color: var(--accent); }
+.history-entry-line { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 30px; }
+.history-entry time { font-variant-numeric: tabular-nums; font-weight: 700; font-size: 14px; color: var(--ink); }
+.history-detail { color: var(--muted); font-size: 13px; }
+.history-entry .quiet { padding: 5px 10px; }
+.history-source {
+  flex: 0 0 auto; border-radius: 999px; padding: 2px 10px; font-size: 12px; font-weight: 700;
+  border: 1.5px solid var(--line); background: var(--card); color: var(--ink);
+}
+.history-source.source-mcp { background: var(--accent-tint); border-color: var(--accent); color: var(--ink); }
+.history-source.source-api { background: var(--notice); color: var(--ink); }
+.history-confirm { border-top: 1.5px dashed var(--line); margin-top: 4px; padding-top: 8px; }
+.history-confirm p { margin: 0 0 8px; font-size: 13px; color: var(--ink); }
+
 @media (max-width: 640px) {
   .app-header { padding: 6px 10px; gap: 6px 10px; }
   .brand-name { font-size: 21px; }

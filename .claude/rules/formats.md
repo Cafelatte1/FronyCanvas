@@ -24,6 +24,11 @@ paths:
   - "frontend/src/image-curation.jsx"
   - "backend/project-archive.mjs"
   - "test/project-archive.test.mjs"
+  - "backend/board-history.mjs"
+  - "backend/events.mjs"
+  - "frontend/src/live-board.js"
+  - "frontend/src/history-dialog.jsx"
+  - "test/board-history.test.mjs"
 ---
 # Board, backup and clipboard formats
 - `validateBoard` in `shared/board.mjs` is the one gate for saves, canvas imports, backup restores and clipboard pastes: it accepts v1 (migrated through `migrateBoard`) or v2 and always returns v2 with `type: "fronycanvas-board"` (FCV-017).
@@ -40,3 +45,5 @@ paths:
 - Stored boards reference images by file-store id (sha256 of the uploaded bytes) with `files: {}`; only portable forms (clipboard, JSON export, legacy JSON backup) carry inline `files`, which the server externalizes after `validateBoard` on every write path (FCV-023).
 - Image metadata follows `shared/image-meta.mjs` (schema 1): known `generation` fields are typed and an unknown key is refused toward `extra`; add a field by raising the schema, never by loosening the check (FCV-023).
 - A node's image candidates live in `canvases/<c>/images/<nodeId>.json` (Retrieval ≤20 with ≤2 picks, Refine ≤5 per pick) and change only through the `shared/image-set.mjs` ops inside the server's per-file queue, so outside tools and the browser never overwrite each other; the chosen final stays `node.image` in `board.json` (FCV-024).
+- Every write to an existing canvas's `board.json` goes through `writeBoard` in `backend/index.mjs` (If-Match, `validateBoard`, externalize, snapshot, atomic write, `board` event) with its source from `X-FronyCanvas-Source` (`browser`, `mcp`, else `api`); only canvas creation and project import write a new `board.json` directly (FCV-025).
+- Edit history lives in `canvases/<c>/history/` (snapshots of `board.json` byte for byte and `index.json`, ≤100, kept on the first write, after 10 minutes, on a change of source and before a restore) on this machine only: zip backups leave it out, and the archive allow-list does not change for it (FCV-025).

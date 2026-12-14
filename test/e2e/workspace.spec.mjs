@@ -100,23 +100,28 @@ test("a stale tab keeps its own edits without replacing the original", async ({ 
   const created = await request.post("/api/projects", { data: { name } });
   const project = await created.json();
   const base = `/api/projects/${project.id}`;
-  const boardResponse = await request.post(base + "/canvases", { data: { name: "Shared canvas" } });
+  const board = boardV2({ nodes: [node("seed", "seed")], layout: { seed: { x: 320, y: 260 } } });
+  const boardResponse = await request.post(base + "/canvases", { data: { name: "Shared canvas", board } });
   const canvas = await boardResponse.json();
   const canvasPath = base + "/canvases/" + canvas.id;
   const other = await context.newPage();
   await open(page, name, canvas.name);
   await open(other, name, canvas.name);
 
+  // The second tab is mid-edit, so the first tab's save does not reload it (FCV-025): it stays stale.
+  await other.locator('[data-item-id="seed"]').dblclick();
+  const title = other.getByRole("textbox", { name: "노드 제목" });
+  await expect(title).toBeFocused();
   await addNode(page, "first tab", 100);
   await expect.poll(async () => (await (await request.get(canvasPath)).json()).nodes.some(i => i.title === "first tab")).toBe(true);
-  await addNode(other, "second tab", 260);
-  await expect(other.getByText(/다른 탭에서 먼저 저장/)).toBeVisible();
+  await title.fill("second tab");
+  await expect(other.getByText(/다른 곳\(다른 탭이나 AI\)에서 먼저 저장/)).toBeVisible();
   await button(other, "복구본으로 저장").click();
   await expect(other.getByRole("heading", { name: "Shared canvas (복구본)" })).toBeVisible();
   const copy = (await (await request.get(base)).json()).canvases.find(c => c.name.includes("복구본"));
   expect(copy.id).not.toBe(canvas.id);
   const getTitles = async (path) => (await (await request.get(path)).json()).nodes.map(i => i.title);
-  expect(await getTitles(canvasPath)).toEqual(["first tab"]);
+  expect(await getTitles(canvasPath)).toEqual(["seed", "first tab"]);
   expect(await getTitles(base + "/canvases/" + copy.id)).toEqual(["second tab"]);
 });
 
@@ -1136,6 +1141,45 @@ for (const theme of ["light", "dark"]) {
     ]);
     info.annotations.push({ type: "image view contrast", description: JSON.stringify({ ...before, ...after }) });
     for (const [label, ratio] of Object.entries({ ...before, ...after })) expect(ratio, label).toBeGreaterThanOrEqual(4.5);
+
+    // 변경 이력 (FCV-025): an entry per source, and the in-app confirm of a restore.
+    await view.locator(".curation-close").click();
+    await expect(view).toHaveCount(0);
+    await savedPill(page);
+    const lookPath = `/api/projects/${project.id}/canvases/${look.id}`;
+    for (const source of ["mcp", "api", "browser"]) {
+      const stored = await request.get(lookPath);
+      const document = await stored.json();
+      const response = await request.put(lookPath, {
+        data: { ...document, nodes: document.nodes.map((item) => item.id === "end" ? { ...item, body: `${source} 메모` } : item) },
+        headers: { "If-Match": stored.headers().etag, "X-FronyCanvas-Source": source },
+      });
+      expect(response.status()).toBe(204);
+    }
+    await expect(page.getByText("browser 메모")).toBeVisible();
+    await button(page, "Look 메뉴").click();
+    await page.getByRole("menuitem", { name: "변경 이력" }).click();
+    const historyView = page.getByRole("dialog", { name: "변경 이력" });
+    await expect(historyView.locator(".history-source")).toHaveText(["API", "AI", "브라우저", "출처 모름"]);
+    await historyView.getByRole("button", { name: "이 버전으로 되돌리기" }).first().click();
+    const history = await contrastOf(page, [
+      ["history title", "#history-title"],
+      ["history canvas name", ".history-canvas"],
+      ["history close", ".history-dialog header .quiet"],
+      ["history note", ".history-note"],
+      ["history time", ".history-entry time"],
+      ["history detail", ".history-detail"],
+      ["history source browser", ".history-source.source-browser"],
+      ["history source ai", ".history-source.source-mcp"],
+      ["history source api", ".history-source.source-api"],
+      ["history source unknown", ".history-source.source-unknown"],
+      ["history restore", ".history-entry .history-entry-line .quiet"],
+      ["history confirm text", ".history-confirm p"],
+      ["history confirm button", ".history-confirm .primary"],
+      ["history cancel", ".history-confirm .quiet"],
+    ]);
+    info.annotations.push({ type: "history contrast", description: JSON.stringify(history) });
+    for (const [label, ratio] of Object.entries(history)) expect(ratio, label).toBeGreaterThanOrEqual(4.5);
   });
 }
 
@@ -1551,7 +1595,7 @@ test("a canvas is added with ＋ and Enter, renamed and trashed from its ⋯ men
 
   await button(sidebar, "첫 장 메뉴").click();
   const menu = page.getByRole("menu", { name: "첫 장 메뉴" });
-  await expect(menu.getByRole("menuitem")).toHaveText(["이름 변경", "휴지통으로 이동"]);
+  await expect(menu.getByRole("menuitem")).toHaveText(["이름 변경", "변경 이력", "휴지통으로 이동"]);
   await menu.getByRole("menuitem", { name: "이름 변경" }).click();
   await expect(page.getByLabel("캔버스 이름 변경")).toBeFocused();
   // Esc cancels the row rename without saving.
@@ -1722,4 +1766,173 @@ test("a node's final image shows in the panel and its 흐름 row, and 이미지 
   await expect(panel.getByRole("img", { name: "최종 이미지" })).toHaveAttribute("src", new RegExp(`/files/${sha256(png)}/thumb$`));
   await button(panel, "이미지 고르기").click();
   await expect(page.getByRole("dialog", { name: "이미지 고르기" })).toBeVisible();
+});
+
+// Live reload and edit history (FCV-025).
+async function liveCanvas(request, name, nodes) {
+  const project = await (await request.post("/api/projects", { data: { name } })).json();
+  const layout = Object.fromEntries(nodes.map((item, index) => [item.id, { x: 60 + index * 300, y: 80 }]));
+  const canvas = await (await request.post(`/api/projects/${project.id}/canvases`, {
+    data: { name: "Board", board: boardV2({ nodes, layout }) },
+  })).json();
+  const path = `/api/projects/${project.id}/canvases/${canvas.id}`;
+  // An outside writer (AI through MCP): reads the stored board, changes it and writes it back with If-Match.
+  const write = async (change, source = "mcp") => {
+    const stored = await request.get(path);
+    const response = await request.put(path, {
+      data: change(await stored.json()), headers: { "If-Match": stored.headers().etag, "X-FronyCanvas-Source": source },
+    });
+    expect(response.status()).toBe(204);
+    return response.headers().etag;
+  };
+  return { project, canvas, path, write };
+}
+
+const viewportOf = (page) => page.locator(".react-flow__viewport").evaluate((element) => getComputedStyle(element).transform);
+
+async function panBy(page, dx, dy) {
+  const surface = await page.locator(".board-surface").boundingBox();
+  // Above and left of the nodes `liveCanvas` places, clear of the status pill and zoom panel.
+  const at = { x: surface.x + 30, y: surface.y + 30 };
+  await page.mouse.move(at.x, at.y);
+  await page.mouse.down();
+  await page.mouse.move(at.x + dx, at.y + dy, { steps: 8 });
+  await page.mouse.up();
+}
+
+test("a pan alone saves nothing, so the stored revision stays", async ({ page, request }, info) => {
+  const name = `Pan ${info.project.name}`;
+  const { path } = await liveCanvas(request, name, [node("a", "한 장면")]);
+  await open(page, name, "Board");
+  const before = (await request.get(path)).headers().etag;
+  const puts = [];
+  page.on("request", (sent) => { if (sent.method() === "PUT") puts.push(sent.url()); });
+  const start = await viewportOf(page);
+  await panBy(page, 80, -40);
+  await expect.poll(() => viewportOf(page)).not.toBe(start);
+  await page.waitForTimeout(900);
+  expect(puts).toEqual([]);
+  expect((await request.get(path)).headers().etag).toBe(before);
+  await savedPill(page);
+});
+
+test("own edits keep their undo history: the tab does not reload its own save", async ({ page, request }, info) => {
+  const name = `Own edits ${info.project.name}`;
+  const { path } = await liveCanvas(request, name, [node("a", "한 장면")]);
+  await open(page, name, "Board");
+  await addNode(page, "내가 만든 노드", 420);
+  await expect.poll(async () => (await (await request.get(path)).json()).nodes.length).toBe(2);
+  await savedPill(page);
+  await page.waitForTimeout(800);
+  await expect(tool(page, "실행 취소")).toBeEnabled();
+  await expect(page.locator(".board-status > span")).toHaveText("저장됨");
+});
+
+test("an outside write shows up in an idle tab without a page reload, keeping its viewport", async ({ page, request }, info) => {
+  const name = `Outside idle ${info.project.name}`;
+  const { write } = await liveCanvas(request, name, [node("a", "한 장면")]);
+  await open(page, name, "Board");
+  await addNode(page, "브라우저 노드", 420);
+  await savedPill(page);
+  await expect(tool(page, "실행 취소")).toBeEnabled();
+  await panBy(page, 60, 30);
+  const view = await viewportOf(page);
+  await page.evaluate(() => { window.__samePage = true; });
+
+  await write((board) => ({ ...board, nodes: [...board.nodes, node("ai", "AI가 쓴 노드")], layout: { ...board.layout, ai: { x: 60, y: 420 } } }));
+  await expect(page.locator('[data-item-id="ai"]')).toContainText("AI가 쓴 노드");
+  await expect(page.locator(".board-status > span")).toHaveText("다른 곳에서 바뀐 내용을 불러왔어요");
+  await expect(tool(page, "실행 취소")).toBeDisabled();
+  expect(await viewportOf(page)).toBe(view);
+  expect(await page.evaluate(() => window.__samePage)).toBe(true);
+  await expect(page.locator('[data-item-id]')).toHaveCount(3);
+});
+
+test("an outside write while typing leaves the typed text, and the next save meets the conflict flow", async ({ page, request }, info) => {
+  const name = `Outside typing ${info.project.name}`;
+  const { path, write } = await liveCanvas(request, name, [node("a", "한 장면")]);
+  await open(page, name, "Board");
+  await page.locator('[data-item-id="a"]').dblclick();
+  const body = page.getByRole("textbox", { name: "노드 설명 (Markdown)" });
+  await body.click();
+  await body.pressSequentially("타이핑 중");
+  await savedPill(page);
+  await expect.poll(async () => (await (await request.get(path)).json()).nodes[0].body).toBe("타이핑 중");
+
+  await write((board) => ({ ...board, nodes: [...board.nodes, node("ai", "AI가 쓴 노드")] }));
+  await page.waitForTimeout(800);
+  await expect(page.locator('[data-item-id="ai"]')).toHaveCount(0);
+  await expect(body).toHaveValue("타이핑 중");
+  await body.pressSequentially(" 계속");
+  await expect(page.getByText("다른 곳(다른 탭이나 AI)에서 먼저 저장했어요. 내 편집 내용을 복구본으로 저장할 수 있어요.")).toBeVisible();
+  await expect(body).toHaveValue("타이핑 중 계속");
+  await expect(button(page, "복구본으로 저장")).toBeVisible();
+});
+
+test("변경 이력 lists the version before an outside write and restores it", async ({ page, request }, info) => {
+  const name = `History ${info.project.name}`;
+  const { write } = await liveCanvas(request, name, [node("a", "원래 제목")]);
+  await open(page, name, "Board");
+  await addNode(page, "브라우저 노드", 420);
+  await savedPill(page);
+  await write((board) => ({ ...board, nodes: board.nodes.map((item) => item.id === "a" ? { ...item, title: "AI가 바꾼 제목" } : item) }));
+  await expect(page.locator('[data-item-id="a"]')).toContainText("AI가 바꾼 제목");
+
+  await button(page, "Board 메뉴").click();
+  await page.getByRole("menuitem", { name: "변경 이력" }).click();
+  const dialog = page.getByRole("dialog", { name: "변경 이력" });
+  const entries = dialog.getByRole("listitem");
+  // Newest first: the board just before the AI write (made in this browser), then the canvas as created.
+  await expect(entries).toHaveCount(2);
+  await expect(entries.first()).toContainText("브라우저");
+  await expect(entries.first()).toContainText("노드 2개");
+  await expect(entries.last()).toContainText("노드 1개");
+  await entries.first().getByRole("button", { name: "이 버전으로 되돌리기" }).click();
+  await expect(entries.first().getByText("이 버전으로 되돌릴까요?")).toBeVisible();
+  await expect(entries.first().getByRole("button", { name: "되돌리기", exact: true })).toBeFocused();
+  await entries.first().getByRole("button", { name: "되돌리기", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator('[data-item-id="a"]')).toContainText("원래 제목");
+  await expect(page.locator(".scene-title", { hasText: "브라우저 노드" })).toBeVisible();
+
+  // The restore kept the AI's version, so it can be undone in turn.
+  await button(page, "Board 메뉴").click();
+  await page.getByRole("menuitem", { name: "변경 이력" }).click();
+  await expect(entries).toHaveCount(3);
+  await expect(entries.first()).toContainText("AI");
+  await button(dialog, "변경 이력 닫기").click();
+});
+
+test("with 이미지 고르기 open, a Retrieval image added through the API appears without a reload", async ({ page, request }, info) => {
+  const name = `Live candidates ${info.project.name}`;
+  const { project, canvas } = await liveCanvas(request, name, [node("a", "산장")]);
+  await open(page, name, "Board");
+  await page.locator('[data-item-id="a"]').click({ button: "right" });
+  await page.getByRole("menuitem", { name: "이미지 고르기" }).click();
+  const view = page.getByRole("dialog", { name: "이미지 고르기" });
+  await expect(view).toBeVisible();
+  await expect(view.locator(".curation-tile")).toHaveCount(0);
+  await page.evaluate(() => { window.__samePage = true; });
+
+  const set = `/api/projects/${project.id}/canvases/${canvas.id}/images/a`;
+  expect((await request.post(`${set}/retrieval`, { data: await candidateUpload(90, 60) })).status()).toBe(200);
+  await expect(view.getByRole("button", { name: "R-01 보기" })).toBeVisible();
+  expect((await request.post(`${set}/retrieval`, { data: await candidateUpload(60, 90) })).status()).toBe(200);
+  await expect(view.locator(".curation-tile")).toHaveCount(2);
+  expect(await page.evaluate(() => window.__samePage)).toBe(true);
+  await view.locator(".curation-close").click();
+  await expect(page.locator('[data-item-id="a"] .scene-image-status')).toHaveText("Retrieval 2/20 · 찜 0 · Refine 0");
+});
+
+test("a write made while the event stream was down shows up once it reconnects", async ({ page, request }, info) => {
+  const name = `Reconnect ${info.project.name}`;
+  const { write } = await liveCanvas(request, name, [node("a", "한 장면")]);
+  await page.route("**/events", (route) => route.abort());
+  await open(page, name, "Board");
+  await write((board) => ({ ...board, nodes: [...board.nodes, node("ai", "끊긴 동안 쓴 노드")] }));
+  await page.waitForTimeout(500);
+  await expect(page.locator('[data-item-id="ai"]')).toHaveCount(0);
+  // EventSource retries on its own; the first successful connection checks the stored revision.
+  await page.unroute("**/events");
+  await expect(page.locator('[data-item-id="ai"]')).toContainText("끊긴 동안 쓴 노드", { timeout: 15_000 });
 });

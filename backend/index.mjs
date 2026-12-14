@@ -3,6 +3,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { access, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { emptyBoard, validateBoard } from "../shared/board.mjs";
+import { isSnapshotId, listHistory, readSnapshot, recordWrite, sourceOf } from "./board-history.mjs";
+import { emit, endAll, subscribe } from "./events.mjs";
 import { externalize } from "./externalize.mjs";
 import { fileId, has as hasFile, isFileId, meta as fileMeta, patchMeta, put, read as readFileBytes } from "./file-store.mjs";
 import { readSet, updateSet } from "./image-sets.mjs";
@@ -169,6 +171,32 @@ async function boardDocument(path) {
     if (error.code !== "ENOENT") throw error;
     return readFile(join(path, "drawing.excalidraw"), "utf8");
   }
+}
+
+// The one write path for an existing canvas's board.json (FCV-025): under the project lock it checks
+// `ifMatch` when given, validates and externalizes, keeps the previous board in the edit history when
+// the policy (or `force`) says so, writes atomically and tells the canvas's open streams. PUT, restore
+// and any later writer (MCP) go through it. Returns { etag, files }.
+async function writeBoard(projectId, canvasId, document, { source, ifMatch, force = false }) {
+  const board = validateBoard(document);
+  return withProjectLock(projectId, async () => {
+    const { path } = await canvasMetadata(projectId, canvasId);
+    const current = await boardDocument(path);
+    if (ifMatch !== undefined && ifMatch !== revision(current)) fail(412, "다른 곳에서 캔버스가 변경되었습니다.");
+    const { board: stored, files } = await externalize(folder(projects, projectId), board);
+    const updated = json(stored);
+    // Only a board.json is kept: a legacy drawing.excalidraw is not a board a restore could take.
+    const previous = await readFile(join(path, "board.json"), "utf8").catch((error) => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    });
+    await recordWrite(path, {
+      previous, next: updated, source, force, write: () => writeAtomic(join(path, "board.json"), updated),
+    });
+    const etag = revision(updated);
+    emit(path, "board", { etag, source });
+    return { etag, files };
+  });
 }
 
 function archiveValue(value) {
@@ -412,19 +440,57 @@ app.put("/api/projects/:projectId/canvases/:canvasId", async (req, res) => {
   const board = validateBoard(req.body);
   const match = req.get("If-Match");
   if (!match) fail(428, "캔버스를 다시 열고 저장해 주세요.");
-  const saved = await withProjectLock(req.params.projectId, async () => {
-    const { path } = await canvasMetadata(req.params.projectId, req.params.canvasId);
-    const current = await boardDocument(path);
-    if (match !== revision(current)) fail(412, "다른 탭에서 캔버스가 변경되었습니다.");
-    const { board: stored, files } = await externalize(folder(projects, req.params.projectId), board);
-    const updated = json(stored);
-    await writeAtomic(join(path, "board.json"), updated);
-    return { etag: revision(updated), files };
+  const saved = await writeBoard(req.params.projectId, req.params.canvasId, board, {
+    source: sourceOf(req.get("X-FronyCanvas-Source")), ifMatch: match,
   });
   res.set("ETag", saved.etag);
   // Inline images were stored: tell the client their ids, so it can drop the inline copies.
   if (Object.keys(saved.files).length) res.json({ files: saved.files });
   else res.sendStatus(204);
+});
+
+// Change events (FCV-025): `board` after every writeBoard, `images` after every candidate sidecar change.
+app.get("/api/projects/:projectId/canvases/:canvasId/events", async (req, res) => {
+  const { path } = await withProjectLock(req.params.projectId, () => canvasMetadata(req.params.projectId, req.params.canvasId));
+  subscribe(path, res);
+});
+
+// Edit history (FCV-025): earlier boards kept by writeBoard, newest first.
+const history = "/api/projects/:projectId/canvases/:canvasId/history";
+
+function snapshotNotFound() {
+  fail(404, "이 캔버스의 변경 이력에 없는 버전입니다. GET …/history로 목록을 다시 보세요.", "snapshot_not_found");
+}
+
+app.get(history, async (req, res) => {
+  const entries = await withProjectLock(req.params.projectId, async () => {
+    const { path } = await canvasMetadata(req.params.projectId, req.params.canvasId);
+    return listHistory(path);
+  });
+  res.json({ entries });
+});
+
+app.get(`${history}/:snapshotId`, async (req, res) => {
+  if (!isSnapshotId(req.params.snapshotId)) snapshotNotFound();
+  const text = await withProjectLock(req.params.projectId, async () => {
+    const { path } = await canvasMetadata(req.params.projectId, req.params.canvasId);
+    return readSnapshot(path, req.params.snapshotId);
+  });
+  if (text === null) snapshotNotFound();
+  res.type("json").send(text);
+});
+
+// Writes the snapshot back as the board, keeping the current one in the history first.
+app.post(`${history}/:snapshotId/restore`, async (req, res) => {
+  if (!isSnapshotId(req.params.snapshotId)) snapshotNotFound();
+  const text = await withProjectLock(req.params.projectId, async () => {
+    const { path } = await canvasMetadata(req.params.projectId, req.params.canvasId);
+    return readSnapshot(path, req.params.snapshotId);
+  });
+  if (text === null) snapshotNotFound();
+  const source = req.get("X-FronyCanvas-Source") === undefined ? "browser" : sourceOf(req.get("X-FronyCanvas-Source"));
+  const saved = await writeBoard(req.params.projectId, req.params.canvasId, JSON.parse(text), { source, force: true });
+  res.set("ETag", saved.etag).json({ etag: saved.etag });
 });
 
 // Image files (FCV-023): uploads from the browser and from outside tools such as curl.
@@ -604,6 +670,17 @@ app.use((error, _req, res, _next) => {
 });
 
 await mkdir(projects, { recursive: true });
-app.listen(port, host, function () {
+const server = app.listen(port, host, function () {
   console.log(`FronyCanvas is listening on ${host}:${this.address().port}`);
 });
+
+// Open event streams would keep the server up: end them and close, so `docker compose down`, the e2e
+// teardown and CI stop at once. A request still running gets a moment before the process exits anyway.
+for (const signal of ["SIGTERM", "SIGINT"]) {
+  process.once(signal, () => {
+    endAll();
+    server.close();
+    server.closeIdleConnections();
+    setTimeout(() => process.exit(0), 1000).unref();
+  });
+}

@@ -21,6 +21,7 @@ import { colorsFor } from "./palette.js";
 import { BoardInspector, StoryPreview, selectionHeading } from "./board-inspector.jsx";
 import { FlowOutline } from "./flow-outline.jsx";
 import { request, useCanvasSave } from "./storage.js";
+import { isIdleFor } from "./live-board.js";
 import { ImageCuration, imageStatus } from "./image-curation.jsx";
 import { CanvasItem, ContainerCard, NodeCard, isTextDecoration } from "./board-item.jsx";
 import "./board.css";
@@ -28,6 +29,7 @@ import "./board.css";
 const emptySelection = { items: [], links: [] };
 const defaultViewport = { x: 0, y: 0, zoom: 1 };
 const zoomKeys = ["Meta", "Control"];
+const reloadedNotice = "다른 곳에서 바뀐 내용을 불러왔어요";
 const decorationNames = { text: "텍스트", rect: "사각형", ellipse: "원", diamond: "마름모", image: "이미지", stroke: "펜선" };
 
 const nodeTypes = { node: NodeCard, container: ContainerCard, canvasItem: CanvasItem };
@@ -195,14 +197,29 @@ function ComponentMenu({ position, actions, close }) {
   );
 }
 
-function BoardWorkspace({ active, busy, path, projectPath, register, outlineTarget, toolbarTarget, colorMode, saveCopy }) {
+// `remote` holds the newest ETag the canvas's event stream reported (FCV-025); when this tab is idle and it
+// differs from the last saved revision, `reload` swaps in the stored board by remounting the editor.
+function BoardWorkspace({
+  active, busy, path, projectPath, register, outlineTarget, toolbarTarget, colorMode, saveCopy, remote, reload,
+}) {
   // A save that stored inline images answers with their ids; the editor then drops the inline copies.
   const stored = useRef(null);
-  const save = useCanvasSave(path, active.board, active.etag, useCallback((files) => stored.current?.(files), []));
+  const checkRemote = useRef(() => {});
+  const save = useCanvasSave(path, active.board, active.etag, useCallback((files) => stored.current?.(files), []),
+    useCallback(() => checkRemote.current(), []));
   const { board, current, edit, history, replace, canUndo, canRedo } = useBoardDocument(active.board, save.onChange);
   stored.current = (files) => replace((document) => withFileRefs(document, files));
   const flow = useReactFlow();
-  const [selection, setSelection] = useState(emptySelection);
+  // A reload keeps what was selected, where it still exists.
+  const [selection, setSelection] = useState(() => {
+    const kept = active.selection;
+    if (!kept) return emptySelection;
+    return {
+      items: kept.items.filter((id) => kindOf(active.board, id)),
+      links: kept.links.filter((id) => kindOf(active.board, id)),
+    };
+  });
+  const [notice, setNotice] = useState(active.reloaded ? reloadedNotice : "");
   const [editingId, setEditingId] = useState(null);
   const [live, setLive] = useState({});
   const [preview, setPreview] = useState(null);
@@ -211,6 +228,7 @@ function BoardWorkspace({ active, busy, path, projectPath, register, outlineTarg
   const [componentMenu, setComponentMenu] = useState(null);
   // Image candidates (FCV-024): the node whose view is open, and every node's set for the card line.
   const [curation, setCuration] = useState(null);
+  const [curationRefresh, setCurationRefresh] = useState(0);
   const [imageSets, setImageSets] = useState({});
   const closeComponentMenu = useCallback(() => setComponentMenu(null), []);
   const surface = useRef(null);
@@ -262,8 +280,51 @@ function BoardWorkspace({ active, busy, path, projectPath, register, outlineTarg
     }, { duration: 160 });
   }, [focusing, flow, current]);
 
+  // Live reload (FCV-025). The GET decides, not the event: an own save's event can arrive after a later
+  // save of ours, so the stored revision is compared again before anything is swapped.
+  const workspace = useRef(null);
+  const idleState = useRef({});
+  idleState.current = { editing: editingId !== null, curating: curation !== null };
+  const reloading = useRef(false);
+  const selectionRef = useRef(selection);
+  selectionRef.current = selection;
+  const idle = useCallback(() => isIdleFor(workspace.current, { saving: !save.isIdle(), ...idleState.current }), [save.isIdle]);
+  checkRemote.current = async () => {
+    const seen = remote.current;
+    if (reloading.current || !mounted.current || !seen || seen === save.currentRevision() || !idle()) return;
+    reloading.current = true;
+    try {
+      const { data, etag } = await request(path, "GET", undefined, { details: true });
+      if (!mounted.current) return;
+      if (remote.current === seen) remote.current = etag;
+      if (etag === save.currentRevision() || !idle()) return;
+      reload({ document: data, etag, viewport: flow.getViewport(), selection: selectionRef.current });
+    } catch {
+      // The next event, or this tab's own save and its 412, tries again.
+    } finally {
+      reloading.current = false;
+    }
+  };
+  const refreshImages = useRef(null);
+  refreshImages.current = ({ node }) => {
+    request(`${path}/images/${node}`).then(({ set }) => {
+      if (!mounted.current) return;
+      setImageSets((previous) => ({ ...previous, [node]: set }));
+    }).catch(() => {});
+    if (node === curation) setCurationRefresh((count) => count + 1);
+  };
+  useEffect(() => { void checkRemote.current(); }, [editingId, curation]);
+  useEffect(() => {
+    if (!notice) return undefined;
+    const timer = setTimeout(() => setNotice(""), 4000);
+    return () => clearTimeout(timer);
+  }, [notice]);
+  useEffect(() => { if (save.status !== "저장됨") setNotice(""); }, [save.status]);
+
   useLayoutEffect(() => {
-    register({ flush: save.flush, focus });
+    register({
+      flush: save.flush, focus, check: () => checkRemote.current(), images: (event) => refreshImages.current(event),
+    });
     return () => register(null);
   }, [register, save.flush, focus]);
   useEffect(() => {
@@ -737,7 +798,8 @@ function BoardWorkspace({ active, busy, path, projectPath, register, outlineTarg
   });
 
   return (
-    <div className="board-workspace" inert={busy ? "" : undefined}>
+    <div className="board-workspace" inert={busy ? "" : undefined} ref={workspace}
+      onBlur={() => setTimeout(() => { void checkRemote.current(); })}>
       <input ref={fileInput} className="board-image-input" type="file" hidden
         accept="image/png,image/jpeg,image/webp,image/gif"
         onChange={(event) => {
@@ -810,11 +872,12 @@ function BoardWorkspace({ active, busy, path, projectPath, register, outlineTarg
           }}
           onPaneClick={() => { setSelection(emptySelection); finishEditing(); setExportMenu(false); }}
           defaultViewport={board.viewport ?? defaultViewport}
-          fitView={Boolean(active.fit) || window.matchMedia("(max-width: 640px)").matches}
+          fitView={!active.reloaded && (Boolean(active.fit) || window.matchMedia("(max-width: 640px)").matches)}
           fitViewOptions={{ padding: 0.16, maxZoom: 1 }}
           onMoveEnd={(event, viewport) => {
+            // A pan or zoom is no revision (FCV-025): the viewport rides along with the next content save.
             if (!event) return;
-            edit((document) => ({ ...document, viewport }), false);
+            replace((document) => ({ ...document, viewport }));
           }}
           minZoom={0.1} maxZoom={4}
           panOnDrag={[0, 1, 2]}
@@ -839,7 +902,7 @@ function BoardWorkspace({ active, busy, path, projectPath, register, outlineTarg
 
         {componentMenu && <ComponentMenu position={componentMenu} close={closeComponentMenu} actions={menuActions} />}
         <div className={`board-status${save.error ? " is-failed" : save.status === "저장됨" ? "" : " is-busy"}`} role="status">
-          <span className={save.error ? "error-text" : ""}>{save.error || save.status}</span>
+          <span className={save.error ? "error-text" : ""}>{save.error || notice || save.status}</span>
           {save.conflict ? (
             <>
               <button className="quiet" onClick={() => saveCopy(current.current)}>복구본으로 저장</button>
@@ -893,7 +956,7 @@ function BoardWorkspace({ active, busy, path, projectPath, register, outlineTarg
       {curation && board.nodes.some((node) => node.id === curation) && (() => {
         const node = board.nodes.find((item) => item.id === curation);
         return (
-          <ImageCuration path={path} projectPath={projectPath} node={node}
+          <ImageCuration path={path} projectPath={projectPath} node={node} refresh={curationRefresh}
             finalSrc={imageSrc(board, projectPath, node.image)}
             choose={(id) => edit((document) => withUsedFiles(updateElement(document, node.id, { image: id })))}
             onSet={(set) => setImageSets((previous) => ({ ...previous, [node.id]: set }))}
