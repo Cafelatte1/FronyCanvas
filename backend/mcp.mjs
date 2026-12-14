@@ -1,0 +1,604 @@
+// The MCP server (FCV-021): a second listener in the backend process, so claude.ai can read and edit
+// boards. It shares the project lock, the sidecar queues and the event registry with the API, and never
+// mounts /api. Stateless streamable HTTP: a new server and transport per POST, no session ids. Every
+// request on /mcp carries a bearer that FronyAuth must call active (backend/mcp-auth.mjs).
+import express from "express";
+import { join } from "node:path";
+import { Server } from "@modelcontextprotocol/sdk/server/index.js";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { readdir } from "node:fs/promises";
+import { emptyBoard } from "../shared/board.mjs";
+import { updateContent } from "../shared/board-graph.js";
+import {
+  finalCandidates, isNodeId, locate, retrievalCode, setFiles, setPicked, summary,
+} from "../shared/image-set.mjs";
+import { isSnapshotId, listHistory, readSnapshot } from "./board-history.mjs";
+import { isFileId, meta as fileMeta, read as readFileBytes } from "./file-store.mjs";
+import { readSet, updateSet } from "./image-sets.mjs";
+import { AuthUnavailable, createVerifier } from "./mcp-auth.mjs";
+import { applyChanges, counts, readView } from "./mcp-edit.mjs";
+
+export const instructions = "FronyCanvas is the owner's story-planning canvas: projects hold canvases of nodes " +
+  "(title, Markdown body, image), containers that order nodes, and edges between them, each with a type and " +
+  "key-value properties. Ids come from list_projects and read_canvas, never from the person. Every edit carries " +
+  "the revision you read and is refused if the canvas changed since. Call help first.";
+
+const descriptionLimit = 20_000;
+
+// ---------------------------------------------------------------------------------------------------
+// Errors: every failed call answers { code, message, retryable, next_tool } as JSON text with isError.
+
+const statusCodes = { 400: "bad_request", 404: "not_found", 409: "conflict", 412: "stale_revision", 413: "too_large" };
+// code -> [retryable, next tool, English message]; a null message keeps the error's own (built in English here).
+const errorTable = {
+  stale_revision: [true, "read_canvas", "The canvas changed since you read it. Call read_canvas for the new revision, redo the change on what it shows, then call again."],
+  not_found: [false, "list_projects", "There is no such project or canvas. Call list_projects for the current ids."],
+  conflict: [false, "list_projects", "This project or canvas is in the trash; it can only be restored in the FronyCanvas app. Pick another one from list_projects."],
+  invalid_board: [false, "list_canvas_versions", "This canvas's stored board is damaged and cannot be read. An earlier version may be restored with restore_canvas_version."],
+  legacy_canvas: [false, "list_projects", "This canvas is still an old Excalidraw drawing without a board; it becomes readable once it has been opened and saved in the FronyCanvas app. Pick another canvas from list_projects."],
+  node_not_found: [false, "read_canvas", "There is no such node on the stored canvas. Call read_canvas for its node ids."],
+  snapshot_not_found: [false, "list_canvas_versions", "This canvas has no such version. Call list_canvas_versions for the version ids."],
+  file_not_found: [false, "list_image_candidates", "This project has no such image file. Take file ids from list_image_candidates or read_canvas."],
+  unknown_file: [false, "list_image_candidates", "That file is not one of this node's image candidates. Call list_image_candidates for the node's files."],
+  picks_full: [false, "pick_image_candidate", "Two candidates are already picked. Unpick one with pick_image_candidate (picked: false) first, then pick this one."],
+  has_refines: [false, "list_image_candidates", "This pick has Refine images, so it cannot be unpicked; Refine images are removed in the FronyCanvas app. Call list_image_candidates to see them."],
+  not_picked: [false, "list_image_candidates", "Only a picked Retrieval image can have Refine images."],
+  refine_full: [false, "list_image_candidates", "This pick already has the most Refine images it can hold."],
+  retrieval_full: [false, "list_image_candidates", "This node already has the most Retrieval candidates it can hold."],
+  duplicate: [false, "list_image_candidates", "That image is already a candidate of this node."],
+  invalid_set: [false, "list_image_candidates", "The node's stored candidate list is damaged and was not changed."],
+  invalid_request: [false, "help", "The request was not valid for this tool."],
+  invalid_change: [false, "read_canvas", null],
+  invalid_arguments: [false, "help", null],
+  unknown_tool: [false, "help", null],
+  bad_request: [false, "read_canvas", "The change was refused because the canvas would not be valid (a text may be too long). Call read_canvas and try a smaller change."],
+  too_large: [false, "read_canvas", "The canvas would be larger than a canvas may be."],
+};
+
+// Maps any thrown error (or a known code) to the error object a tool answers with.
+export function toolError(error, tool) {
+  let code = typeof error?.code === "string" && /^[a-z][a-z_]*$/.test(error.code) ? error.code : undefined;
+  if (error?.code === "ENOENT") code = "not_found";
+  code ??= statusCodes[error?.status];
+  if (!code || !errorTable[code]) {
+    if (code) return { code, message: "The server refused the request.", retryable: false, next_tool: "help" };
+    console.error(error);
+    return { code: "internal", message: "The server could not read or write its files. Try the same call again.", retryable: true, next_tool: tool ?? "help" };
+  }
+  const [retryable, next, message] = errorTable[code];
+  return { code, message: message ?? String(error.message), retryable, next_tool: next };
+}
+
+const text = (value) => ({ content: [{ type: "text", text: JSON.stringify(value) }] });
+const errorResult = (error, tool) => ({ ...text(toolError(error, tool)), isError: true });
+const failWith = (code, message) => { throw Object.assign(new Error(message ?? code), { code }); };
+
+// ---------------------------------------------------------------------------------------------------
+// Argument checks: the subset of JSON Schema the tool schemas below use. The first problem names its path.
+
+const typeOf = (value) => value === null ? "null" : Array.isArray(value) ? "array"
+  : Number.isInteger(value) ? "integer" : typeof value;
+
+export function schemaError(schema, value, path = "") {
+  const types = [schema.type].flat();
+  const actual = typeOf(value);
+  if (schema.type && !types.includes(actual) && !(actual === "integer" && types.includes("number"))) {
+    return `${path || "arguments"} must be ${types.join(" or ")}`;
+  }
+  if (actual === "string") {
+    if (schema.minLength !== undefined && value.length < schema.minLength) return `${path} must not be empty`;
+    if (schema.maxLength !== undefined && value.length > schema.maxLength) return `${path} has more than ${schema.maxLength} characters`;
+    if (schema.pattern && !new RegExp(schema.pattern).test(value)) return `${path} is not in the right form (${schema.pattern})`;
+  }
+  if (actual === "integer" && schema.minimum !== undefined && value < schema.minimum) return `${path} must be at least ${schema.minimum}`;
+  if (actual === "array") {
+    if (schema.maxItems !== undefined && value.length > schema.maxItems) return `${path} has more than ${schema.maxItems} items`;
+    for (const [index, item] of value.entries()) {
+      const problem = schemaError(schema.items, item, `${path}[${index}]`);
+      if (problem) return problem;
+    }
+  }
+  if (actual === "object") {
+    for (const key of schema.required ?? []) if (value[key] === undefined) return `${path ? path + "." : ""}${key} is required`;
+    for (const [key, item] of Object.entries(value)) {
+      const field = `${path ? path + "." : ""}${key}`;
+      if (!schema.properties?.[key]) {
+        if (schema.additionalProperties === false) return `${field} is not a known argument`;
+        continue;
+      }
+      const problem = schemaError(schema.properties[key], item, field);
+      if (problem) return problem;
+    }
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Tool schemas.
+
+const object = (properties, required = []) => ({ type: "object", properties, required, additionalProperties: false });
+const string = (description, extra = {}) => ({ type: "string", minLength: 1, maxLength: 200, description, ...extra });
+const list = (items, description) => ({ type: "array", items, maxItems: 10_000, ...(description && { description }) });
+const projectId = string("Project id from list_projects.");
+const canvasId = string("Canvas id from list_projects or read_project.");
+const nodeId = string("Node id from read_canvas.");
+const revisionArg = string("The revision read_canvas (or the last edit) returned for this canvas.");
+const fileArg = string("Image file id (64 hex characters) from list_image_candidates or read_canvas.", { pattern: "^[0-9a-f]{64}$", maxLength: 64 });
+const ref = { type: "string", minLength: 1, maxLength: 200, description: "Your own name for the new element; later changes in this call may use it in place of an id." };
+const elementRef = (what) => string(`${what}: an id from read_canvas, or a ref given earlier in this call.`);
+const typeArg = { type: "string", maxLength: 60, description: "Free-form kind, such as 장면 or 인물; an empty string clears it." };
+const props = {
+  type: "array", maxItems: 200,
+  description: "Key-value properties. The list replaces the element's old one; keys are trimmed and must be unique.",
+  items: object({ key: { type: "string", maxLength: 120 }, value: { type: "string", maxLength: 10_000 } }, ["key", "value"]),
+};
+const title = (max) => ({ type: "string", maxLength: max });
+
+const changesSchema = object({
+  add_nodes: list(object({ ref, title: title(500), type: typeArg, body: { type: "string", maxLength: 500_000, description: "Markdown." }, props }, ["title"]), "1. New nodes."),
+  update_nodes: list(object({ id: elementRef("Node"), title: title(500), type: typeArg, body: { type: "string", maxLength: 500_000 }, props }, ["id"]), "2. Changed fields of nodes; leave a field out to keep it."),
+  add_containers: list(object({
+    ref, title: title(500), type: typeArg, props,
+    children: list(elementRef("Node"), "Nodes to hold, in order. A node sits in one container at most; it moves here."),
+  }, ["title"]), "3. New containers."),
+  update_containers: list(object({ id: elementRef("Container"), title: title(500), type: typeArg, props }, ["id"]), "4. Changed fields of containers."),
+  place_nodes: list(object({
+    node: elementRef("Node"), container: elementRef("Container"),
+    index: { type: "integer", minimum: 0, description: "Position among the container's nodes, from 0; the end when left out." },
+  }, ["node", "container"]), "5. Move nodes into a container (out of any other)."),
+  release_nodes: list(elementRef("Node"), "6. Take nodes out of their container."),
+  add_edges: list(object({
+    ref, from: elementRef("Node or container"), to: elementRef("Node or container"), title: title(5000), type: typeArg, props,
+    directed: { type: "boolean", description: "true (default): a story choice followed in playback. false: a relation only." },
+  }, ["from", "to"]), "7. New edges."),
+  update_edges: list(object({ id: elementRef("Edge"), title: title(5000), type: typeArg, props, directed: { type: "boolean" } }, ["id"]), "8. Changed fields of edges."),
+  remove: list(elementRef("Node, container or edge"), "9. Elements to delete; a node's or container's edges go with it."),
+  start: { type: ["string", "null"], maxLength: 200, description: "10. The node the story starts at (id or ref), or null for none." },
+  ends: { ...object({ add: list(elementRef("Node")), remove: list(elementRef("Node")) }), description: "11. Nodes to mark or unmark as story endings." },
+});
+
+const guide = `# FronyCanvas guide
+
+FronyCanvas is the owner's story-planning canvas. Everything belongs to one person; there are no accounts.
+
+## What it holds
+- **Projects** hold a Markdown description and **canvases**.
+- A canvas holds **nodes** (a title, a Markdown body, an optional image), **containers** (an ordered list of nodes; a node sits in at most one) and **edges** between nodes or containers.
+- Nodes, containers and edges each have an optional free-form \`type\` (장면, 인물, 복선, ...) and \`props\`, a list of \`{ key, value }\`.
+- A canvas has a \`start\` node and \`ends\` nodes. Playback follows **directed** edges and container order; an undirected edge (\`directed: false\`) is a relation, not a choice.
+- Positions and styling exist only in the app. You never send coordinates: new elements are placed when the canvas is opened, and an open tab reloads by itself after your edit.
+
+## Tools
+- \`list_projects\`: every project and canvas with ids and counts. Start here; never ask the person for an id. A canvas marked \`legacy\` (an old drawing not yet opened in the app) or \`damaged\` has no counts and cannot be read here.
+- \`read_project\`: a project's description and canvases.
+- \`read_canvas\`: a canvas's content, its \`revision\`, the reading-order \`outline\` and a per-node summary of image candidates.
+- \`create_canvas\`: a new empty canvas.
+- \`edit_canvas\`: every content change to a canvas, in one call.
+- \`list_image_candidates\`, \`pick_image_candidate\`, \`set_final_image\`, \`view_image\`: a node's image candidates.
+- \`list_canvas_versions\`, \`restore_canvas_version\`: the canvas's edit history.
+- \`help\`: this guide.
+
+## Revisions
+\`read_canvas\` returns a \`revision\`. \`edit_canvas\` and \`set_final_image\` need it, and are refused with \`stale_revision\` when the canvas changed since (the owner may be editing it in the browser). Then call \`read_canvas\` again and redo the change on what it shows. Each successful write returns the new revision, so a follow-up edit can use it directly.
+
+## edit_canvas
+One call is one saved change, one version in the history and one reload of an open tab: put everything a request needs into a single call. Changes run in this fixed order: add_nodes, update_nodes, add_containers, update_containers, place_nodes, release_nodes, add_edges, update_edges, remove, start, ends. Give a new element a \`ref\` and use it in place of an id later in the same call; the answer maps each ref to its new id in \`created\`. If any change fails, nothing is saved and the error names the change, for example \`add_edges[2].to\`.
+
+## Image candidates
+Outside image generators add candidates to a node through the app's REST API; they cannot be added here.
+- **Retrieval** candidates are coded R-01, R-02, ... At most two are **picked**.
+- Each pick may get **Refine** images, coded R1-1, R1-2 (first pick), R2-1 (second pick), ...
+- The **final** image is the node's \`image\`, chosen with \`set_final_image\` from the node's candidates.
+- \`view_image\` shows a 480 px thumbnail.
+
+## History
+Earlier versions of a canvas are kept on this machine: on the first write, after 10 minutes, whenever the writer changes (browser, api, mcp) and before a restore. \`restore_canvas_version\` keeps the current state as a version first, so a restore can be undone.
+
+## Errors
+A failed call answers \`{ code, message, retryable, next_tool }\`. Call \`next_tool\`; when \`retryable\` is true, the same call may succeed after that (or at once for \`internal\`). Not available here: uploading images, editing a project's description, deleting projects or canvases.
+`;
+
+const tools = [
+  {
+    name: "help",
+    description: "Explains this service itself: what it keeps, how its tools fit together, revisions, errors and what it cannot do. Use it before the first call of a conversation or when unsure which tool fits. Main tools: list_projects, read_canvas, edit_canvas, list_image_candidates, view_image.",
+    inputSchema: object({}),
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "list_projects",
+    description: "Use when the person asks what stories, projects or canvases they have, or mentions one by name (\"my fantasy story\", \"the act 2 board\"). Lists every project with its canvases and each canvas's node, container and edge counts. Call it first to get project_id and canvas_id for the other tools; never ask the person for an id. Projects and canvases in the trash are left out.",
+    inputSchema: object({}),
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "read_project",
+    description: "Use when the person asks what a project is about, wants its notes or description, or asks which canvases it has. Needs project_id from list_projects. Returns the project's name, its Markdown description (cut at 20,000 characters with truncated: true) and its canvases with counts. The description cannot be edited here. For a canvas's content use read_canvas.",
+    inputSchema: object({ project_id: projectId }, ["project_id"]),
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "read_canvas",
+    description: "Use when the person asks what is on a canvas, wants a plot or branch summarised, asks about a scene or character, or before any change to a canvas. Needs project_id and canvas_id from list_projects. Returns the revision (pass it to edit_canvas or set_final_image), start and ends, nodes with full Markdown bodies, containers with their ordered children, edges, the outline in reading order and, per node with image candidates, how many there are and the final one. Positions and styling are left out; edits never need them.",
+    inputSchema: object({ project_id: projectId, canvas_id: canvasId }, ["project_id", "canvas_id"]),
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "create_canvas",
+    description: "Use when the person wants a new, empty canvas (board, chapter, page) in a project. Needs project_id from list_projects. Returns canvas_id and revision, ready for edit_canvas. Not for copying or renaming a canvas.",
+    inputSchema: object({ project_id: projectId, name: { type: "string", minLength: 1, maxLength: 120, description: "The canvas name, 1–120 characters." } }, ["project_id", "name"]),
+    annotations: { readOnlyHint: false, destructiveHint: false },
+  },
+  {
+    name: "edit_canvas",
+    description: "Use when the person asks to add, write, change, connect, group, reorder or delete scenes, notes, containers or connections on a canvas, or to set where the story starts or ends. Call read_canvas first and pass its revision. One call is one saved change, so put every change the request needs into a single call. Changes run in this order: add_nodes, update_nodes, add_containers, update_containers, place_nodes, release_nodes, add_edges, update_edges, remove, start, ends. Give a new element a ref (any string) and use that ref in place of an id later in the same call. Never send coordinates; new elements are placed when the canvas is opened. If any change fails nothing is saved and the error names it (for example add_edges[2].to). On stale_revision call read_canvas and redo the change on what it shows. Returns the new revision and created, mapping each ref to its new id.",
+    inputSchema: object({ project_id: projectId, canvas_id: canvasId, revision: revisionArg, changes: changesSchema }, ["project_id", "canvas_id", "revision", "changes"]),
+    annotations: { readOnlyHint: false, destructiveHint: true },
+  },
+  {
+    name: "list_image_candidates",
+    description: "Use when the person asks about the pictures or image options for a scene: which candidates exist, which are picked, which is shown, or how one was generated. Needs project_id and canvas_id from list_projects and node_id from read_canvas. Returns the node's Retrieval candidates (R-01, R-02, ...) and Refine images (R1-1, ...), each with file, picked, addedAt, width, height, its generation details (model, prompt, seed, ...) and extra, plus the node's final image. To look at one, use view_image.",
+    inputSchema: object({ project_id: projectId, canvas_id: canvasId, node_id: nodeId }, ["project_id", "canvas_id", "node_id"]),
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "pick_image_candidate",
+    description: "Use when the person wants to pick (favourite, shortlist) or unpick an image candidate for a scene. Needs node_id from read_canvas and file from list_image_candidates. At most two Retrieval candidates are picked at once; on picks_full unpick one first. A pick with Refine images cannot be unpicked. Does not change which image the scene shows; use set_final_image for that.",
+    inputSchema: object({
+      project_id: projectId, canvas_id: canvasId, node_id: nodeId, file: fileArg,
+      picked: { type: "boolean", description: "true to pick, false to unpick." },
+    }, ["project_id", "canvas_id", "node_id", "file", "picked"]),
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+  },
+  {
+    name: "set_final_image",
+    description: "Use when the person chooses which image a scene shows (\"use R1-2 for this scene\"). Needs node_id and revision from read_canvas and a file from list_image_candidates; the file must be one of that node's candidates. Saves it as the node's image in one canvas change and returns the new revision. On stale_revision call read_canvas again.",
+    inputSchema: object({ project_id: projectId, canvas_id: canvasId, node_id: nodeId, file: fileArg, revision: revisionArg }, ["project_id", "canvas_id", "node_id", "file", "revision"]),
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+  },
+  {
+    name: "view_image",
+    description: "Use when the person wants to see a picture, or when you need to look at an image before describing or choosing it. Needs project_id and a file id from read_canvas or list_image_candidates. Returns a 480 px thumbnail and a one-line caption with the candidate code when known; never the full-size file. Images cannot be uploaded here.",
+    inputSchema: object({ project_id: projectId, file: fileArg }, ["project_id", "file"]),
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "list_canvas_versions",
+    description: "Use when the person wants to undo, go back, see what changed or recover an earlier state of a canvas. Needs project_id and canvas_id from list_projects. Lists the kept earlier versions, newest first, with when they were saved, who wrote them (browser, api, mcp) and their node count. Restore one with restore_canvas_version.",
+    inputSchema: object({ project_id: projectId, canvas_id: canvasId }, ["project_id", "canvas_id"]),
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "restore_canvas_version",
+    description: "Use when the person wants a canvas put back the way it was at an earlier version. Needs version_id from list_canvas_versions. Saves that version as the current canvas; the state before the restore is kept as a version, so the restore can be undone. Returns the new revision.",
+    inputSchema: object({ project_id: projectId, canvas_id: canvasId, version_id: string("Version id from list_canvas_versions.") }, ["project_id", "canvas_id", "version_id"]),
+    annotations: { readOnlyHint: false, destructiveHint: true },
+  },
+];
+export const toolList = tools;
+
+// ---------------------------------------------------------------------------------------------------
+// Tool handlers over the backend's store.
+
+const toRevision = (etag) => etag.slice(1, -1);
+const toEtag = (value) => `"${value.replace(/^"|"$/g, "")}"`;
+
+function handlers(store) {
+  const projectPath = (projectId) => store.folder(store.projects, projectId);
+
+  // Counts per canvas; a canvas that is still only an Excalidraw drawing has none.
+  async function canvasRows(projectId, canvases) {
+    const parent = join(projectPath(projectId), "canvases");
+    const rows = [];
+    for (const canvas of canvases) {
+      const textOf = await store.boardDocument(join(parent, canvas.id));
+      let tally;
+      try {
+        tally = counts(store.storedBoard(textOf));
+      } catch (error) {
+        if (error.code === "legacy_canvas") tally = { legacy: true };
+        else if (error.status === 400) tally = { damaged: true };
+        else throw error;
+      }
+      rows.push({ id: canvas.id, name: canvas.name, ...tally });
+    }
+    return rows;
+  }
+
+  const projectView = (projectId) => store.withProjectLock(projectId, async () => {
+    const detail = await store.projectDetail(projectId);
+    return { detail, canvases: await canvasRows(projectId, detail.canvases) };
+  });
+
+  async function readBoard(projectId, canvasId) {
+    return store.withProjectLock(projectId, async () => {
+      const { path, canvas } = await store.canvasMetadata(projectId, canvasId);
+      const document = await store.boardDocument(path);
+      let board;
+      try {
+        board = store.storedBoard(document);
+      } catch (error) {
+        if (error.status === 400 && !error.code) failWith("invalid_board");
+        throw error;
+      }
+      return { path, canvas, board, etag: store.revision(document) };
+    });
+  }
+
+  async function imageInfo(projectId, file) {
+    const info = await fileMeta(projectPath(projectId), file);
+    return {
+      width: info?.stored.width ?? null, height: info?.stored.height ?? null,
+      generation: info?.generation ?? {}, extra: info?.extra ?? {},
+    };
+  }
+
+  const write = (projectId, canvasId, change, ifMatch) => store.writeBoard(projectId, canvasId, change, { source: "mcp", ifMatch });
+
+  return {
+    help: () => ({ content: [{ type: "text", text: guide }] }),
+
+    async list_projects() {
+      const projects = (await store.listFolders(store.projects, "project.json")).filter((item) => !store.isArchived(item));
+      const answer = [];
+      for (const project of projects) {
+        const { canvases } = await projectView(project.id);
+        answer.push({ id: project.id, name: project.name, canvases });
+      }
+      return text(answer);
+    },
+
+    async read_project({ project_id }) {
+      const { detail, canvases } = await projectView(project_id);
+      const truncated = detail.description.length > descriptionLimit;
+      return text({
+        id: detail.id, name: detail.name, description: detail.description.slice(0, descriptionLimit),
+        ...(truncated && { truncated: true }), canvases,
+      });
+    },
+
+    async read_canvas({ project_id, canvas_id }) {
+      const { path, canvas, board, etag } = await readBoard(project_id, canvas_id);
+      const images = {};
+      for (const node of board.nodes) {
+        if (!isNodeId(node.id)) continue;
+        const set = await readSet(path, node.id);
+        if (!set.retrieval.length) continue;
+        const tally = summary(set);
+        images[node.id] = {
+          retrieval: tally.retrieval, picks: tally.picked, refine: tally.refine,
+          final: node.image ? { file: node.image, code: locate(set, node.image)?.code ?? null } : null,
+        };
+      }
+      return text({ revision: toRevision(etag), name: canvas.name, ...readView(board), images });
+    },
+
+    async create_canvas({ project_id, name }) {
+      const canvas = await store.createCanvas(project_id, { name, board: emptyBoard() });
+      const { etag } = await readBoard(project_id, canvas.id);
+      return text({ canvas_id: canvas.id, revision: toRevision(etag) });
+    },
+
+    async edit_canvas({ project_id, canvas_id, revision, changes }) {
+      if (!Object.values(changes).some((value) => Array.isArray(value) ? value.length : value !== undefined)) {
+        failWith("invalid_change", "changes: nothing to change was given");
+      }
+      let created;
+      const saved = await write(project_id, canvas_id, (board) => {
+        const result = applyChanges(board, changes);
+        created = result.created;
+        return result.board;
+      }, toEtag(revision));
+      return text({ revision: toRevision(saved.etag), created });
+    },
+
+    async list_image_candidates({ project_id, canvas_id, node_id }) {
+      const { canvasPath } = await store.storedNode({ projectId: project_id, canvasId: canvas_id, nodeId: node_id });
+      const set = await readSet(canvasPath, node_id);
+      const { board } = await readBoard(project_id, canvas_id);
+      const image = board.nodes.find((node) => node.id === node_id)?.image;
+      const retrieval = [];
+      for (const item of set.retrieval) {
+        retrieval.push({ code: retrievalCode(set, item.file), file: item.file, picked: item.picked, addedAt: item.addedAt, ...await imageInfo(project_id, item.file) });
+      }
+      const refine = [];
+      for (const item of finalCandidates(set).filter((entry) => entry.parent)) {
+        const addedAt = set.refine[item.parent].find((entry) => entry.file === item.file).addedAt;
+        refine.push({ code: item.code, parent: item.parentCode, file: item.file, addedAt, ...await imageInfo(project_id, item.file) });
+      }
+      return text({
+        node: node_id, retrieval, refine,
+        final: image ? { file: image, code: locate(set, image)?.code ?? null } : null,
+      });
+    },
+
+    async pick_image_candidate({ project_id, canvas_id, node_id, file, picked }) {
+      const { canvasPath } = await store.storedNode({ projectId: project_id, canvasId: canvas_id, nodeId: node_id });
+      const set = await updateSet(canvasPath, node_id, async (current) => setPicked(current, file, picked));
+      return text({
+        node: node_id, file, picked,
+        picks: set.retrieval.filter((item) => item.picked).map((item) => ({ code: retrievalCode(set, item.file), file: item.file })),
+      });
+    },
+
+    async set_final_image({ project_id, canvas_id, node_id, file, revision }) {
+      const { canvasPath } = await store.storedNode({ projectId: project_id, canvasId: canvas_id, nodeId: node_id });
+      const set = await readSet(canvasPath, node_id);
+      if (!setFiles(set).includes(file)) failWith("unknown_file");
+      const saved = await write(project_id, canvas_id, (board) => {
+        if (!board.nodes.some((node) => node.id === node_id)) failWith("node_not_found");
+        return updateContent(board, node_id, { image: file });
+      }, toEtag(revision));
+      return text({ revision: toRevision(saved.etag), node: node_id, image: { file, code: locate(set, file)?.code ?? null } });
+    },
+
+    async view_image({ project_id, file }) {
+      if (!isFileId(file)) failWith("file_not_found");
+      const { found, caption } = await store.withProjectLock(project_id, async () => {
+        const { path } = await store.projectMetadata(project_id);
+        const bytes = await readFileBytes(path, file, { thumb: true });
+        return { found: bytes, caption: bytes && await captionOf(store, path, file) };
+      });
+      if (!found) failWith("file_not_found");
+      return {
+        content: [
+          { type: "image", data: found.toString("base64"), mimeType: "image/webp" },
+          { type: "text", text: caption },
+        ],
+      };
+    },
+
+    async list_canvas_versions({ project_id, canvas_id }) {
+      const { entries, etag } = await store.withProjectLock(project_id, async () => {
+        const { path } = await store.canvasMetadata(project_id, canvas_id);
+        return { entries: await listHistory(path), etag: store.revision(await store.boardDocument(path)) };
+      });
+      return text({
+        revision: toRevision(etag),
+        versions: entries.map((entry) => ({ version_id: entry.id, savedAt: entry.savedAt, source: entry.source, nodes: entry.nodes })),
+      });
+    },
+
+    async restore_canvas_version({ project_id, canvas_id, version_id }) {
+      if (!isSnapshotId(version_id)) failWith("snapshot_not_found");
+      const snapshot = await store.withProjectLock(project_id, async () => {
+        const { path } = await store.canvasMetadata(project_id, canvas_id);
+        return readSnapshot(path, version_id);
+      });
+      if (snapshot === null) failWith("snapshot_not_found");
+      const saved = await store.writeBoard(project_id, canvas_id, JSON.parse(snapshot), { source: "mcp", force: true });
+      return text({ revision: toRevision(saved.etag), restored: version_id });
+    },
+  };
+}
+
+// "Image 1a2b3c4d (480×320 thumbnail): R1-2 of node <id> in canvas "<name>"", the code taken from the
+// first candidate list of the project that holds the file.
+async function captionOf(store, projectDir, file) {
+  const info = await fileMeta(projectDir, file);
+  const size = info ? ` (${info.thumb.width}×${info.thumb.height} thumbnail of ${info.stored.width}×${info.stored.height})` : "";
+  const parent = join(projectDir, "canvases");
+  for (const canvas of await store.listFolders(parent, "canvas.json")) {
+    const dir = join(parent, canvas.id);
+    const images = await readdir(join(dir, "images")).catch(() => []);
+    for (const name of images) {
+      if (!name.endsWith(".json") || !isNodeId(name.slice(0, -5))) continue;
+      const set = await readSet(dir, name.slice(0, -5)).catch(() => null);
+      const place = set && locate(set, file);
+      if (place) return `Image ${file.slice(0, 8)}${size}: candidate ${place.code} of node ${set.node} in canvas "${canvas.name}".`;
+    }
+  }
+  return `Image ${file.slice(0, 8)}${size}.`;
+}
+
+// One MCP server for one request; `caller` is FronyAuth's label for the bearer, for the log only.
+export function buildServer(store, caller = "local") {
+  const server = new Server({ name: "fronycanvas", version: "1.0.0" }, { capabilities: { tools: {} }, instructions });
+  const run = handlers(store);
+  const byName = new Map(tools.map((tool) => [tool.name, tool]));
+  server.setRequestHandler(ListToolsRequestSchema, () => ({ tools }));
+  server.setRequestHandler(CallToolRequestSchema, async (request) => {
+    const { name, arguments: args = {} } = request.params;
+    const tool = byName.get(name);
+    if (!tool) return errorResult({ code: "unknown_tool", message: `There is no tool "${name}". Call help for the list.` }, name);
+    const problem = schemaError(tool.inputSchema, args);
+    if (problem) return errorResult({ code: "invalid_arguments", message: `${problem}. See the tool's inputSchema.` }, name);
+    console.log(`FronyCanvas MCP: ${caller} called ${name}`);
+    try {
+      return await run[name](args);
+    } catch (error) {
+      return errorResult(error, name);
+    }
+  });
+  return server;
+}
+
+// ---------------------------------------------------------------------------------------------------
+// HTTP: CORS on /mcp and the metadata route, the metadata document without auth, and the bearer check.
+
+export function mcpApp({ auth, store, verifier = createVerifier(auth) }) {
+  const app = express();
+  app.disable("x-powered-by");
+  const reject = (res, status, body, headers = {}) => res.status(status).set({ "Cache-Control": "no-store", ...headers }).json(body);
+
+  // claude.ai web probes from the browser: the preflight passes without a credential and every answer,
+  // the 401 and 503 included, is readable cross-origin.
+  const cors = (methods) => (req, res, next) => {
+    res.set({
+      "Access-Control-Allow-Origin": "*",
+      "Access-Control-Expose-Headers": "WWW-Authenticate, Mcp-Session-Id",
+    });
+    if (req.method !== "OPTIONS") return next();
+    res.set({
+      "Access-Control-Allow-Methods": methods,
+      "Access-Control-Allow-Headers": req.get("Access-Control-Request-Headers") || "*",
+      "Access-Control-Max-Age": "600",
+    });
+    res.sendStatus(204);
+  };
+  app.use("/mcp", cors("GET, POST, DELETE, OPTIONS"));
+  app.use(auth.metadataPath, cors("GET, OPTIONS"));
+
+  app.get(auth.metadataPath, (_req, res) => {
+    res.json({ resource: auth.resource, authorization_servers: [auth.issuer], bearer_methods_supported: ["header"], resource_name: "FronyCanvas" });
+  });
+
+  app.use("/mcp", async (req, res, next) => {
+    const token = /^Bearer\s+(\S+)\s*$/i.exec(req.get("Authorization") ?? "")?.[1];
+    let verdict = null;
+    try {
+      verdict = await verifier.verifyToken(token);
+    } catch (error) {
+      if (!(error instanceof AuthUnavailable)) return next(error);
+      console.error(`FronyCanvas MCP: ${error.message}; answering 503`);
+      return reject(res, 503, { code: "auth_unavailable", message: "The sign-in service cannot be reached. Try again shortly.", retryable: true }, { "Retry-After": "5" });
+    }
+    if (!verdict) {
+      return reject(res, 401, { code: "unauthorized", message: "Send 'Authorization: Bearer <token>'.", retryable: false }, {
+        "WWW-Authenticate": `Bearer resource_metadata="${auth.metadataUrl}"`,
+      });
+    }
+    res.locals.caller = verdict.caller;
+    next();
+  });
+
+  app.post("/mcp", express.json({ limit: "48mb" }), async (req, res, next) => {
+    const server = buildServer(store, res.locals.caller);
+    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+    res.on("close", () => {
+      transport.close();
+      server.close();
+    });
+    try {
+      await server.connect(transport);
+      await transport.handleRequest(req, res, req.body);
+    } catch (error) {
+      next(error);
+    }
+  });
+  // Stateless: no server-initiated stream to GET and no session to DELETE.
+  app.all("/mcp", (_req, res) => {
+    res.status(405).set("Allow", "POST, OPTIONS").json({ jsonrpc: "2.0", error: { code: -32000, message: "Method not allowed." }, id: null });
+  });
+  app.use((_req, res) => reject(res, 404, { code: "not_found", message: "Only /mcp is served here.", retryable: false }));
+  app.use((error, _req, res, _next) => {
+    if (error.type === "entity.too.large") return reject(res, 413, { jsonrpc: "2.0", error: { code: -32600, message: "Request too large." }, id: null });
+    if (error.type === "entity.parse.failed") return reject(res, 400, { jsonrpc: "2.0", error: { code: -32700, message: "Parse error." }, id: null });
+    console.error(error);
+    if (!res.headersSent) reject(res, 500, { jsonrpc: "2.0", error: { code: -32603, message: "Internal error." }, id: null });
+  });
+  return app;
+}
+
+// Starts the MCP listener; resolves to the http.Server so shutdown can close it.
+export function startMcp({ port, host, auth, store }) {
+  const app = mcpApp({ auth, store });
+  return new Promise((resolve, reject) => {
+    const server = app.listen(port, host, (error) => {
+      if (error) return reject(error);
+      console.log(`FronyCanvas MCP is listening on ${host}:${server.address().port}`);
+      resolve(server);
+    });
+  });
+}

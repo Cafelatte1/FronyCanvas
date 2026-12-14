@@ -1,0 +1,177 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { emptyBoard, validateBoard } from "../shared/board.mjs";
+import { applyChanges, readView } from "../backend/mcp-edit.mjs";
+import { schemaError, toolError, toolList } from "../backend/mcp.mjs";
+
+const board = (fields) => validateBoard({ ...emptyBoard(), ...fields });
+const node = (id, title, fields = {}) => ({ id, title, body: "", props: [], ...fields });
+const seeded = () => board({
+  nodes: [node("a", "A"), node("b", "B"), node("c", "C")],
+  containers: [{ id: "box", title: "상자", props: [], nodes: ["c"] }],
+  edges: [{ id: "ab", from: "a", to: "b", title: "", props: [] }],
+  start: "a",
+  layout: { a: { x: 10, y: 20 }, b: { x: 300, y: 20 }, box: { x: 600, y: 20 }, c: { height: 200 } },
+});
+
+const changeError = (fn, path) => assert.throws(fn, (error) => {
+  assert.equal(error.code, "invalid_change");
+  assert.equal(error.path, path);
+  assert.ok(error.message.startsWith(`${path}: `), error.message);
+  return true;
+});
+
+test("edit_canvas: refs stand for new ids in later changes, and the result validates without layout for new elements", () => {
+  const { board: next, created } = applyChanges(seeded(), {
+    add_nodes: [{ ref: "n1", title: "하나", type: " 장면 ", body: "**굵게**" }, { ref: "n2", title: "둘" }, { ref: "n3", title: "셋", props: [{ key: " 장소 ", value: "숲" }] }],
+    add_containers: [{ ref: "group", title: "묶음", children: ["n2", "n1"] }],
+    add_edges: [{ ref: "e", from: "group", to: "n3", title: "간다", directed: false }],
+    start: "n1",
+    ends: { add: ["n3"] },
+  });
+  assert.deepEqual(Object.keys(created).sort(), ["e", "group", "n1", "n2", "n3"]);
+  validateBoard(next);
+  const view = readView(next);
+  const added = view.nodes.find((item) => item.id === created.n1);
+  assert.deepEqual(added, { id: created.n1, title: "하나", type: "장면", body: "**굵게**", props: [], image: null, container: created.group });
+  assert.deepEqual(view.nodes.find((item) => item.id === created.n3).props, [{ key: "장소", value: "숲" }]);
+  // Children keep the order given, not a layout order.
+  assert.deepEqual(next.containers.find((item) => item.id === created.group).nodes, [created.n2, created.n1]);
+  assert.deepEqual(view.edges.find((item) => item.id === created.e), { id: created.e, from: created.group, to: created.n3, title: "간다", props: [], directed: false });
+  assert.equal(next.start, created.n1);
+  assert.deepEqual(next.ends, [created.n3]);
+  for (const id of Object.values(created)) assert.equal(next.layout[id], undefined);
+  assert.deepEqual(next.layout.a, { x: 10, y: 20 });
+});
+
+test("edit_canvas: changes run in the fixed order whatever order the object lists them in", () => {
+  // remove comes after add_edges, so an edge to a node removed in the same call goes with it;
+  // start comes after remove, so it cannot name a removed node.
+  const { board: next, created } = applyChanges(seeded(), {
+    remove: ["b"], add_edges: [{ ref: "e", from: "n", to: "b" }], add_nodes: [{ ref: "n", title: "새" }], update_nodes: [{ id: "n", title: "바뀐" }],
+  });
+  assert.equal(next.nodes.find((item) => item.id === created.n).title, "바뀐");
+  assert.ok(!next.edges.some((edge) => edge.id === created.e));
+  changeError(() => applyChanges(seeded(), { start: "b", remove: ["b"] }), "start");
+  // place_nodes runs before release_nodes: a node placed and released in one call ends up free.
+  const placed = applyChanges(seeded(), { release_nodes: ["a"], place_nodes: [{ node: "a", container: "box", index: 0 }] }).board;
+  assert.deepEqual(placed.containers[0].nodes, ["c"]);
+  assert.deepEqual(placed.layout.a, undefined);
+});
+
+test("edit_canvas: updates change only the given fields; an empty type clears it and directed toggles", () => {
+  const start = applyChanges(seeded(), { update_nodes: [{ id: "a", type: "장면" }] }).board;
+  const { board: next } = applyChanges(start, {
+    update_nodes: [{ id: "a", body: "본문", type: "" }],
+    update_containers: [{ id: "box", title: "새 상자", props: [{ key: "막", value: "1" }] }],
+    update_edges: [{ id: "ab", title: "선택", directed: false }],
+  });
+  const a = next.nodes.find((item) => item.id === "a");
+  assert.equal(a.title, "A");
+  assert.equal(a.body, "본문");
+  assert.equal("type" in a, false);
+  assert.deepEqual(next.containers[0], { id: "box", title: "새 상자", props: [{ key: "막", value: "1" }], nodes: ["c"] });
+  assert.equal(next.edges[0].directed, false);
+  assert.equal(applyChanges(next, { update_edges: [{ id: "ab", directed: true }] }).board.edges[0].directed, undefined);
+});
+
+test("edit_canvas: place and release move nodes between containers without coordinates", () => {
+  const { board: next } = applyChanges(seeded(), { place_nodes: [{ node: "a", container: "box", index: 0 }, { node: "b", container: "box" }] });
+  assert.deepEqual(next.containers[0].nodes, ["a", "c", "b"]);
+  const released = applyChanges(next, { release_nodes: ["c", "a"] }).board;
+  assert.deepEqual(released.containers[0].nodes, ["b"]);
+  // The released node keeps its own height but no position, so the open tab places it.
+  assert.deepEqual(released.layout.c, { height: 200 });
+  assert.equal(released.layout.a, undefined);
+  validateBoard(released);
+});
+
+test("edit_canvas: each failing change is named by its path", () => {
+  changeError(() => applyChanges(seeded(), { add_nodes: [{ ref: "x", title: "1" }, { ref: "x", title: "2" }] }), "add_nodes[1].ref");
+  changeError(() => applyChanges(seeded(), { add_nodes: [{ ref: "a", title: "1" }] }), "add_nodes[0].ref");
+  changeError(() => applyChanges(seeded(), { add_nodes: [{ title: "1", props: [{ key: "k", value: "1" }, { key: " k", value: "2" }] }] }), "add_nodes[0].props");
+  changeError(() => applyChanges(seeded(), { update_nodes: [{ id: "box", title: "x" }] }), "update_nodes[0].id");
+  changeError(() => applyChanges(seeded(), { add_containers: [{ title: "x", children: ["a", "ghost"] }] }), "add_containers[0].children[1]");
+  changeError(() => applyChanges(seeded(), { add_containers: [{ title: "x", children: ["a", "a"] }] }), "add_containers[0].children");
+  changeError(() => applyChanges(seeded(), { update_containers: [{ id: "a" }] }), "update_containers[0].id");
+  changeError(() => applyChanges(seeded(), { place_nodes: [{ node: "a", container: "b" }] }), "place_nodes[0].container");
+  changeError(() => applyChanges(seeded(), { release_nodes: ["ghost"] }), "release_nodes[0]");
+  changeError(() => applyChanges(seeded(), { add_edges: [{ from: "a", to: "b" }, { from: "a", to: "ghost" }] }), "add_edges[0]");
+  changeError(() => applyChanges(seeded(), { add_edges: [{ from: "b", to: "a" }, { from: "a", to: "ghost" }] }), "add_edges[1].to");
+  changeError(() => applyChanges(seeded(), { add_edges: [{ from: "a", to: "a" }] }), "add_edges[0].to");
+  changeError(() => applyChanges(seeded(), { update_edges: [{ id: "a" }] }), "update_edges[0].id");
+  changeError(() => applyChanges(seeded(), { remove: ["a", "ghost"] }), "remove[1]");
+  changeError(() => applyChanges(seeded(), { start: "box" }), "start");
+  changeError(() => applyChanges(seeded(), { ends: { add: ["a"], remove: ["ghost"] } }), "ends.remove[0]");
+  // propsError's own message is passed on.
+  assert.throws(() => applyChanges(seeded(), { add_nodes: [{ title: "1", props: [{ key: " ", value: "" }] }] }), /add_nodes\[0\]\.props: 속성 이름을 입력하세요\./);
+});
+
+test("edit_canvas: a rejected call leaves the board it was given untouched", () => {
+  const original = seeded();
+  const copy = structuredClone(original);
+  assert.throws(() => applyChanges(original, {
+    add_nodes: [{ ref: "n", title: "새" }], remove: ["a"], add_edges: [{ from: "n", to: "ghost" }],
+  }));
+  assert.deepEqual(original, copy);
+});
+
+test("read view leaves out layout, viewport and decorations and lists the outline in reading order", () => {
+  const view = readView(seeded());
+  assert.deepEqual(Object.keys(view).sort(), ["containers", "edges", "ends", "nodes", "outline", "start"]);
+  assert.deepEqual(view.outline, ["a", "b", { container: "box", children: ["c"] }]);
+  assert.deepEqual(view.containers, [{ id: "box", title: "상자", props: [], children: ["c"] }]);
+});
+
+test("errors map to { code, message, retryable, next_tool } with an English message", () => {
+  const cases = [
+    [{ status: 412 }, "stale_revision", true, "read_canvas"],
+    [{ status: 404 }, "not_found", false, "list_projects"],
+    [{ code: "ENOENT" }, "not_found", false, "list_projects"],
+    [{ status: 409 }, "conflict", false, "list_projects"],
+    [{ status: 409, code: "legacy_canvas" }, "legacy_canvas", false, "list_projects"],
+    [{ status: 404, code: "node_not_found" }, "node_not_found", false, "read_canvas"],
+    [{ status: 404, code: "snapshot_not_found" }, "snapshot_not_found", false, "list_canvas_versions"],
+    [{ status: 404, code: "file_not_found" }, "file_not_found", false, "list_image_candidates"],
+    [{ status: 400, code: "unknown_file" }, "unknown_file", false, "list_image_candidates"],
+    [{ status: 409, code: "picks_full" }, "picks_full", false, "pick_image_candidate"],
+    [{ status: 409, code: "has_refines" }, "has_refines", false, "list_image_candidates"],
+    [{ status: 400, code: "invalid_set" }, "invalid_set", false, "list_image_candidates"],
+    [{ status: 400, code: "invalid_request" }, "invalid_request", false, "help"],
+    [{ status: 400 }, "bad_request", false, "read_canvas"],
+    [{ status: 413, code: "too_large" }, "too_large", false, "read_canvas"],
+  ];
+  for (const [thrown, code, retryable, next] of cases) {
+    const answer = toolError(Object.assign(new Error("한국어 메시지"), thrown), "edit_canvas");
+    assert.deepEqual(Object.keys(answer), ["code", "message", "retryable", "next_tool"]);
+    assert.deepEqual([answer.code, answer.retryable, answer.next_tool], [code, retryable, next], code);
+    assert.doesNotMatch(answer.message, /[가-힣]/, code);
+  }
+  for (const code of ["picks_full", "has_refines", "not_picked", "refine_full", "retrieval_full", "duplicate"]) {
+    assert.notEqual(toolError({ code }).message, code);
+  }
+  const change = toolError(Object.assign(new Error("add_edges[2].to: no node"), { code: "invalid_change" }));
+  assert.deepEqual(change, { code: "invalid_change", message: "add_edges[2].to: no node", retryable: false, next_tool: "read_canvas" });
+  const quiet = console.error;
+  console.error = () => {};
+  try {
+    assert.deepEqual(toolError(new Error("disk on fire"), "read_canvas"), {
+      code: "internal", message: "The server could not read or write its files. Try the same call again.", retryable: true, next_tool: "read_canvas",
+    });
+  } finally {
+    console.error = quiet;
+  }
+});
+
+test("arguments are checked against each tool's inputSchema and the first problem is named", () => {
+  const edit = toolList.find((tool) => tool.name === "edit_canvas").inputSchema;
+  const base = { project_id: "p", canvas_id: "c", revision: "r" };
+  assert.equal(schemaError(edit, { ...base, changes: {} }), null);
+  assert.equal(schemaError(edit, base), "changes is required");
+  assert.equal(schemaError(edit, { ...base, changes: { add_edges: [{ from: "a" }] } }), "changes.add_edges[0].to is required");
+  assert.equal(schemaError(edit, { ...base, changes: { place_nodes: [{ node: "a", container: "b", index: -1 }] } }), "changes.place_nodes[0].index must be at least 0");
+  assert.equal(schemaError(edit, { ...base, changes: { start: 3 } }), "changes.start must be string or null");
+  assert.equal(schemaError(edit, { ...base, changes: { move: [] } }), "changes.move is not a known argument");
+  const view = toolList.find((tool) => tool.name === "view_image").inputSchema;
+  assert.match(schemaError(view, { project_id: "p", file: "abc" }), /^file is not in the right form/);
+});
