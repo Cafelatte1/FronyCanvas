@@ -8,6 +8,8 @@ import { emit, endAll, subscribe } from "./events.mjs";
 import { externalize } from "./externalize.mjs";
 import { fileId, has as hasFile, isFileId, meta as fileMeta, patchMeta, put, read as readFileBytes } from "./file-store.mjs";
 import { readSet, updateSet } from "./image-sets.mjs";
+import { startMcp } from "./mcp.mjs";
+import { authConfig } from "./mcp-auth.mjs";
 import { archiveName, buildArchive, description, parseArchive, title } from "./project-archive.mjs";
 import {
   addRefine, addRetrieval, isNodeId, removeRefine, removeRetrieval, setFiles, setPicked,
@@ -23,6 +25,15 @@ const host = setting("HOST") || "127.0.0.1";
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const base64 = /^[A-Za-z0-9+/]*={0,2}$/;
 const loopback = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]+)?$/i;
+// The MCP listener (FCV-021) starts only when its port is set, and then only with every auth setting:
+// a missing one stops the process, so no configuration never means an open server.
+const mcpPort = setting("MCP_PORT");
+const mcpHost = setting("MCP_HOST") || "127.0.0.1";
+const mcpAuth = mcpPort ? authConfig(process.env) : null;
+if (mcpAuth?.missing) {
+  console.error(`FronyCanvas MCP: FRONYCANVAS_MCP_PORT is set but the auth settings are not usable: ${mcpAuth.missing.join(", ")}.`);
+  process.exit(1);
+}
 
 function fail(status, message, code) {
   throw Object.assign(new Error(message), { status, ...(code && { code }) });
@@ -177,12 +188,16 @@ async function boardDocument(path) {
 // `ifMatch` when given, validates and externalizes, keeps the previous board in the edit history when
 // the policy (or `force`) says so, writes atomically and tells the canvas's open streams. PUT, restore
 // and any later writer (MCP) go through it. Returns { etag, files }.
+// `document` may instead be a transform `(current) => next`: it gets the stored board as validated v2
+// and runs under the same lock hold as the read and the write (MCP edits, FCV-021).
 async function writeBoard(projectId, canvasId, document, { source, ifMatch, force = false }) {
-  const board = validateBoard(document);
+  const transform = typeof document === "function" ? document : null;
+  const given = transform ? null : validateBoard(document);
   return withProjectLock(projectId, async () => {
     const { path } = await canvasMetadata(projectId, canvasId);
     const current = await boardDocument(path);
     if (ifMatch !== undefined && ifMatch !== revision(current)) fail(412, "다른 곳에서 캔버스가 변경되었습니다.");
+    const board = transform ? validateBoard(await transform(storedBoard(current))) : given;
     const { board: stored, files } = await externalize(folder(projects, projectId), board);
     const updated = json(stored);
     // Only a board.json is kept: a legacy drawing.excalidraw is not a board a restore could take.
@@ -196,6 +211,31 @@ async function writeBoard(projectId, canvasId, document, { source, ifMatch, forc
     const etag = revision(updated);
     emit(path, "board", { etag, source });
     return { etag, files };
+  });
+}
+
+// A stored board.json as validated v2; a canvas that is still only an Excalidraw drawing has none yet.
+function storedBoard(text) {
+  const document = JSON.parse(text);
+  if (document?.type === "excalidraw") {
+    fail(409, "이 캔버스는 아직 Excalidraw 원본뿐입니다. 앱에서 한 번 열어 저장하세요.", "legacy_canvas");
+  }
+  return validateBoard(document);
+}
+
+// A new canvas folder with canvas.json and, unless it holds only an Excalidraw drawing, board.json.
+async function createCanvas(projectId, { name, board, drawing }) {
+  return withProjectLock(projectId, async () => {
+    const { path: projectPath } = await projectMetadata(projectId);
+    const parent = join(projectPath, "canvases");
+    const canvas = { id: randomUUID(), name: title(name), createdAt: new Date().toISOString() };
+    const stored = board && (await externalize(projectPath, board)).board;
+    await createFolder(parent, canvas.id, async (path) => {
+      await writeFile(join(path, "canvas.json"), json(canvas));
+      if (stored) await writeFile(join(path, "board.json"), json(stored));
+      if (drawing) await writeFile(join(path, "drawing.excalidraw"), json(drawing));
+    });
+    return { ...canvas, hasOriginal: Boolean(drawing) };
   });
 }
 
@@ -380,22 +420,10 @@ app.put("/api/projects/:projectId/description", async (req, res) => {
 });
 
 app.post("/api/projects/:projectId/canvases", async (req, res) => {
-  const canvas = await withProjectLock(req.params.projectId, async () => {
-    const { path: projectPath } = await projectMetadata(req.params.projectId);
-    const parent = join(projectPath, "canvases");
-    const canvas = { id: randomUUID(), name: title(req.body?.name), createdAt: new Date().toISOString() };
-    const legacy = req.body?.legacy ?? req.body?.scene;
-    const drawing = legacy === undefined ? undefined : scene(legacy);
-    const imported = req.body?.board === undefined ? (drawing ? undefined : emptyBoard()) : validateBoard(req.body.board);
-    const board = imported && (await externalize(projectPath, imported)).board;
-    await createFolder(parent, canvas.id, async (path) => {
-      await writeFile(join(path, "canvas.json"), json(canvas));
-      if (board) await writeFile(join(path, "board.json"), json(board));
-      if (drawing) await writeFile(join(path, "drawing.excalidraw"), json(drawing));
-    });
-    return { ...canvas, hasOriginal: Boolean(drawing) };
-  });
-  res.status(201).json(canvas);
+  const legacy = req.body?.legacy ?? req.body?.scene;
+  const drawing = legacy === undefined ? undefined : scene(legacy);
+  const board = req.body?.board === undefined ? (drawing ? undefined : emptyBoard()) : validateBoard(req.body.board);
+  res.status(201).json(await createCanvas(req.params.projectId, { name: req.body?.name, board, drawing }));
 });
 
 app.put("/api/projects/:projectId/canvases/:canvasId/name", async (req, res) => {
@@ -673,6 +701,13 @@ await mkdir(projects, { recursive: true });
 const server = app.listen(port, host, function () {
   console.log(`FronyCanvas is listening on ${host}:${this.address().port}`);
 });
+const mcpServer = mcpPort && await startMcp({
+  port: Number(mcpPort), host: mcpHost, auth: mcpAuth,
+  store: {
+    projects, folder, withProjectLock, projectMetadata, canvasMetadata, projectDetail, listFolders, isArchived,
+    boardDocument, storedBoard, revision, writeBoard, createCanvas, storedNode,
+  },
+});
 
 // Open event streams would keep the server up: end them and close, so `docker compose down`, the e2e
 // teardown and CI stop at once. A request still running gets a moment before the process exits anyway.
@@ -681,6 +716,8 @@ for (const signal of ["SIGTERM", "SIGINT"]) {
     endAll();
     server.close();
     server.closeIdleConnections();
+    mcpServer?.close();
+    mcpServer?.closeIdleConnections();
     setTimeout(() => process.exit(0), 1000).unref();
   });
 }

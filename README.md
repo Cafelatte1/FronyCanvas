@@ -76,6 +76,30 @@ curl -X POST http://127.0.0.1:5000/api/projects/<p>/canvases/<c>/images/<node>/r
 
 `GET …/images/<node>` reads the set, `DELETE …/retrieval/<sha256>` and `DELETE …/refine/<parent>/<sha256>` take an image out of it (the stored file stays). An error answers `{ "code": …, "message": … }`: `retrieval_full`, `picks_full`, `refine_full`, `not_picked`, `has_refines` (take the Refine images out first), `duplicate`, `unknown_file`, `file_not_found` or `node_not_found` (save the canvas first).
 
+## AI 연결 (MCP)
+
+The backend can also serve an MCP server, so Claude (claude.ai on the web and phone, or Claude Code) reads and edits boards: list projects, read a canvas, make many changes in one revision-checked edit, look at image candidates, pick one and set the final image, and restore earlier versions. Uploading images, editing a project's description and deleting projects or canvases are not offered over MCP.
+
+It is off unless `FRONYCANVAS_MCP_PORT` is set, and it listens on its own port (default host `127.0.0.1`, `FRONYCANVAS_MCP_HOST` to change it), serving only `/mcp` and `/.well-known/oauth-protected-resource/mcp`. Every request needs `Authorization: Bearer <token>`; FronyAuth decides whether the token (an OAuth token or a `frony_` key) is valid. With the port set, all of these are required, and the server refuses to start without them:
+
+- `FRONY_AUTH_URL`: FronyAuth's base URL, which the server calls at `/introspect`
+- `FRONY_SERVICE_KEY`: FronyCanvas's own key for calling FronyAuth
+- `FRONY_AUTH_ISSUER`: the authorization server clients are sent to, with no trailing slash
+- `FRONYCANVAS_MCP_RESOURCE`: the public URL of the MCP endpoint, ending in `/mcp`
+
+Keep the values in the deployment's env file, never in the repository. To try it locally, run the mock introspection server in `test/` and point the backend at it:
+
+```sh
+node test/mock-introspect.mjs 5533
+FRONYCANVAS_DATA_DIR=/tmp/fronycanvas-mcp PORT=5531 FRONYCANVAS_MCP_PORT=5532 \
+  FRONY_AUTH_URL=http://127.0.0.1:5533 FRONY_SERVICE_KEY=frony_mock_service \
+  FRONY_AUTH_ISSUER=http://127.0.0.1:5533 FRONYCANVAS_MCP_RESOURCE=http://127.0.0.1:5532/mcp \
+  node backend/index.mjs
+claude mcp add --transport http fronycanvas http://127.0.0.1:5532/mcp --header "Authorization: Bearer frony_mock_api_key"
+```
+
+The mock accepts `frony_mock_api_key` and `fbat_mock_oauth_token`. Publishing the MCP port to the internet (https://canvas.frony.app) is FCV-022; the default Compose file publishes no MCP port.
+
 ## Develop and test
 
 Use Node.js 24 and npm.

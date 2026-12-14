@@ -1,0 +1,298 @@
+import { after, before, test } from "node:test";
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { spawn } from "node:child_process";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import sharp from "sharp";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { emptyBoard } from "../shared/board.mjs";
+import { mockServiceKey, mockTokens, startMockIntrospect } from "./mock-introspect.mjs";
+
+const resource = "https://canvas.frony.app/mcp";
+const metadataPath = "/.well-known/oauth-protected-resource/mcp";
+let mock;
+let child;
+let dataDir;
+let api;
+let mcp;
+
+before(async () => {
+  mock = await startMockIntrospect();
+  dataDir = await mkdtemp(join(tmpdir(), "fronycanvas-mcp-test-"));
+  // Only the mock: inherited FRONY_* settings must never reach a real FronyAuth.
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(FRONY|MY)/.test(name)));
+  child = spawn(process.execPath, ["backend/index.mjs"], {
+    env: {
+      ...env, PORT: "0", FRONYCANVAS_HOST: "127.0.0.1", FRONYCANVAS_DATA_DIR: dataDir, FRONYCANVAS_MCP_PORT: "0",
+      FRONY_AUTH_URL: mock.url, FRONY_SERVICE_KEY: mockServiceKey, FRONY_AUTH_ISSUER: "https://auth.frony.app",
+      FRONYCANVAS_MCP_RESOURCE: resource,
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  child.stderr.on("data", (chunk) => process.stderr.write(chunk));
+  // Keep reading stdout after start-up: the MCP listener logs callers, and a closed pipe would end the server.
+  let output = "";
+  await new Promise((resolve, reject) => {
+    child.once("exit", () => reject(new Error("the test server exited")));
+    child.stdout.on("data", (chunk) => {
+      output += chunk;
+      const rest = output.match(/FronyCanvas is listening on 127\.0\.0\.1:(\d+)/);
+      const second = output.match(/FronyCanvas MCP is listening on 127\.0\.0\.1:(\d+)/);
+      if (rest && second && !mcp) {
+        api = `http://127.0.0.1:${rest[1]}/api/projects`;
+        mcp = `http://127.0.0.1:${second[1]}`;
+        resolve();
+      }
+    });
+  });
+});
+
+after(async () => {
+  if (child?.exitCode === null) {
+    child.kill("SIGTERM");
+    await once(child, "exit");
+  }
+  await mock?.close();
+  if (dataDir) await rm(dataDir, { recursive: true, force: true });
+});
+
+async function rest(path, method = "GET", body) {
+  const response = await fetch(api + path, {
+    method, ...(body && { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+  });
+  assert.ok(response.ok, `${method} ${path}: ${response.status} ${await response.clone().text()}`);
+  return response.headers.get("content-type")?.includes("json") ? response.json() : null;
+}
+
+async function connect(token = mockTokens.oauth) {
+  const client = new Client({ name: "fronycanvas-test", version: "1.0.0" });
+  await client.connect(new StreamableHTTPClientTransport(new URL(`${mcp}/mcp`), {
+    requestInit: { headers: { Authorization: `Bearer ${token}` } },
+  }));
+  return client;
+}
+
+// Calls a tool and parses its JSON text answer.
+async function call(client, name, args) {
+  const result = await client.callTool({ name, arguments: args });
+  return { isError: result.isError === true, content: result.content, value: result.content[0].type === "text" ? JSON.parse(result.content[0].text) : null };
+}
+
+const noise = (width, height) => sharp({
+  create: { width, height, channels: 3, noise: { type: "gaussian", mean: 128, sigma: 50 } },
+}).png().toBuffer();
+
+async function seededCanvas() {
+  const project = await rest("", "POST", { name: "MCP 이야기" });
+  const canvas = await rest(`/${project.id}/canvases`, "POST", {
+    name: "1막", board: { ...emptyBoard(), nodes: [{ id: "intro", title: "도입", body: "비 오는 밤", props: [] }], start: "intro", layout: { intro: { x: 40, y: 40 } } },
+  });
+  return { project, canvas };
+}
+
+test("without a token /mcp answers 401 with the resource metadata pointer, and the metadata document is served at the suffixed path", async () => {
+  const response = await fetch(`${mcp}/mcp`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+  assert.equal(response.status, 401);
+  assert.equal(response.headers.get("www-authenticate"), `Bearer resource_metadata="https://canvas.frony.app${metadataPath}"`);
+  assert.equal((await response.json()).code, "unauthorized");
+  const inactive = await fetch(`${mcp}/mcp`, { method: "POST", headers: { Authorization: "Bearer fbat_revoked" } });
+  assert.equal(inactive.status, 401);
+  assert.match(inactive.headers.get("www-authenticate"), /^Bearer resource_metadata=/);
+
+  const metadata = await fetch(mcp + metadataPath);
+  assert.equal(metadata.status, 200);
+  assert.deepEqual(await metadata.json(), {
+    resource, authorization_servers: ["https://auth.frony.app"], bearer_methods_supported: ["header"], resource_name: "FronyCanvas",
+  });
+  assert.equal((await fetch(`${mcp}/api/projects`)).status, 404);
+});
+
+test("CORS: preflights pass without a token, and /mcp and the metadata route answer cross-origin", async () => {
+  const preflight = await fetch(`${mcp}/mcp`, {
+    method: "OPTIONS",
+    headers: { Origin: "https://claude.ai", "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "authorization, content-type, mcp-protocol-version" },
+  });
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get("access-control-allow-origin"), "*");
+  assert.equal(preflight.headers.get("access-control-allow-methods"), "GET, POST, DELETE, OPTIONS");
+  assert.equal(preflight.headers.get("access-control-allow-headers"), "authorization, content-type, mcp-protocol-version");
+  assert.equal(preflight.headers.get("access-control-expose-headers"), "WWW-Authenticate, Mcp-Session-Id");
+  const refused = await fetch(`${mcp}/mcp`, { method: "POST", headers: { Origin: "https://claude.ai" } });
+  assert.equal(refused.headers.get("access-control-allow-origin"), "*");
+  assert.match(refused.headers.get("access-control-expose-headers"), /WWW-Authenticate/);
+
+  const metaPreflight = await fetch(mcp + metadataPath, { method: "OPTIONS", headers: { Origin: "https://claude.ai", "Access-Control-Request-Method": "GET" } });
+  assert.equal(metaPreflight.status, 204);
+  assert.equal(metaPreflight.headers.get("access-control-allow-origin"), "*");
+  assert.equal(metaPreflight.headers.get("access-control-allow-methods"), "GET, OPTIONS");
+  const metaGet = await fetch(mcp + metadataPath, { headers: { Origin: "https://claude.ai" } });
+  assert.equal(metaGet.status, 200);
+  assert.equal(metaGet.headers.get("access-control-allow-origin"), "*");
+});
+
+test("FronyAuth unreachable gives 503, never 401 and never a pass", async () => {
+  mock.behaviour.drop = 2;
+  try {
+    const response = await fetch(`${mcp}/mcp`, { method: "POST", headers: { Authorization: "Bearer frony_not_cached", "Content-Type": "application/json" }, body: "{}" });
+    assert.equal(response.status, 503);
+    assert.equal(response.headers.get("www-authenticate"), null);
+    assert.equal((await response.json()).code, "auth_unavailable");
+  } finally {
+    mock.behaviour.drop = 0;
+  }
+  mock.behaviour.status = 500;
+  try {
+    const response = await fetch(`${mcp}/mcp`, { method: "POST", headers: { Authorization: "Bearer frony_also_not_cached" } });
+    assert.equal(response.status, 503);
+  } finally {
+    mock.behaviour.status = 200;
+  }
+});
+
+test("tools/list shows every tool with a description within 2 KB, and the instructions stay within 512 characters", async () => {
+  const client = await connect(mockTokens.key);
+  try {
+    const instructions = client.getInstructions();
+    assert.ok(instructions.length <= 512, `${instructions.length}`);
+    assert.match(instructions, /Call help first\./);
+    const { tools } = await client.listTools();
+    assert.deepEqual(tools.map((tool) => tool.name), [
+      "help", "list_projects", "read_project", "read_canvas", "create_canvas", "edit_canvas", "list_image_candidates",
+      "pick_image_candidate", "set_final_image", "view_image", "list_canvas_versions", "restore_canvas_version",
+    ]);
+    for (const tool of tools) assert.ok(Buffer.byteLength(tool.description) <= 2048, `${tool.name}: ${tool.description.length}`);
+    const guide = (await client.callTool({ name: "help", arguments: {} })).content[0].text;
+    for (const tool of tools) assert.ok(guide.includes(`\`${tool.name}\``), tool.name);
+    const unknown = await call(client, "delete_everything", {});
+    assert.deepEqual([unknown.isError, unknown.value.code, unknown.value.next_tool], [true, "unknown_tool", "help"]);
+    const bad = await call(client, "read_canvas", { project_id: "x" });
+    assert.deepEqual([bad.isError, bad.value.code, bad.value.message], [true, "invalid_arguments", "canvas_id is required. See the tool's inputSchema."]);
+  } finally {
+    await client.close();
+  }
+  assert.equal((await fetch(`${mcp}/mcp`, { headers: { Authorization: `Bearer ${mockTokens.key}` } })).status, 405);
+});
+
+test("a full flow: list, read, one edit with refs, read again, one history entry written by mcp", async () => {
+  const { project, canvas } = await seededCanvas();
+  const client = await connect();
+  try {
+    const listed = await call(client, "list_projects", {});
+    const row = listed.value.find((item) => item.id === project.id);
+    assert.deepEqual(row, { id: project.id, name: "MCP 이야기", canvases: [{ id: canvas.id, name: "1막", nodes: 1, containers: 0, edges: 0 }] });
+    const first = await call(client, "read_canvas", { project_id: project.id, canvas_id: canvas.id });
+    assert.match(first.value.revision, /^[0-9a-f]{64}$/);
+    assert.equal(first.value.nodes[0].body, "비 오는 밤");
+    assert.equal(first.value.layout, undefined);
+
+    const edit = await call(client, "edit_canvas", {
+      project_id: project.id, canvas_id: canvas.id, revision: first.value.revision,
+      changes: {
+        add_nodes: [{ ref: "a", title: "출발" }, { ref: "b", title: "갈림길", type: "장면" }, { ref: "c", title: "숲" }],
+        add_containers: [{ ref: "box", title: "여정", children: ["a", "b"] }],
+        add_edges: [{ ref: "e", from: "b", to: "c", title: "숲으로" }],
+        start: "a",
+      },
+    });
+    assert.equal(edit.isError, false, JSON.stringify(edit.value));
+    const { created, revision } = edit.value;
+    assert.deepEqual(Object.keys(created).sort(), ["a", "b", "box", "c", "e"]);
+
+    const second = await call(client, "read_canvas", { project_id: project.id, canvas_id: canvas.id });
+    assert.equal(second.value.revision, revision);
+    assert.equal(second.value.start, created.a);
+    assert.deepEqual(second.value.containers, [{ id: created.box, title: "여정", props: [], children: [created.a, created.b] }]);
+    assert.deepEqual(second.value.edges, [{ id: created.e, from: created.b, to: created.c, title: "숲으로", props: [], directed: true }]);
+    assert.deepEqual(second.value.outline, [{ container: created.box, children: [created.a, created.b] }, created.c, "intro"]);
+
+    // One write: one snapshot (the board before it) and mcp recorded as the producer of the board now stored.
+    const versions = await call(client, "list_canvas_versions", { project_id: project.id, canvas_id: canvas.id });
+    assert.equal(versions.value.versions.length, 1);
+    assert.equal(versions.value.versions[0].nodes, 1);
+    const index = JSON.parse(await readFile(join(dataDir, "projects", project.id, "canvases", canvas.id, "history", "index.json"), "utf8"));
+    assert.equal(index.current.source, "mcp");
+    // New elements carry no coordinates.
+    const stored = await rest(`/${project.id}/canvases/${canvas.id}`);
+    for (const id of Object.values(created)) assert.equal(stored.layout[id], undefined);
+
+    // A stale revision writes nothing.
+    const stale = await call(client, "edit_canvas", { project_id: project.id, canvas_id: canvas.id, revision: first.value.revision, changes: { remove: [created.c] } });
+    assert.deepEqual([stale.isError, stale.value.code, stale.value.retryable, stale.value.next_tool], [true, "stale_revision", true, "read_canvas"]);
+    // A failing change writes nothing either, and names its path.
+    const failing = await call(client, "edit_canvas", {
+      project_id: project.id, canvas_id: canvas.id, revision, changes: { add_nodes: [{ ref: "x", title: "x" }], add_edges: [{ from: "x", to: "ghost" }] },
+    });
+    assert.deepEqual([failing.value.code, failing.value.next_tool], ["invalid_change", "read_canvas"]);
+    assert.match(failing.value.message, /^add_edges\[0\]\.to: /);
+    assert.equal((await call(client, "read_canvas", { project_id: project.id, canvas_id: canvas.id })).value.revision, revision);
+
+    // Restoring the version brings the one-node board back as a new revision.
+    const restored = await call(client, "restore_canvas_version", { project_id: project.id, canvas_id: canvas.id, version_id: versions.value.versions[0].version_id });
+    assert.notEqual(restored.value.revision, revision);
+    assert.equal((await call(client, "read_canvas", { project_id: project.id, canvas_id: canvas.id })).value.nodes.length, 1);
+
+    const missing = await call(client, "read_canvas", { project_id: project.id, canvas_id: "00000000-0000-0000-0000-000000000000" });
+    assert.deepEqual([missing.value.code, missing.value.next_tool], ["not_found", "list_projects"]);
+
+    // A damaged stored board keeps the project listable and answers its own code on read.
+    const broken = await rest(`/${project.id}/canvases`, "POST", { name: "망가진" });
+    await writeFile(join(dataDir, "projects", project.id, "canvases", broken.id, "board.json"), '{"type":"fronycanvas-board","version":2}');
+    const rows = (await call(client, "list_projects", {})).value.find((item) => item.id === project.id).canvases;
+    assert.deepEqual(rows.find((item) => item.id === broken.id), { id: broken.id, name: "망가진", damaged: true });
+    const damaged = await call(client, "read_canvas", { project_id: project.id, canvas_id: broken.id });
+    assert.deepEqual([damaged.value.code, damaged.value.next_tool], ["invalid_board", "list_canvas_versions"]);
+  } finally {
+    await client.close();
+  }
+});
+
+test("create_canvas, image candidates, view_image and set_final_image", async () => {
+  const { project, canvas } = await seededCanvas();
+  const client = await connect();
+  try {
+    const made = await call(client, "create_canvas", { project_id: project.id, name: "2막" });
+    const fresh = await call(client, "read_canvas", { project_id: project.id, canvas_id: made.value.canvas_id });
+    assert.equal(fresh.value.revision, made.value.revision);
+    assert.equal(fresh.value.nodes.length, 0);
+
+    const files = [];
+    for (const width of [320, 240, 200]) {
+      const answer = await rest(`/${project.id}/canvases/${canvas.id}/images/intro/retrieval`, "POST", {
+        data: (await noise(width, 160)).toString("base64"), mimeType: "image/png", generation: { model: "noise", seed: width },
+      });
+      files.push(answer.set.retrieval.at(-1).file);
+    }
+    const listed = await call(client, "list_image_candidates", { project_id: project.id, canvas_id: canvas.id, node_id: "intro" });
+    assert.deepEqual(listed.value.retrieval.map((item) => [item.code, item.file, item.picked, item.width, item.generation.seed]),
+      [["R-01", files[0], false, 320, 320], ["R-02", files[1], false, 240, 240], ["R-03", files[2], false, 200, 200]]);
+    assert.equal(listed.value.final, null);
+
+    for (const file of files.slice(0, 2)) {
+      assert.equal((await call(client, "pick_image_candidate", { project_id: project.id, canvas_id: canvas.id, node_id: "intro", file, picked: true })).isError, false);
+    }
+    const full = await call(client, "pick_image_candidate", { project_id: project.id, canvas_id: canvas.id, node_id: "intro", file: files[2], picked: true });
+    assert.deepEqual([full.value.code, full.value.next_tool], ["picks_full", "pick_image_candidate"]);
+
+    const image = await client.callTool({ name: "view_image", arguments: { project_id: project.id, file: files[1] } });
+    assert.equal(image.content[0].type, "image");
+    assert.equal(image.content[0].mimeType, "image/webp");
+    const thumb = await sharp(Buffer.from(image.content[0].data, "base64")).metadata();
+    assert.deepEqual([thumb.format, thumb.width], ["webp", 240]);
+    assert.match(image.content[1].text, /candidate R-02 of node intro in canvas "1막"/);
+
+    const { revision } = (await call(client, "read_canvas", { project_id: project.id, canvas_id: canvas.id })).value;
+    const outside = await call(client, "set_final_image", { project_id: project.id, canvas_id: canvas.id, node_id: "intro", file: "a".repeat(64), revision });
+    assert.deepEqual([outside.value.code, outside.value.next_tool], ["unknown_file", "list_image_candidates"]);
+    const final = await call(client, "set_final_image", { project_id: project.id, canvas_id: canvas.id, node_id: "intro", file: files[1], revision });
+    assert.equal(final.isError, false, JSON.stringify(final.value));
+    assert.equal((await rest(`/${project.id}/canvases/${canvas.id}`)).nodes[0].image, files[1]);
+    const after = await call(client, "read_canvas", { project_id: project.id, canvas_id: canvas.id });
+    assert.equal(after.value.revision, final.value.revision);
+    assert.deepEqual(after.value.images.intro, { retrieval: 3, picks: 2, refine: 0, final: { file: files[1], code: "R-02" } });
+  } finally {
+    await client.close();
+  }
+});

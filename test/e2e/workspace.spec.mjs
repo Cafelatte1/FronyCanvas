@@ -4,6 +4,9 @@ import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import sharp from "sharp";
 import { unzipSync } from "fflate";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { mockTokens } from "../mock-introspect.mjs";
 import { exampleProject } from "../../frontend/src/project-files.js";
 
 const button = (page, name) => page.getByRole("button", { name, exact: true });
@@ -1867,6 +1870,49 @@ test("an outside write while typing leaves the typed text, and the next save mee
   await expect(page.getByText("다른 곳(다른 탭이나 AI)에서 먼저 저장했어요. 내 편집 내용을 복구본으로 저장할 수 있어요.")).toBeVisible();
   await expect(body).toHaveValue("타이핑 중 계속");
   await expect(button(page, "복구본으로 저장")).toBeVisible();
+});
+
+// An edit over MCP (FCV-021) on 5512, as claude.ai would make it, with a bearer the mock introspection accepts.
+test("an edit_canvas call over MCP shows its new nodes in the open tab without a reload, clear of the existing cards", async ({ page, request }, info) => {
+  const name = `MCP edit ${info.project.name}`;
+  const { project, canvas } = await liveCanvas(request, name, [node("a", "한 장면"), node("b", "다음 장면")]);
+  await open(page, name, "Board");
+  await page.evaluate(() => { window.__samePage = true; });
+
+  const client = new Client({ name: "e2e", version: "1.0.0" });
+  await client.connect(new StreamableHTTPClientTransport(new URL("http://127.0.0.1:5512/mcp"), {
+    requestInit: { headers: { Authorization: `Bearer ${mockTokens.key}` } },
+  }));
+  try {
+    const read = JSON.parse((await client.callTool({ name: "read_canvas", arguments: { project_id: project.id, canvas_id: canvas.id } })).content[0].text);
+    const edit = await client.callTool({
+      name: "edit_canvas",
+      arguments: {
+        project_id: project.id, canvas_id: canvas.id, revision: read.revision,
+        changes: {
+          add_nodes: [{ ref: "x", title: "MCP 첫째" }, { ref: "y", title: "MCP 둘째" }, { ref: "z", title: "MCP 셋째" }],
+          add_containers: [{ ref: "box", title: "MCP 묶음", children: ["y", "z"] }],
+          add_edges: [{ from: "a", to: "x" }],
+        },
+      },
+    });
+    expect(edit.isError).toBeFalsy();
+  } finally {
+    await client.close();
+  }
+
+  const surface = page.locator(".board-surface");
+  for (const title of ["MCP 첫째", "MCP 둘째", "MCP 셋째", "MCP 묶음"]) await expect(surface.getByText(title, { exact: true })).toBeVisible();
+  await expect(page.locator(".board-status > span")).toHaveText("다른 곳에서 바뀐 내용을 불러왔어요");
+  expect(await page.evaluate(() => window.__samePage)).toBe(true);
+  const boxOf = (id) => page.locator(`[data-item-id="${id}"]`).boundingBox();
+  const existing = [await boxOf("a"), await boxOf("b")];
+  const added = [
+    await surface.locator('[data-kind="node"]', { hasText: "MCP 첫째" }).boundingBox(),
+    await surface.locator('[data-kind="container"]', { hasText: "MCP 묶음" }).boundingBox(),
+  ];
+  const overlaps = (one, two) => one.x < two.x + two.width && two.x < one.x + one.width && one.y < two.y + two.height && two.y < one.y + one.height;
+  for (const fresh of added) for (const old of existing) expect(overlaps(fresh, old)).toBe(false);
 });
 
 test("변경 이력 lists the version before an outside write and restores it", async ({ page, request }, info) => {

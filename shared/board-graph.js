@@ -203,6 +203,33 @@ export function groupNodes(board, nodeIds, container = {}) {
   };
 }
 
+// Adds a node or an empty container without a layout entry; the client places it (placeMissing).
+// Returns the board unchanged when the id is taken.
+export function addNode(board, node) {
+  if (elementTaken(board, node.id)) return board;
+  return { ...board, nodes: [...board.nodes, { title: "", body: "", props: [], ...node }] };
+}
+
+export function addContainer(board, container) {
+  if (elementTaken(board, container.id)) return board;
+  return { ...board, containers: [...board.containers, { title: "", props: [], ...container, nodes: [] }] };
+}
+
+// Sets content fields (title, body, type, props, image, directed) of a node, container or edge;
+// `undefined` removes a field. Layout is not touched.
+export function updateContent(board, id, fields) {
+  const apply = (element) => {
+    if (element.id !== id) return element;
+    const next = { ...element, ...fields };
+    for (const [key, value] of Object.entries(fields)) if (value === undefined) delete next[key];
+    return next;
+  };
+  return { ...board, nodes: board.nodes.map(apply), containers: board.containers.map(apply), edges: board.edges.map(apply) };
+}
+
+const elementTaken = (board, id) =>
+  [...board.nodes, ...board.containers, ...board.edges, ...board.decorations].some((element) => element.id === id);
+
 export function setStart(board, nodeId) {
   if (nodeId !== null && !hasNode(board, nodeId)) return board;
   return { ...board, start: nodeId };
