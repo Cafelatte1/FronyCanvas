@@ -128,7 +128,7 @@ test("scene text edits in place and its separate settings persist", async ({ pag
   const canvas = await (await request.post(path, { data: { name: "Scene editing" } })).json();
   await open(page, name, canvas.name);
 
-  for (const label of ["손", "장면", "텍스트", "사각형"]) {
+  for (const label of ["선택", "장면", "텍스트", "사각형"]) {
     const control = tool(page, label);
     await expect(control.locator("svg")).toBeVisible();
     expect(await control.textContent()).toBe("");
@@ -141,12 +141,21 @@ test("scene text edits in place and its separate settings persist", async ({ pag
   await tool(page, "장면").click();
   await page.locator(".board-placement").click({ position: { x: 185, y: 145 } });
   const scene = page.locator(".type-scene");
+  const markdown = "## 개요\n\n**첫차**가 들어온다.\n*다음 줄*이다.\n\n- 마지막 항목";
   await scene.getByRole("textbox", { name: "장면 제목" }).fill("지하철역");
-  await scene.getByRole("textbox", { name: "장면 설명 (Markdown)" }).fill("새벽에 **첫차**가 들어온다.");
+  await scene.getByRole("textbox", { name: "장면 설명 (Markdown)" }).fill(markdown);
   await button(scene, "편집 완료").click();
   await expect(scene.locator("svg.component-outline path")).toHaveAttribute("d", /C/);
   await expect(scene.locator(".scene-card")).toHaveCSS("font-family", /MyCanvasSketch/);
-  await expect(scene.getByText("새벽에 첫차가 들어온다.")).toBeVisible();
+  const body = scene.locator(".scene-card-markdown");
+  await expect(body.getByRole("heading", { name: "개요" })).toBeVisible();
+  await expect(body.getByRole("listitem")).toHaveText("마지막 항목");
+  const bold = await body.locator("strong").boundingBox();
+  const italic = await body.locator("em").boundingBox();
+  const lastLine = await body.getByRole("listitem").boundingBox();
+  const cardBody = await body.boundingBox();
+  expect(italic.y).toBeGreaterThan(bold.y);
+  expect(lastLine.y + lastLine.height).toBeLessThanOrEqual(cardBody.y + cardBody.height);
 
   await row.getByRole("tab", { name: "컴포넌트" }).click();
   const settings = page.getByRole("complementary", { name: "컴포넌트 설정" });
@@ -161,17 +170,74 @@ test("scene text edits in place and its separate settings persist", async ({ pag
 
   await scene.dblclick();
   await expect(scene.getByRole("textbox", { name: "장면 제목" })).toHaveValue("지하철역");
+  await expect(scene.getByRole("textbox", { name: "장면 설명 (Markdown)" })).toHaveValue(markdown);
   await scene.getByRole("textbox", { name: "장면 제목" }).fill("막차");
   await page.keyboard.press("Escape");
   await expect(scene.getByRole("textbox")).toHaveCount(0);
   const stored = async () => (await (await request.get(path + "/" + canvas.id)).json()).items[0];
   await expect.poll(stored).toMatchObject({
-    title: "막차", markdown: "새벽에 **첫차**가 들어온다.",
+    title: "막차", markdown,
     name: "오프닝 카드", fontFamily: "mono", fontSize: 24, textAlign: "right",
   });
   await open(page, name, canvas.name);
   await expect(scene.getByText("막차")).toBeVisible();
+  await expect(scene.getByRole("heading", { name: "개요" })).toBeVisible();
   await expect(scene.locator(".scene-card")).toHaveCSS("text-align", "right");
+});
+
+test("selection, panning, and zoom share the default tool", async ({ page, request }, info) => {
+  const name = "Navigation " + info.project.name;
+  const project = await (await request.post("/api/projects", { data: { name } })).json();
+  const board = {
+    type: "mycanvas-board", version: 1, files: {}, links: [], startSceneId: null,
+    viewport: { x: 0, y: 0, zoom: 1 },
+    items: [
+      { id: "one", type: "rect", x: 120, y: 160, width: 100, height: 80 },
+      { id: "two", type: "rect", x: 320, y: 160, width: 100, height: 80 },
+    ],
+  };
+  await request.post("/api/projects/" + project.id + "/canvases", { data: { name: "Navigation", board } });
+  await open(page, name, "Navigation");
+  await expect(tool(page, "선택")).toHaveAttribute("aria-pressed", "true");
+  await expect(tool(page, "손")).toHaveCount(0);
+
+  const surface = await page.locator(".board-surface").boundingBox();
+  const viewport = () => page.locator(".react-flow__viewport").evaluate((element) => {
+    const transform = new DOMMatrix(getComputedStyle(element).transform);
+    return { x: transform.e, y: transform.f, scale: transform.a };
+  });
+  const empty = { x: surface.x + surface.width - 150, y: surface.y + 50 };
+  async function drag(x, y, targetX, targetY) {
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(targetX, targetY, { steps: 8 });
+    await page.mouse.up();
+  }
+
+  await drag(empty.x, empty.y, empty.x + 50, empty.y + 20);
+  await expect.poll(viewport).toMatchObject({ x: 50, y: 20, scale: 1 });
+  await page.mouse.wheel(0, 100);
+  await expect.poll(viewport).toMatchObject({ x: 50, y: -30, scale: 1 });
+
+  const nodes = page.locator(".react-flow__node");
+  const first = await nodes.first().boundingBox();
+  const last = await nodes.last().boundingBox();
+  await page.keyboard.down("Shift");
+  await drag(first.x - 20, first.y - 20, last.x + last.width + 20, last.y + last.height + 20);
+  await page.keyboard.up("Shift");
+  await expect(page.locator(".flow-item.is-selected")).toHaveCount(2);
+  await page.mouse.click(empty.x, empty.y);
+
+  await drag(first.x + 50, first.y + 40, first.x + 85, first.y + 50);
+  await expect(page.locator(".flow-item.is-selected")).toHaveCount(1);
+  await expect.poll(async () => (await nodes.first().boundingBox()).x).toBeGreaterThan(first.x + 25);
+  await expect.poll(viewport).toMatchObject({ x: 50, y: -30, scale: 1 });
+
+  await page.mouse.move(empty.x, empty.y);
+  await page.keyboard.down("Control");
+  await page.mouse.wheel(0, -100);
+  await page.keyboard.up("Control");
+  await expect.poll(async () => (await viewport()).scale).toBeGreaterThan(1);
 });
 
 test("connection properties persist and control choice order on a narrow screen", async ({ page, request }, info) => {

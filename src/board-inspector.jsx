@@ -1,11 +1,6 @@
 import React from "react";
-import ReactMarkdown from "react-markdown";
 import { defaultLinkColor } from "./board-model.js";
-
-const markdownComponents = {
-  img: ({ alt }) => alt ? <span>[{alt}]</span> : null,
-  a: ({ href, children }) => <a href={href} target="_blank" rel="noreferrer">{children}</a>,
-};
+import { MarkdownText } from "./markdown.jsx";
 
 function previewImage(board, item) {
   const file = item?.fileId && board.files?.[item.fileId];
@@ -196,7 +191,7 @@ export function StoryPreview({ board, nodeId, history, choose, previous, restart
             <h2>{scene.title || "제목 없는 장면"}</h2>
             {image && <img src={image} alt={scene.title || "장면 이미지"} />}
             <div className="markdown">
-              <ReactMarkdown components={markdownComponents}>{scene.markdown || ""}</ReactMarkdown>
+              <MarkdownText>{scene.markdown || ""}</MarkdownText>
             </div>
             {choices.length ? (
               <div className="board-choice-list">

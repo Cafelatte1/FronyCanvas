@@ -14,12 +14,13 @@ import { CanvasItem, isTextComponent } from "./board-item.jsx";
 import "./board.css";
 
 const tools = [
-  ["select", "선택"], ["pan", "손"], ["scene", "장면"], ["text", "텍스트"],
+  ["select", "선택"], ["scene", "장면"], ["text", "텍스트"],
   ["rect", "사각형"], ["ellipse", "원"], ["link", "연결선"], ["stroke", "펜"],
 ];
 const placementTools = new Set(["scene", "text", "rect", "ellipse", "stroke"]);
 const emptySelection = { items: [], links: [] };
 const defaultViewport = { x: 0, y: 0, zoom: 1 };
+const zoomKeys = ["Meta", "Control"];
 
 const nodeTypes = { canvasItem: CanvasItem };
 
@@ -428,7 +429,8 @@ function BoardWorkspace({ active, busy, path, register, inspectorTarget, showIns
         <div className="board-tools">
           {tools.map(([id, label]) => (
             <button type="button" className="board-tool icon-tool" key={id} aria-pressed={tool === id}
-              aria-label={label} title={label} onClick={() => { setTool(id); finishEditing(); }}>
+              aria-label={label} title={id === "select" ? "선택 · 빈 곳을 드래그하거나 휠로 이동" : label}
+              onClick={() => { setTool(id); finishEditing(); }}>
               <BoardIcon icon={id} />
             </button>
           ))}
@@ -504,8 +506,9 @@ function BoardWorkspace({ active, busy, path, register, inspectorTarget, showIns
           nodesConnectable={tool === "select" || tool === "link"}
           nodesDraggable={tool === "select"}
           elementsSelectable={tool === "select" || tool === "link"}
-          selectionOnDrag={tool === "select"}
-          panOnDrag={tool === "pan" ? true : [1, 2]}
+          panOnDrag={tool === "select" ? [0, 1, 2] : [1, 2]}
+          panOnScroll
+          zoomActivationKeyCode={zoomKeys}
           selectionKeyCode="Shift"
           multiSelectionKeyCode="Shift"
           deleteKeyCode={null}

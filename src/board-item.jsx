@@ -1,7 +1,8 @@
 import React, { memo, useLayoutEffect, useMemo, useRef } from "react";
 import { Handle, NodeResizer, Position } from "@xyflow/react";
-import { plainMarkdown, safeColor } from "./board-model.js";
+import { safeColor } from "./board-model.js";
 import { BoardIcon } from "./board-icons.jsx";
+import { MarkdownText } from "./markdown.jsx";
 import { sketchFontFamily } from "./sketch-fonts.js";
 import { canvasInk, rectangleRadius, sketchShape } from "./sketch-shapes.js";
 
@@ -98,7 +99,9 @@ export const CanvasItem = memo(function CanvasItem({ data, selected, isConnectab
               <textarea className="node-inline-body nodrag nopan nowheel" aria-label="장면 설명 (Markdown)"
                 placeholder="장면 설명" value={item.markdown ?? ""} maxLength={500000}
                 onChange={(event) => update(id, { markdown: event.target.value })} />
-            ) : item.markdown && <p>{plainMarkdown(item.markdown)}</p>}
+            ) : item.markdown && (
+              <div className="scene-card-markdown"><MarkdownText>{item.markdown}</MarkdownText></div>
+            )}
           </div>
         </article>
       ) : type === "image" ? (

@@ -1,17 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import ReactMarkdown from "react-markdown";
 import { request } from "./storage.js";
 import { convertExcalidraw } from "./board-import.js";
 import { BoardEditor } from "./board-editor.jsx";
+import { MarkdownText } from "./markdown.jsx";
 import { sketchFontCss } from "./sketch-fonts.js";
 import { downloadProject, exampleProject } from "./project-files.js";
 import "./style.css";
-
-const markdownComponents = {
-  img: ({ alt }) => alt ? <span>[{alt}]</span> : null,
-  a: ({ href, children }) => <a href={href} target="_blank" rel="noreferrer">{children}</a>,
-};
 
 const themeOptions = [
   ["system", "시스템 따르기"],
@@ -95,7 +90,7 @@ function Notes({ draft, setDraft, dirty, busy, onSave }) {
       </div>
       {preview ? (
         <div className="markdown">
-          {draft ? <ReactMarkdown components={markdownComponents}>{draft}</ReactMarkdown> : <p>아직 작성한 설명이 없습니다.</p>}
+          {draft ? <MarkdownText>{draft}</MarkdownText> : <p>아직 작성한 설명이 없습니다.</p>}
         </div>
       ) : (
         <textarea
