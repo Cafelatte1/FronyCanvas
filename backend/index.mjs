@@ -4,7 +4,11 @@ import { access, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs
 import { dirname, join, resolve } from "node:path";
 import { emptyBoard, validateBoard } from "../shared/board.mjs";
 import { externalize, inline } from "./externalize.mjs";
-import { isFileId, meta as fileMeta, patchMeta, put, read as readFileBytes } from "./file-store.mjs";
+import { fileId, has as hasFile, isFileId, meta as fileMeta, patchMeta, put, read as readFileBytes } from "./file-store.mjs";
+import { readSet, updateSet } from "./image-sets.mjs";
+import {
+  addRefine, addRetrieval, isNodeId, removeRefine, removeRetrieval, setFiles, setPicked,
+} from "../shared/image-set.mjs";
 
 const app = express();
 // MYCANVAS_* names from before the rename still work when the new name is unset.
@@ -17,8 +21,18 @@ const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const base64 = /^[A-Za-z0-9+/]*={0,2}$/;
 const loopback = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]+)?$/i;
 
-function fail(status, message) {
-  throw Object.assign(new Error(message), { status });
+function fail(status, message, code) {
+  throw Object.assign(new Error(message), { status, ...(code && { code }) });
+}
+
+// Every error answer carries `code` (FCV-024), so outside tools can react without reading the message.
+const statusCodes = {
+  400: "bad_request", 403: "forbidden", 404: "not_found", 409: "conflict", 412: "stale_revision",
+  413: "too_large", 415: "json_required", 428: "revision_required", 500: "internal",
+};
+const apiCode = /^[a-z][a-z_]*$/;
+function sendError(res, status, message, code) {
+  res.status(status).json({ error: message, message, code: apiCode.test(code ?? "") ? code : statusCodes[status] ?? "error" });
 }
 
 function title(value) {
@@ -205,9 +219,9 @@ function parseBackup(value) {
 app.disable("x-powered-by");
 app.use((req, res, next) => {
   const authority = req.get("host") || "";
-  if (!loopback.test(authority)) return res.sendStatus(403);
+  if (!loopback.test(authority)) return sendError(res, 403, "이 주소로는 열 수 없습니다.");
   const origin = req.get("origin");
-  if (origin && origin !== "http://" + authority) return res.sendStatus(403);
+  if (origin && origin !== "http://" + authority) return sendError(res, 403, "다른 사이트의 요청은 받지 않습니다.");
   res.set("X-Content-Type-Options", "nosniff");
   res.set("Cross-Origin-Resource-Policy", "same-origin");
   next();
@@ -215,7 +229,7 @@ app.use((req, res, next) => {
 app.use("/api", (req, res, next) => {
   res.set("Cache-Control", "no-store");
   if (["POST", "PUT", "PATCH"].includes(req.method) && !req.is("application/json")) {
-    return res.status(415).json({ error: "JSON 요청만 허용됩니다." });
+    return sendError(res, 415, "JSON 요청만 허용됩니다.");
   }
   next();
 });
@@ -428,11 +442,16 @@ function fileNotFound() {
   fail(404, "이미지를 찾을 수 없습니다. 먼저 POST /api/projects/:id/files로 올리세요.");
 }
 
-app.post("/api/projects/:projectId/files", async (req, res) => {
-  const { data, mimeType, name, generation, extra } = req.body ?? {};
+// The upload body of POST /files: { bytes, mimeType, options } once its shape is checked.
+function uploadBody(body) {
+  const { data, mimeType, name, generation, extra } = body ?? {};
   if (typeof data !== "string" || !data || !base64.test(data)) fail(400, "data에는 이미지 바이트를 base64로 넣으세요.");
   if (typeof mimeType !== "string") fail(400, "mimeType에는 image/png, image/jpeg, image/webp 또는 image/gif를 넣으세요.");
-  const bytes = Buffer.from(data, "base64");
+  return { bytes: Buffer.from(data, "base64"), mimeType, options: { name, generation, extra } };
+}
+
+app.post("/api/projects/:projectId/files", async (req, res) => {
+  const { bytes, mimeType, options: { name, generation, extra } } = uploadBody(req.body);
   const result = await withProjectLock(req.params.projectId, async () => {
     const { path } = await projectMetadata(req.params.projectId);
     return put(path, bytes, mimeType, { name, generation, extra });
@@ -467,7 +486,101 @@ app.patch("/api/projects/:projectId/files/:fileId/meta", async (req, res) => {
   res.json(info);
 });
 
-app.use("/api", (_req, res) => res.status(404).json({ error: "요청을 찾을 수 없습니다." }));
+// Image candidates per node (FCV-024): Retrieval, picks and Refine in canvases/<c>/images/<nodeId>.json.
+// The final image is the node's `image` in board.json, set by the editor's save.
+async function storedNodes(projectId, canvasId) {
+  return withProjectLock(projectId, async () => {
+    const { path } = await canvasMetadata(projectId, canvasId);
+    let board;
+    try {
+      board = validateBoard(await readJSON(join(path, "board.json")));
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+      board = { nodes: [] };
+    }
+    return { projectPath: folder(projects, projectId), canvasPath: path, nodes: new Set(board.nodes.map((node) => node.id)) };
+  });
+}
+
+async function storedNode({ projectId, canvasId, nodeId }) {
+  const found = await storedNodes(projectId, canvasId);
+  if (!isNodeId(nodeId) || !found.nodes.has(nodeId)) {
+    fail(404, "저장된 캔버스에 이 노드가 없습니다. 캔버스를 저장한 뒤 다시 시도하세요.", "node_not_found");
+  }
+  return found;
+}
+
+async function setAnswer(projectPath, set) {
+  const meta = {};
+  for (const id of setFiles(set)) {
+    const info = await fileMeta(projectPath, id);
+    if (info) meta[id] = info;
+  }
+  return { set, meta };
+}
+
+// Either { file } naming a stored image, or the upload body of POST /files to store and add in one call.
+async function candidate(projectPath, body) {
+  if (body?.file === undefined) {
+    const upload = uploadBody(body);
+    return { id: fileId(upload.bytes), upload };
+  }
+  if (!isFileId(body.file)) fail(400, "file에는 64자리 16진수(sha256) 이미지 id를 넣으세요.", "unknown_file");
+  if (!(await hasFile(projectPath, body.file))) {
+    fail(404, "이 프로젝트에 없는 이미지입니다. 먼저 POST /api/projects/:id/files로 올리거나 data로 함께 보내세요.", "file_not_found");
+  }
+  return { id: body.file };
+}
+
+// Runs one set op in the sidecar's queue. An upload is stored only after the op accepts it, so a
+// refused image leaves no file behind.
+async function changeSet(req, res, op, body) {
+  const { projectPath, canvasPath } = await storedNode(req.params);
+  const added = body && await candidate(projectPath, body);
+  const set = await updateSet(canvasPath, req.params.nodeId, async (current) => {
+    const next = op(current, added?.id);
+    if (added?.upload) {
+      const { bytes, mimeType, options } = added.upload;
+      await withProjectLock(req.params.projectId, () => put(projectPath, bytes, mimeType, options));
+    }
+    return next;
+  });
+  res.json(await setAnswer(projectPath, set));
+}
+
+const imageSets = "/api/projects/:projectId/canvases/:canvasId/images";
+
+app.get(imageSets, async (req, res) => {
+  const { canvasPath, nodes } = await storedNodes(req.params.projectId, req.params.canvasId);
+  const sets = {};
+  for (const nodeId of nodes) {
+    const set = await readSet(canvasPath, nodeId);
+    if (set.retrieval.length) sets[nodeId] = set;
+  }
+  res.json({ sets });
+});
+
+app.get(`${imageSets}/:nodeId`, async (req, res) => {
+  const { projectPath, canvasPath } = await storedNode(req.params);
+  res.json(await setAnswer(projectPath, await readSet(canvasPath, req.params.nodeId)));
+});
+
+app.post(`${imageSets}/:nodeId/retrieval`, (req, res) =>
+  changeSet(req, res, (set, id) => addRetrieval(set, id), req.body ?? {}));
+
+app.delete(`${imageSets}/:nodeId/retrieval/:file`, (req, res) =>
+  changeSet(req, res, (set) => removeRetrieval(set, req.params.file)));
+
+app.put(`${imageSets}/:nodeId/retrieval/:file/picked`, (req, res) =>
+  changeSet(req, res, (set) => setPicked(set, req.params.file, req.body?.picked)));
+
+app.post(`${imageSets}/:nodeId/refine/:parent`, (req, res) =>
+  changeSet(req, res, (set, id) => addRefine(set, req.params.parent, id), req.body ?? {}));
+
+app.delete(`${imageSets}/:nodeId/refine/:parent/:file`, (req, res) =>
+  changeSet(req, res, (set) => removeRefine(set, req.params.parent, req.params.file)));
+
+app.use("/api", (_req, res) => sendError(res, 404, "요청을 찾을 수 없습니다."));
 
 // Replace the old Excalidraw worker at its original URL so its offline page
 // cannot hide FronyCanvas. Leave localStorage, IndexedDB, and caches untouched.
@@ -483,14 +596,16 @@ app.get(["/sw.js", "/service-worker.js"], (_req, res) => {
 app.use(express.static("dist"));
 app.use((error, _req, res, _next) => {
   if (error.code === "ENOENT") {
-    return res.status(404).json({ error: "프로젝트 또는 캔버스를 찾을 수 없습니다." });
+    return sendError(res, 404, "프로젝트 또는 캔버스를 찾을 수 없습니다.");
   }
   if (error.status >= 400 && error.status < 500) {
-    const message = error.type === "entity.too.large" ? "프로젝트 또는 캔버스 용량을 초과했습니다." : error.message;
-    return res.status(error.status).json({ error: message });
+    if (error.type === "entity.too.large") return sendError(res, error.status, "프로젝트 또는 캔버스 용량을 초과했습니다.", "too_large");
+    if (error.type === "entity.parse.failed") return sendError(res, error.status, "JSON 본문을 읽을 수 없습니다.", "invalid_json");
+    // Only codes we set ourselves; Node's own (ENOENT, ERR_…) never reach the answer.
+    return sendError(res, error.status, error.message, typeof error.code === "string" && apiCode.test(error.code) ? error.code : undefined);
   }
   console.error(error);
-  res.status(500).json({ error: "작업 파일을 읽거나 저장하지 못했습니다." });
+  sendError(res, 500, "작업 파일을 읽거나 저장하지 못했습니다.");
 });
 
 await mkdir(projects, { recursive: true });

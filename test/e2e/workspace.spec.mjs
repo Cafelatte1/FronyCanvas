@@ -15,6 +15,20 @@ const pixelId = createHash("sha256").update(Buffer.from(pixel, "base64")).digest
 const noisePng = sharp({ create: { width: 96, height: 64, channels: 3, noise: { type: "gaussian", mean: 128, sigma: 50 } } })
   .png().toBuffer();
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+// A fresh noise PNG each call, with a full generation block: an image candidate's upload body (FCV-024).
+const noiseImage = (width, height) => sharp({ create: { width, height, channels: 3, noise: { type: "gaussian", mean: 128, sigma: 50 } } })
+  .png().toBuffer();
+async function candidateUpload(width, height) {
+  return {
+    data: (await noiseImage(width, height)).toString("base64"), mimeType: "image/png", name: `noise-${width}x${height}.png`,
+    generation: {
+      model: "gpt-image-1", provider: "OpenAI", tool: "Codex CLI", toolVersion: "0.171.0", createdAt: "2026-12-14T09:30:00Z",
+      prompt: "눈 덮인 산장, 불빛", negativePrompt: "text", seed: width * height, size: `${width}x${height}`, quality: "high",
+      style: "watercolor", upscale: 1, references: [],
+    },
+    extra: { 장면: "산장" },
+  };
+}
 const filesOf = (projectId) => readdir(join(process.env.FRONYCANVAS_E2E_DATA_DIR, "projects", projectId, "files"));
 
 async function open(page, project, canvas) {
@@ -855,7 +869,7 @@ for (const theme of ["light", "dark"]) {
         end: { x: 780, y: 40, width: 240, height: 160 },
       },
     });
-    await request.post(`/api/projects/${project.id}/canvases`, { data: { name: "Look", board } });
+    const look = await (await request.post(`/api/projects/${project.id}/canvases`, { data: { name: "Look", board } })).json();
     await request.post(`/api/projects/${project.id}/canvases`, { data: { name: "Other notes" } });
     await page.goto("/");
     await button(page, "설정 열기").click();
@@ -970,7 +984,98 @@ for (const theme of ["light", "dark"]) {
         document.fonts.check('700 25px Gaegu', "눈보라 속 조난") &&
         document.fonts.check('400 14px "Gowun Dodum"', "길을 잃은 주인공이 헤맨다");
     })).toBe(true);
+
+    // The image view (FCV-024): step links, buttons, metadata labels and values, and the tile tags.
+    const set = `/api/projects/${project.id}/canvases/${look.id}/images/middle`;
+    const added = [];
+    for (const [width, height] of [[90, 60], [60, 90], [70, 70]]) {
+      const response = await request.post(`${set}/retrieval`, { data: await candidateUpload(width, height) });
+      expect(response.status()).toBe(200);
+      added.push((await response.json()).set.retrieval.at(-1).file);
+    }
+    for (const file of added.slice(0, 2)) await request.put(`${set}/retrieval/${file}/picked`, { data: { picked: true } });
+    expect((await request.post(`${set}/refine/${added[0]}`, { data: await candidateUpload(80, 50) })).status()).toBe(200);
+    await page.locator('[data-item-id="middle"]').click({ button: "right" });
+    await page.getByRole("menuitem", { name: "이미지 고르기" }).click();
+    const view = page.getByRole("dialog", { name: "이미지 고르기" });
+    await expect(view.getByText("모델")).toBeVisible();
+    const before = await contrastOf(page, [
+      ["step link current", ".curation-step[aria-current=step]"],
+      ["step link done", ".curation-step.is-done:not([aria-current])"],
+      ["step link done detail", ".curation-step.is-done:not([aria-current]) .curation-step-detail"],
+      ["step link open", ".curation-step:not(.is-done):not([aria-current])"],
+      ["step link open detail", ".curation-step:not(.is-done):not([aria-current]) .curation-step-detail"],
+      ["close button", ".curation-close"],
+      ["pill on", ".curation-bar .curation-pill.is-on"],
+      ["pill off", ".curation-bar .curation-pill:not(.is-on)"],
+      ["pick button", ".curation-figure .curation-pill"],
+      ["remove button", ".curation-ghost"],
+      ["final button", ".curation-figure .curation-final"],
+      ["add tile", ".curation-add:not(:disabled)"],
+      ["strip heading", ".curation-strip-head"],
+      ["tile code", ".curation-tile-code"],
+      ["pick tag", ".curation-tag.tag-pick"],
+      ["figure code", ".curation-figure figcaption strong"],
+      ["figure note", ".curation-figure figcaption .curation-muted"],
+      ["metadata heading", ".curation-meta h3"],
+      ["metadata section", ".curation-meta-label"],
+      ["metadata label", ".curation-meta dt"],
+      ["metadata value", ".curation-meta dd"],
+      ["metadata prompt", ".curation-meta .is-wide dd"],
+      ["metadata lineage", ".curation-lineage-line"],
+      ["view label", ".curation-bar > .curation-muted"],
+      ["key hint", ".curation-keys"],
+      ["key cap", ".curation-keys kbd"],
+    ]);
+    await page.keyboard.press("Space");
+    await page.keyboard.press("f");
+    await page.keyboard.press("2");
+    await expect(view.locator(".curation-tag.tag-final")).toBeVisible();
+    const after = await contrastOf(page, [
+      ["final tag", ".curation-tag.tag-final"],
+      ["compare tag", ".curation-tag.tag-compare"],
+      ["compare chip", ".curation-chip"],
+      ["chosen final button", ".curation-final.is-final"],
+      ["refine group heading", ".curation-group h4"],
+      ["notice", ".curation-notice"],
+    ]);
+    info.annotations.push({ type: "image view contrast", description: JSON.stringify({ ...before, ...after }) });
+    for (const [label, ratio] of Object.entries({ ...before, ...after })) expect(ratio, label).toBeGreaterThanOrEqual(4.5);
   });
+}
+
+// WCAG contrast of each check's text colour against the first opaque background behind it.
+function contrastOf(page, checks) {
+  return page.evaluate((checks) => {
+    const rgb = (value) => {
+      const parts = value.match(/^rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?\)$/);
+      if (!parts) throw new Error(`unparsed colour ${value}`);
+      return { channels: parts.slice(1, 4).map(Number), alpha: parts[4] === undefined ? 1 : Number(parts[4]) };
+    };
+    const luminance = ({ channels }) => {
+      const [r, g, b] = channels.map((channel) => {
+        const c = channel / 255;
+        return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const background = (element) => {
+      for (let node = element; node; node = node.parentElement) {
+        const color = rgb(getComputedStyle(node).backgroundColor);
+        if (color.alpha === 1) return color;
+        if (color.alpha > 0) throw new Error(`translucent background on ${node.className}`);
+      }
+      throw new Error("no opaque background");
+    };
+    const results = {};
+    for (const [label, selector] of checks) {
+      const element = document.querySelector(selector);
+      if (!element) throw new Error(`missing ${selector}`);
+      const [a, b] = [luminance(rgb(getComputedStyle(element).color)), luminance(background(element))].sort((x, y) => y - x);
+      results[label] = Math.round((a + 0.05) / (b + 0.05) * 100) / 100;
+    }
+    return results;
+  }, checks);
 }
 
 const childOrder = (board, id) => board.containers.find((item) => item.id === id)?.nodes;
@@ -1182,4 +1287,140 @@ test("playback walks into a container, through its order and out by its own choi
   await heading("길을 고른다");
   await button(preview, "처음부터").click();
   await heading("낯선 편지");
+});
+
+test("image candidates: add, pick with P, refine, choose a final with F, and it all persists", async ({ page, request }, info) => {
+  const fixture = await canvasWith(request, `Image candidates ${info.project.name}`, boardV2({
+    nodes: [node("cabin", "산장 발견")], layout: { cabin: { x: 80, y: 60, width: 260, height: 320 } },
+  }));
+  await open(page, fixture.project, fixture.canvas);
+  await page.locator('[data-item-id="cabin"]').click({ button: "right" });
+  await page.getByRole("menuitem", { name: "이미지 고르기" }).click();
+  const view = page.getByRole("dialog", { name: "이미지 고르기" });
+  await expect(view).toBeFocused();
+  const step = (name) => view.getByRole("navigation", { name: "단계" }).getByRole("button", { name: new RegExp(name) });
+  await expect(step("Retrieval")).toHaveAttribute("aria-current", "step");
+
+  const pngs = await Promise.all([[96, 64], [64, 96], [80, 80]].map(([w, h]) => noiseImage(w, h)));
+  const [retrieval] = await Promise.all([page.waitForEvent("filechooser"), button(view, "Retrieval 이미지 추가").click()]);
+  await retrieval.setFiles(pngs.map((buffer, index) => ({ name: `noise-${index + 1}.png`, mimeType: "image/png", buffer })));
+  for (const code of ["R-01", "R-02", "R-03"]) await expect(button(view, `${code} 보기`)).toBeVisible();
+  await expect(step("Retrieval")).toContainText("3/20 · 찜 0/2");
+
+  await button(view, "R-01 보기").click();
+  await page.keyboard.press("p");
+  await expect(view.locator('[data-file] .tag-pick')).toHaveCount(1);
+  await button(view, "R-03 보기").click();
+  await page.keyboard.press("p");
+  await expect(step("Retrieval")).toContainText("찜 2/2");
+  await button(view, "R-02 보기").click();
+  await page.keyboard.press("p");
+  await expect(view.getByRole("alert")).toContainText("찜은 2장까지");
+
+  await page.keyboard.press("2");
+  await expect(step("Refine")).toHaveAttribute("aria-current", "step");
+  const refines = await Promise.all([[120, 80], [80, 120]].map(([w, h]) => noiseImage(w, h)));
+  const [refine] = await Promise.all([page.waitForEvent("filechooser"), button(view, "R-01에 Refine 이미지 추가").click()]);
+  await refine.setFiles(refines.map((buffer, index) => ({ name: `refine-${index + 1}.png`, mimeType: "image/png", buffer })));
+  await expect(view.getByText("R-01에서 다듬은 2/5")).toBeVisible();
+  await expect(view.getByText("R-03에서 다듬은 0/5")).toBeVisible();
+
+  // Unpicking a pick that has Refine images is refused with the message.
+  await page.keyboard.press("1");
+  await button(view, "R-01 보기").click();
+  await page.keyboard.press("p");
+  await expect(view.getByRole("alert")).toHaveText("Refine 이미지를 먼저 빼세요");
+  await expect(step("Retrieval")).toContainText("찜 2/2");
+
+  await page.keyboard.press("2");
+  await button(view, "R1-2 보기").click();
+  await page.keyboard.press("f");
+  await expect(step("최종")).toContainText("R1-2");
+  await page.keyboard.press("3");
+  await expect(step("최종")).toHaveAttribute("aria-current", "step");
+  await expect(view.getByRole("listitem", { name: "R1-2" }).getByRole("button", { name: "★ 최종" })).toHaveAttribute("aria-pressed", "true");
+  await expect(view.locator(".curation-lineage-line")).toHaveText("R-01 → R1-2");
+  await expect(view.locator(".curation-figure figcaption")).toContainText("R-01 → R1-2");
+  await button(view, "닫기").click();
+  await expect(view).toHaveCount(0);
+
+  const finalId = sha256(refines[1]);
+  const card = page.locator('[data-item-id="cabin"]');
+  await expect(card.locator(".scene-card img")).toHaveAttribute("src", new RegExp(`/files/${finalId}/thumb$`));
+  await expect(card.locator(".scene-image-status")).toHaveText("Retrieval 3/20 · 찜 2 · Refine 2");
+  await savedPill(page);
+  expect((await fixture.stored()).nodes[0].image).toBe(finalId);
+  // Undo takes the final back off the card.
+  await tool(page, "실행 취소").click();
+  await expect(card.locator(".scene-card img")).toHaveCount(0);
+  await tool(page, "다시 실행").click();
+  await savedPill(page);
+
+  await page.reload();
+  await open(page, fixture.project, fixture.canvas);
+  await expect(card.locator(".scene-card img")).toHaveAttribute("src", new RegExp(`/files/${finalId}/thumb$`));
+  await expect(card.locator(".scene-image-status")).toHaveText("Retrieval 3/20 · 찜 2 · Refine 2");
+  await card.locator(".scene-card img").dblclick();
+  await expect(step("Retrieval")).toContainText("3/20 · 찜 2/2");
+  await expect(step("Refine")).toContainText("2");
+  await expect(step("최종")).toContainText("R1-2");
+  await page.keyboard.press("Escape");
+  await expect(view).toHaveCount(0);
+});
+
+test("the add tiles turn off at the Retrieval and Refine limits", async ({ page, request }, info) => {
+  const fixture = await canvasWith(request, `Image limits ${info.project.name}`, boardV2({ nodes: [node("cabin", "산장 발견")] }));
+  const project = (await (await request.get("/api/projects")).json()).find((item) => item.name === fixture.project);
+  const canvas = (await (await request.get(`/api/projects/${project.id}`)).json()).canvases[0];
+  const set = `/api/projects/${project.id}/canvases/${canvas.id}/images/cabin`;
+  const files = [];
+  for (let n = 0; n < 20; n += 1) {
+    const response = await request.post(`${set}/retrieval`, { data: { data: (await noiseImage(12 + n, 10)).toString("base64"), mimeType: "image/png" } });
+    files.push((await response.json()).set.retrieval.at(-1).file);
+  }
+  await request.put(`${set}/retrieval/${files[0]}/picked`, { data: { picked: true } });
+  for (let n = 0; n < 5; n += 1) {
+    await request.post(`${set}/refine/${files[0]}`, { data: { data: (await noiseImage(40, 12 + n)).toString("base64"), mimeType: "image/png" } });
+  }
+  const refused = await request.post(`${set}/retrieval`, { data: { data: (await noiseImage(50, 50)).toString("base64"), mimeType: "image/png" } });
+  expect(refused.status()).toBe(409);
+  expect((await refused.json()).code).toBe("retrieval_full");
+
+  await open(page, fixture.project, fixture.canvas);
+  await page.locator('[data-item-id="cabin"]').click({ button: "right" });
+  await page.getByRole("menuitem", { name: "이미지 고르기" }).click();
+  const view = page.getByRole("dialog", { name: "이미지 고르기" });
+  await expect(button(view, "Retrieval 이미지 추가")).toBeDisabled();
+  await expect(view.locator(".curation-strip-head")).toContainText("Retrieval은 20장까지예요");
+  await page.keyboard.press("2");
+  await expect(button(view, "R-01에 Refine 이미지 추가")).toBeDisabled();
+  await expect(view.getByText("찜 하나에 Refine은 5장까지예요.")).toBeVisible();
+});
+
+test("the image view opens from the card's edit actions, takes dropped files and keeps a Retrieval final in 최종", async ({ page, request }, info) => {
+  const fixture = await canvasWith(request, `Image drop ${info.project.name}`, boardV2({
+    nodes: [node("cabin", "산장 발견", { body: "불빛" })], layout: { cabin: { x: 80, y: 60, width: 260, height: 260 } },
+  }));
+  await open(page, fixture.project, fixture.canvas);
+  await page.locator('[data-item-id="cabin"] .canvas-markdown').dblclick();
+  await button(page, "이미지 고르기").click();
+  const view = page.getByRole("dialog", { name: "이미지 고르기" });
+  await expect(view).toBeVisible();
+  const png = await noiseImage(72, 48);
+  await view.evaluate((element, data) => {
+    const bytes = Uint8Array.from(atob(data), (char) => char.charCodeAt(0));
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File([bytes], "drop.png", { type: "image/png" }));
+    const target = element.querySelector(".curation-stage");
+    for (const type of ["dragover", "drop"]) target.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer }));
+  }, png.toString("base64"));
+  await expect(button(view, "R-01 보기")).toBeVisible();
+  // An unpicked Retrieval image can be the final too, and 최종 shows it under its own code.
+  await page.keyboard.press("f");
+  await page.keyboard.press("3");
+  await expect(view.getByRole("listitem", { name: "R-01" }).getByRole("button", { name: "★ 최종" })).toBeVisible();
+  await expect(view.locator(".curation-lineage-line")).toHaveText("R-01");
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".react-flow__node")).toHaveCount(1);
+  await expect(page.locator('[data-item-id="cabin"] .scene-card img')).toHaveAttribute("src", new RegExp(`/files/${sha256(png)}/thumb$`));
 });

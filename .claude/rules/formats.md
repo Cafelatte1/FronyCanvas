@@ -19,6 +19,9 @@ paths:
   - "backend/file-store.mjs"
   - "shared/image-meta.mjs"
   - "frontend/src/image-files.js"
+  - "shared/image-set.mjs"
+  - "backend/image-sets.mjs"
+  - "frontend/src/image-curation.jsx"
 ---
 # Board, backup and clipboard formats
 - `validateBoard` in `shared/board.mjs` is the one gate for saves, canvas imports, backup restores and clipboard pastes: it accepts v1 (migrated through `migrateBoard`) or v2 and always returns v2 with `type: "fronycanvas-board"` (FCV-017).
@@ -32,3 +35,4 @@ paths:
 - Tests keep fixtures in the old names to prove they still load; do not convert them.
 - Stored boards reference images by file-store id (sha256 of the uploaded bytes) with `files: {}`; only portable forms (clipboard, JSON export, backup) carry inline `files`, which the server externalizes after `validateBoard` on every write path (FCV-023).
 - Image metadata follows `shared/image-meta.mjs` (schema 1): known `generation` fields are typed and an unknown key is refused toward `extra`; add a field by raising the schema, never by loosening the check (FCV-023).
+- A node's image candidates live in `canvases/<c>/images/<nodeId>.json` (Retrieval ≤20 with ≤2 picks, Refine ≤5 per pick) and change only through the `shared/image-set.mjs` ops inside the server's per-file queue, so outside tools and the browser never overwrite each other; the chosen final stays `node.image` in `board.json` (FCV-024).

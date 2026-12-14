@@ -2,7 +2,7 @@ import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { spawn } from "node:child_process";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
@@ -334,4 +334,120 @@ test("a saved board stores its inline images and refuses a ref the store does no
   assert.equal(missing.status, 400);
   assert.match((await missing.json()).error, /이미지 1개/);
   assert.deepEqual(await (await request(path)).json(), stored);
+});
+
+// FCV-024: a node's image candidates.
+async function canvasWithNode(name) {
+  const project = await created("", { name });
+  const node = { id: "scene-1", title: "산장", body: "", props: [] };
+  const canvas = await created(`/${project.id}/canvases`, { name: "Board", board: { ...emptyBoard(), nodes: [node] } });
+  const sets = `/${project.id}/canvases/${canvas.id}/images`;
+  return { project, canvas, sets, set: `${sets}/scene-1` };
+}
+
+async function refusedWith(response, status, code) {
+  const body = await response.json();
+  assert.equal(response.status, status, JSON.stringify(body));
+  assert.equal(body.code, code);
+  assert.match(body.message, /[가-힣]/);
+  assert.equal(body.error, body.message);
+  return body;
+}
+
+test("image candidate endpoints add, pick, refine and remove, and answer { set, meta }", async () => {
+  const { project, canvas, sets, set } = await canvasWithNode("Candidates");
+  const empty = await (await request(set)).json();
+  assert.deepEqual(empty, { set: { schema: 1, node: "scene-1", retrieval: [], refine: {} }, meta: {} });
+
+  // Upload and add in one call, with a full generation block.
+  const generation = {
+    model: "gpt-image-1", provider: "OpenAI", tool: "Codex CLI", toolVersion: "0.171.0", createdAt: "2026-12-14T09:30:00Z",
+    prompt: "눈 덮인 산장", negativePrompt: "text", seed: 1, size: "64x48", quality: "high", style: "watercolor",
+    upscale: 1, references: [],
+  };
+  const [a, b, c] = await Promise.all([[64, 48], [40, 60], [50, 50]].map(([w, h]) => noisePng(w, h)));
+  const uploaded = await request(`${set}/retrieval`, "POST", { data: a.toString("base64"), mimeType: "image/png", name: "a.png", generation, extra: { 장면: 3 } });
+  assert.equal(uploaded.status, 200, await uploaded.clone().text());
+  const first = await uploaded.json();
+  assert.deepEqual(first.set.retrieval.map((item) => [item.file, item.picked]), [[sha(a), false]]);
+  assert.deepEqual(first.meta[sha(a)].generation, generation);
+  assert.deepEqual(first.meta[sha(a)].extra, { 장면: 3 });
+
+  // Or add a file already in the store by its id.
+  const stored = await (await request(`/${project.id}/files`, "POST", { data: b.toString("base64"), mimeType: "image/png" })).json();
+  const byId = await (await request(`${set}/retrieval`, "POST", { file: stored.id })).json();
+  assert.equal(byId.set.retrieval[1].file, sha(b));
+  await refusedWith(await request(`${set}/retrieval`, "POST", { file: sha(b) }), 409, "duplicate");
+  await refusedWith(await request(`${set}/retrieval`, "POST", { file: "f".repeat(64) }), 404, "file_not_found");
+  await refusedWith(await request(`${set}/retrieval`, "POST", { file: "nope" }), 400, "unknown_file");
+
+  await refusedWith(await request(`${set}/refine/${sha(a)}`, "POST", { data: c.toString("base64"), mimeType: "image/png" }), 409, "not_picked");
+  // The refused upload was not stored.
+  assert.equal((await request(`/${project.id}/files/${sha(c)}/meta`)).status, 404);
+  const picked = await (await request(`${set}/retrieval/${sha(a)}/picked`, "PUT", { picked: true })).json();
+  assert.equal(picked.set.retrieval[0].picked, true);
+  const refined = await (await request(`${set}/refine/${sha(a)}`, "POST", { data: c.toString("base64"), mimeType: "image/png", generation: { upscale: 2 } })).json();
+  assert.deepEqual(refined.set.refine, { [sha(a)]: [{ file: sha(c), addedAt: refined.set.refine[sha(a)][0].addedAt }] });
+  assert.equal(refined.meta[sha(c)].generation.upscale, 2);
+
+  const unpick = await refusedWith(await request(`${set}/retrieval/${sha(a)}/picked`, "PUT", { picked: false }), 409, "has_refines");
+  assert.equal(unpick.message, "Refine 이미지를 먼저 빼세요");
+  await refusedWith(await request(`${set}/retrieval/${sha(a)}`, "DELETE"), 409, "has_refines");
+
+  const listed = await (await request(sets)).json();
+  assert.deepEqual(Object.keys(listed.sets), ["scene-1"]);
+  assert.equal(listed.sets["scene-1"].retrieval.length, 2);
+
+  const sidecar = join(dataDir, "projects", project.id, "canvases", canvas.id, "images", "scene-1.json");
+  assert.deepEqual(JSON.parse(await readFile(sidecar, "utf8")), refined.set);
+
+  assert.deepEqual((await (await request(`${set}/refine/${sha(a)}/${sha(c)}`, "DELETE")).json()).set.refine, {});
+  await refusedWith(await request(`${set}/refine/${sha(a)}/${sha(c)}`, "DELETE"), 400, "unknown_file");
+  const removed = await (await request(`${set}/retrieval/${sha(a)}`, "DELETE")).json();
+  assert.deepEqual(removed.set.retrieval.map((item) => item.file), [sha(b)]);
+  // Removing from the set keeps the stored file.
+  assert.equal((await request(`/${project.id}/files/${sha(a)}/meta`)).status, 200);
+});
+
+test("image candidate limits hold through the API: the 21st file, a 3rd pick and a 6th Refine are refused", async () => {
+  const { project, set } = await canvasWithNode("Candidate limits");
+  const ids = [];
+  for (let n = 0; n < 21; n += 1) {
+    const png = await noisePng(8 + n, 8);
+    ids.push((await (await request(`/${project.id}/files`, "POST", { data: png.toString("base64"), mimeType: "image/png" })).json()).id);
+  }
+  // Twenty-one parallel adds: the queue lets exactly twenty in.
+  const responses = await Promise.all(ids.map((file) => request(`${set}/retrieval`, "POST", { file })));
+  assert.equal(responses.filter((response) => response.status === 200).length, 20);
+  await refusedWith(responses.find((response) => response.status !== 200), 409, "retrieval_full");
+  const { set: full } = await (await request(set)).json();
+  assert.equal(full.retrieval.length, 20);
+
+  const [first, second, third] = full.retrieval.map((item) => item.file);
+  for (const file of [first, second]) assert.equal((await request(`${set}/retrieval/${file}/picked`, "PUT", { picked: true })).status, 200);
+  await refusedWith(await request(`${set}/retrieval/${third}/picked`, "PUT", { picked: true }), 409, "picks_full");
+  await refusedWith(await request(`${set}/retrieval/${third}/picked`, "PUT", { picked: "yes" }), 400, "invalid_request");
+
+  for (let n = 0; n < 5; n += 1) {
+    const png = await noisePng(30, 10 + n);
+    assert.equal((await request(`${set}/refine/${first}`, "POST", { data: png.toString("base64"), mimeType: "image/png" })).status, 200);
+  }
+  const sixth = await noisePng(31, 31);
+  await refusedWith(await request(`${set}/refine/${first}`, "POST", { data: sixth.toString("base64"), mimeType: "image/png" }), 409, "refine_full");
+  assert.equal((await request(`/${project.id}/files/${sha(sixth)}/meta`)).status, 404);
+});
+
+test("image candidates need a node in the stored board, and every API error carries a code", async () => {
+  const { project, canvas, sets } = await canvasWithNode("Candidate errors");
+  await refusedWith(await request(`${sets}/missing-node`), 404, "node_not_found");
+  await refusedWith(await request(`${sets}/missing-node/retrieval`, "POST", { file: "a".repeat(64) }), 404, "node_not_found");
+  await refusedWith(await request(`${sets}/bad%20id`), 404, "node_not_found");
+  await refusedWith(await request(`/${project.id}/canvases/${"0".repeat(8)}-0000-0000-0000-${"0".repeat(12)}/images/scene-1`), 404, "not_found");
+  await refusedWith(await request(`${sets}/scene-1/retrieval`, "POST", { data: "", mimeType: "image/png" }), 400, "bad_request");
+  await refusedWith(await request("/nowhere/at/all"), 404, "not_found");
+  await refusedWith(await fetch(`${base}/${project.id}/name`, { method: "PUT", body: "{}" }), 415, "json_required");
+  await refusedWith(await request(`/${project.id}/canvases/${canvas.id}`, "PUT", emptyBoard()), 428, "revision_required");
+  await refusedWith(await request("", "POST", { name: "x" }, { Origin: "https://attacker.example" }), 403, "forbidden");
+  const broken = await fetch(`${base}/${project.id}/name`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: "{" });
+  await refusedWith(broken, 400, "invalid_json");
 });

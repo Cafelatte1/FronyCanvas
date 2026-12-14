@@ -11,7 +11,7 @@ export async function request(path, method = "GET", data, { details = false, hea
   if (!response.ok) {
     const body = await response.json().catch(() => null);
     throw Object.assign(new Error(body?.error || `요청에 실패했습니다. (${response.status})`), {
-      status: response.status,
+      status: response.status, code: body?.code,
     });
   }
   const result = response.status === 204 ? undefined : await response.json();
