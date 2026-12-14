@@ -22,6 +22,8 @@ paths:
   - "shared/image-set.mjs"
   - "backend/image-sets.mjs"
   - "frontend/src/image-curation.jsx"
+  - "backend/project-archive.mjs"
+  - "test/project-archive.test.mjs"
 ---
 # Board, backup and clipboard formats
 - `validateBoard` in `shared/board.mjs` is the one gate for saves, canvas imports, backup restores and clipboard pastes: it accepts v1 (migrated through `migrateBoard`) or v2 and always returns v2 with `type: "fronycanvas-board"` (FCV-017).
@@ -31,8 +33,10 @@ paths:
 - Playback (`nextChoices`) follows directed edges and container order only; undirected edges are relations, not choices (FCV-017).
 - Readers keep accepting the names from before the rename (`mycanvas-board`, `mycanvas-project`, the `MyCanvas selection v1` clipboard prefix, `.mycanvas.json` file names, the `mycanvas-theme` key); writers emit only the FronyCanvas names — the owner's `data/` and old exports still carry them (FCV-001).
 - `GET /api/projects/:id/canvases/:canvasId` returns `board.json` (or a legacy `drawing.excalidraw`) exactly as stored, v1 or v2, so the client converts on load (`loadBoard`) until the next save.
-- A downloaded project backup must re-import through `POST /api/projects/import` as the same JSON: backups stay within the 96 MiB import limit and boards within the 48 MiB save limit.
+- A project backup is a zip (`backend/project-archive.mjs`): `manifest.json`, `canvases/c<n>/board.json`, `drawing.excalidraw` (an imported canvas's original, possibly without a board) and `images/<nodeId>.json` as stored, and `files/<id>.webp|.thumb.webp|.json` untouched; `POST /api/projects/import` takes it as `application/zip` up to 1 GiB, and still takes the legacy JSON backup (`fronycanvas-project` or `mycanvas-project` v1) up to 96 MiB; either restores as a new project (FCV-026).
+- A restored zip is untrusted: only the exact entry paths above, at most 20000 entries, 1 GiB inflated, 32 MiB per WebP and 48 MiB per JSON, checked from the declared sizes before inflating; every board, sidecar, metadata file and WebP is validated before the project is written to a staging folder and renamed into place. Change the layout and the allow-list together (FCV-026).
+- A downloaded zip must restore: `buildArchive` holds it to the same limits and metadata checks and answers 413 (or 500 for bad stored metadata) instead of producing an archive the import would refuse (FCV-026).
 - Tests keep fixtures in the old names to prove they still load; do not convert them.
-- Stored boards reference images by file-store id (sha256 of the uploaded bytes) with `files: {}`; only portable forms (clipboard, JSON export, backup) carry inline `files`, which the server externalizes after `validateBoard` on every write path (FCV-023).
+- Stored boards reference images by file-store id (sha256 of the uploaded bytes) with `files: {}`; only portable forms (clipboard, JSON export, legacy JSON backup) carry inline `files`, which the server externalizes after `validateBoard` on every write path (FCV-023).
 - Image metadata follows `shared/image-meta.mjs` (schema 1): known `generation` fields are typed and an unknown key is refused toward `extra`; add a field by raising the schema, never by loosening the check (FCV-023).
 - A node's image candidates live in `canvases/<c>/images/<nodeId>.json` (Retrieval ≤20 with ≤2 picks, Refine ≤5 per pick) and change only through the `shared/image-set.mjs` ops inside the server's per-file queue, so outside tools and the browser never overwrite each other; the chosen final stays `node.image` in `board.json` (FCV-024).

@@ -339,7 +339,7 @@ function App() {
   function backupProject() {
     return run(async () => {
       await saveBeforeLeaving();
-      downloadProject(await request(base + "/backup"), project.name);
+      await downloadProject(project.id, project.name);
     });
   }
 
@@ -348,7 +348,17 @@ function App() {
     event.target.value = "";
     if (!file) return;
     return run(async () => {
-      if (file.size > 96 * 1024 * 1024) throw new Error("프로젝트 백업은 96MB까지 가져올 수 있습니다.");
+      // A zip backup (FCV-026) is told by its first bytes, since browsers name its type differently.
+      const head = new Uint8Array(await file.slice(0, 4).arrayBuffer());
+      if (head[0] === 0x50 && head[1] === 0x4b && head[2] === 0x03 && head[3] === 0x04) {
+        if (file.size > 1024 * 1024 * 1024) throw new Error("프로젝트 백업 zip 파일은 1GB까지 가져올 수 있습니다.");
+        const restored = await request("/import", "POST", file, { headers: { "Content-Type": "application/zip" } });
+        const renamed = await request(`/${restored.id}/name`, "PUT", { name: `${restored.name.slice(0, 114)} (복원본)` });
+        setProjects(await request(""));
+        showProject({ ...restored, name: renamed.name });
+        return;
+      }
+      if (file.size > 96 * 1024 * 1024) throw new Error("JSON 프로젝트 백업은 96MB까지 가져올 수 있습니다.");
       let backup;
       try { backup = JSON.parse(await file.text()); }
       catch { throw new Error("읽을 수 있는 프로젝트 백업 파일이 아닙니다."); }
@@ -491,7 +501,7 @@ function App() {
             <button type="button" className="quiet" disabled={busy} onClick={createExample}>예시 프로젝트 만들기</button>
             <button type="button" className="quiet" disabled={busy} onClick={() => projectImportInput.current.click()}>프로젝트 백업 가져오기</button>
             <button type="button" className="quiet" disabled={busy} aria-expanded={trashOpen} onClick={openTrash}>프로젝트 휴지통</button>
-            <input ref={projectImportInput} type="file" hidden accept=".json,application/json" onChange={restoreProjectFile} />
+            <input ref={projectImportInput} type="file" hidden accept=".zip,.json,application/zip,application/json" onChange={restoreProjectFile} />
           </div>
           {trashOpen && <section className="trash-list" aria-label="프로젝트 휴지통">
             <h2>프로젝트 휴지통</h2>
