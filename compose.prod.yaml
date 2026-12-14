@@ -1,0 +1,27 @@
+# Home-server deployment (FCV-022), built from a release tag checkout:
+#   docker compose -f compose.prod.yaml -p fronycanvas-prod up -d --build --wait
+# The env file holds FRONY_AUTH_URL and FRONY_SERVICE_KEY and lives only on the server.
+# Both ports bind to 127.0.0.1 unless the server's settings widen them: the UI has no
+# authentication and is for the tailnet only; only /mcp goes public, through the tunnel.
+services:
+  fronycanvas:
+    build: .
+    restart: unless-stopped
+    env_file: "${FRONYCANVAS_ENV_FILE:-/srv/fronycanvas-prod/.env}"
+    environment:
+      FRONYCANVAS_MCP_PORT: "5002"
+      FRONYCANVAS_MCP_HOST: 0.0.0.0
+      FRONY_AUTH_ISSUER: https://auth.frony.app
+      FRONYCANVAS_MCP_RESOURCE: "${FRONYCANVAS_MCP_RESOURCE:-https://canvas.frony.app/mcp}"
+    ports:
+      - "${FRONYCANVAS_UI_BIND:-127.0.0.1}:${FRONYCANVAS_UI_PORT:-8690}:5001"
+      - "${FRONYCANVAS_MCP_BIND:-127.0.0.1}:${FRONYCANVAS_MCP_PUBLISHED_PORT:-8691}:5002"
+    volumes:
+      - type: bind
+        source: "${FRONYCANVAS_DATA_DIR:-/srv/fronycanvas-prod/data}"
+        target: /data
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5001/api/projects').then(response => { if (!response.ok) process.exit(1); }).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
