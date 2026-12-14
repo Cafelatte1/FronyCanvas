@@ -76,6 +76,8 @@ export function elementFrame(board, id) {
 }
 
 // Free nodes and containers without a position are stacked in a column right of the existing content.
+const placementRow = 4;
+
 export function placeMissing(board) {
   const contained = new Set(board.containers.flatMap((container) => container.nodes));
   const topLevel = [...board.nodes.filter((node) => !contained.has(node.id)), ...board.containers].map(({ id }) => id);
@@ -87,10 +89,20 @@ export function placeMissing(board) {
   let y = placed.length ? Math.min(...placed.map((frame) => frame.y)) : 40;
   const layout = { ...board.layout };
   const next = { ...board, layout };
-  for (const id of missing) {
+  // Rows read left to right like the connection handles; wrap after a few so the board stays compact.
+  const startX = x;
+  let rowHeight = 0;
+  missing.forEach((id, index) => {
+    if (index && index % placementRow === 0) {
+      x = startX;
+      y += rowHeight + 80;
+      rowHeight = 0;
+    }
     layout[id] = { ...layout[id], x, y };
-    y += elementFrame(next, id).height + 40;
-  }
+    const frame = elementFrame(next, id);
+    x += frame.width + 80;
+    rowHeight = Math.max(rowHeight, frame.height);
+  });
   return next;
 }
 

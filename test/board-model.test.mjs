@@ -6,7 +6,7 @@ import { containerSize, elementFrame, loadBoard, nodeKind, placeMissing, updateE
 
 const node = (id, fields = {}) => ({ id, title: id, body: "", props: [], ...fields });
 
-test("elements without a position are stacked in a column right of the existing content", () => {
+test("elements without a position are placed in rows right of the existing content", () => {
   const board = {
     ...emptyBoard(),
     nodes: [node("a"), node("b"), node("c"), node("d")],
@@ -17,11 +17,14 @@ test("elements without a position are stacked in a column right of the existing 
   const placed = placeMissing(board);
   assert.deepEqual(validateBoardV2(placed), placed);
   assert.deepEqual(placed.layout.b, { x: 780, y: -20 });
-  assert.deepEqual(placed.layout.c, { height: 90, x: 780, y: -20 + 165 + 40 });
-  assert.deepEqual(placed.layout.box, { x: 780, y: -20 + 165 + 40 + 90 + 40 });
+  assert.deepEqual(placed.layout.c, { height: 90, x: 780 + 244 + 80, y: -20 });
+  assert.deepEqual(placed.layout.box, { x: 780 + (244 + 80) * 2, y: -20 });
   assert.equal(placed.layout.d, undefined);
   assert.equal(placeMissing(placed), placed);
   assert.deepEqual(placeMissing({ ...emptyBoard(), nodes: [node("x")] }).layout.x, { x: 40, y: 40 });
+  const many = placeMissing({ ...emptyBoard(), nodes: ["p", "q", "r", "s", "t"].map((id) => node(id)) });
+  assert.deepEqual(many.layout.s, { x: 40 + (244 + 80) * 3, y: 40 });
+  assert.deepEqual(many.layout.t, { x: 40, y: 40 + 165 + 80 });
 });
 
 test("a contained node's frame follows its container's stacking", () => {
