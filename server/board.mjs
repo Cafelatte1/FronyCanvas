@@ -101,7 +101,9 @@ export function validateBoard(board) {
       !id(link.from) || !id(link.to) ||
       !items.has(link.from) || !items.has(link.to) ||
       !["story", "annotation"].includes(link.kind) ||
-      !optionalString(link.label, 5000) || !optionalString(link.color, 100)
+      !optionalString(link.label, 5000) || !optionalString(link.color, 100) ||
+      !optionalString(link.name, 120) || !optionalString(link.note, 2000) ||
+      (link.order !== undefined && (!Number.isInteger(link.order) || !number(link.order, 1, 9999)))
     ) invalid();
     if (link.kind === "story" && (items.get(link.from).type !== "scene" || items.get(link.to).type !== "scene")) invalid();
     linkIds.add(link.id);

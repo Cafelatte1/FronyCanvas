@@ -14,6 +14,13 @@ export function safeColor(value, fallback) {
     ? color : fallback;
 }
 
+export function defaultLinkColor(kind, colorMode) {
+  const dark = colorMode === "dark";
+  return kind === "story"
+    ? (dark ? "#bc9bee" : "#7454b1")
+    : (dark ? "#a498b2" : "#746f80");
+}
+
 export function plainMarkdown(markdown) {
   return String(markdown || "")
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")

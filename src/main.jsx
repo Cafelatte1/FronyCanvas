@@ -415,7 +415,6 @@ function App() {
       {error && <div className="banner" role="alert">{error}</div>}
       {!project ? (
         <main className="home">
-          <div className="eyebrow">WORKSPACE</div>
           <h1>프로젝트</h1>
           <form className="create-project" onSubmit={newProject}>
             <label htmlFor="project-name">새 프로젝트</label>
@@ -494,10 +493,6 @@ function App() {
                 </div>
               </form>
             )}
-            <div className="sidebar-project-actions">
-              <button type="button" className="quiet" disabled={busy} onClick={backupProject}>프로젝트 백업</button>
-              <button type="button" className="quiet" disabled={busy} onClick={archiveProject}>프로젝트 휴지통으로 이동</button>
-            </div>
             <button className="nav-item" aria-current={!active ? "page" : undefined} disabled={busy}
               onClick={() => run(async () => { await saveBeforeLeaving(); setRenameValue(null); setActive(null); setSidebarTab("project"); })}>
               프로젝트 설명
@@ -515,8 +510,18 @@ function App() {
                 </div>
               ))}
             </nav>
-            <button type="button" className="quiet" disabled={busy} aria-expanded={canvasTrashOpen}
-              onClick={() => setCanvasTrashOpen((open) => !open)}>캔버스 휴지통</button>
+            <form className="add-canvas" onSubmit={createCanvas}>
+              <input aria-label="새 캔버스 이름" placeholder="새 캔버스 이름" maxLength={120}
+                value={canvasName} onChange={(event) => setCanvasName(event.target.value)} required />
+              <button className="primary" disabled={busy || !canvasName.trim()}>캔버스 추가</button>
+            </form>
+            <input ref={importInput} type="file" hidden accept=".excalidraw,.json" onChange={importCanvas} />
+            <div className="sidebar-file-actions">
+              <button type="button" className="quiet" disabled={busy}
+                aria-label="캔버스 파일 가져오기" onClick={() => importInput.current.click()}>가져오기</button>
+              <button type="button" className="quiet" disabled={busy} aria-expanded={canvasTrashOpen}
+                aria-label="캔버스 휴지통" onClick={() => setCanvasTrashOpen((open) => !open)}>휴지통</button>
+            </div>
             {canvasTrashOpen && <div className="trash-list" aria-label="캔버스 휴지통 목록">
               {project.archivedCanvases?.length ? project.archivedCanvases.map((canvas) => (
                 <div className="trash-row" key={canvas.id}><span>{canvas.name}</span>
@@ -524,14 +529,11 @@ function App() {
                 </div>
               )) : <p>휴지통이 비어 있습니다.</p>}
             </div>}
-            <form className="add-canvas" onSubmit={createCanvas}>
-              <input aria-label="새 캔버스 이름" placeholder="새 캔버스 이름" maxLength={120}
-                value={canvasName} onChange={(event) => setCanvasName(event.target.value)} required />
-              <button className="primary" disabled={busy || !canvasName.trim()}>캔버스 추가</button>
-            </form>
-            <input ref={importInput} type="file" hidden accept=".excalidraw,.json" onChange={importCanvas} />
-            <button className="quiet import" disabled={busy}
-              onClick={() => importInput.current.click()}>캔버스 파일 가져오기</button>
+            <details className="sidebar-project-actions">
+              <summary>프로젝트 관리</summary>
+              <button type="button" className="quiet" disabled={busy} onClick={backupProject}>프로젝트 백업</button>
+              <button type="button" className="quiet" disabled={busy} onClick={archiveProject}>프로젝트 휴지통으로 이동</button>
+            </details>
               </div>
               <div id="sidebar-component" role="tabpanel" aria-labelledby="sidebar-tab-component"
                 hidden={sidebarTab !== "component"} className="sidebar-component" ref={setInspectorTarget} />
@@ -543,7 +545,7 @@ function App() {
                 <header className="canvas-header">
                   {renameValue === null ? (
                     <>
-                      <h2>{active.name}</h2>
+                      <h2 title={active.name}>{active.name}</h2>
                       <button className="quiet" disabled={busy} onClick={() => setRenameValue(active.name)}>이름 변경</button>
                     </>
                   ) : (

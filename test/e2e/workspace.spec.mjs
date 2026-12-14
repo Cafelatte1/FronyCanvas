@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { readFile } from "node:fs/promises";
+import { exampleProject } from "../../src/project-files.js";
 
 const button = (page, name) => page.getByRole("button", { name, exact: true });
 const tool = (page, name) => button(page.getByRole("toolbar"), name);
@@ -71,6 +72,7 @@ test("onboarding, branching preview, whole-project recovery and trash", async ({
   await button(page.locator(".sidebar-project .trash-list"), "복원").click();
   await expect(button(page, "이야기 흐름")).toBeVisible();
 
+  await path.getByText("프로젝트 관리", { exact: true }).click();
   const backup = page.waitForEvent("download");
   await button(page, "프로젝트 백업").click();
   const file = await backup;
@@ -170,4 +172,57 @@ test("scene text edits in place and its separate settings persist", async ({ pag
   await open(page, name, canvas.name);
   await expect(scene.getByText("막차")).toBeVisible();
   await expect(scene.locator(".scene-card")).toHaveCSS("text-align", "right");
+});
+
+test("connection properties persist and control choice order on a narrow screen", async ({ page, request }, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const project = await (await request.post("/api/projects/import", {
+    data: { ...exampleProject, project: { ...exampleProject.project, name: "연결선 검증 " + info.project.name } },
+  })).json();
+  const path = "/api/projects/" + project.id;
+  const canvas = project.canvases[0];
+  await open(page, project.name, canvas.name);
+  const row = page.locator(".sidebar-toolbar");
+  await expect(row.getByRole("tab", { name: "프로젝트" })).toBeVisible();
+  await expect(row.getByRole("tab", { name: "컴포넌트" })).toBeVisible();
+  await expect.poll(() => page.locator(".type-scene").first().evaluate((node) => {
+    const item = node.getBoundingClientRect();
+    const board = node.closest(".board-surface").getBoundingClientRect();
+    return item.left >= board.left && item.right <= board.right;
+  })).toBe(true);
+
+  const edge = page.locator('.react-flow__edge[aria-label="그대로 둔다"]');
+  const point = await edge.locator(".react-flow__edge-path").evaluate((path) => {
+    const middle = path.getPointAtLength(path.getTotalLength() / 2);
+    const screen = middle.matrixTransform(path.getScreenCTM());
+    return { x: screen.x, y: screen.y };
+  });
+  await page.mouse.click(point.x, point.y);
+  await expect(row.getByRole("tab", { name: "컴포넌트" })).toHaveAttribute("aria-selected", "true");
+  await expect.poll(() => edge.locator(".react-flow__edge-path").evaluate((path) => {
+    const source = path.getPointAtLength(0).matrixTransform(path.getScreenCTM());
+    const handle = document.querySelector('[data-item-id="opening"] .handle-out').getBoundingClientRect();
+    return Math.abs(source.y - (handle.top + handle.height / 2));
+  })).toBeLessThan(2);
+  const settings = page.getByRole("complementary", { name: "컴포넌트 설정" });
+  await expect(settings.getByText("편지를 둔다")).toBeVisible();
+  await settings.getByLabel("연결선 이름").fill("편지 미개봉 분기");
+  await settings.getByLabel("선택지 문구").fill("지금은 읽지 않는다");
+  await settings.getByLabel("조건·전환 메모").fill("편지를 읽지 않은 상태");
+  await settings.getByLabel("선택지 순서").fill("1");
+  await settings.getByLabel("선 색상").fill("#217055");
+  await expect(page.locator('.react-flow__edge[aria-label="편지 미개봉 분기"] .react-flow__edge-path'))
+    .toHaveCSS("stroke", "rgb(33, 112, 85)");
+
+  await expect.poll(async () => {
+    const board = await (await request.get(path + "/canvases/" + canvas.id)).json();
+    return board.links.find(({ name }) => name === "편지 미개봉 분기");
+  }).toMatchObject({ label: "지금은 읽지 않는다", note: "편지를 읽지 않은 상태", order: 1, color: "#217055" });
+
+  await open(page, project.name, canvas.name);
+  await tool(page, "스토리 재생").click();
+  const preview = page.getByRole("dialog", { name: "이야기 미리보기" });
+  const choices = preview.locator(".board-choice-list").getByRole("button");
+  await expect(choices).toHaveText(["지금은 읽지 않는다", "열어 본다"]);
+  await expect(preview.getByText("편지를 읽지 않은 상태")).toHaveCount(0);
 });

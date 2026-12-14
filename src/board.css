@@ -46,7 +46,7 @@
 .board-toolbar {
   position: relative;
   z-index: 5;
-  padding: 7px 10px;
+  padding: 4px 10px;
   background: var(--board-panel);
   border-bottom: 1px solid var(--board-border);
   display: flex;
@@ -107,9 +107,9 @@
 .board-placement { position: absolute; inset: 0; cursor: crosshair; z-index: 3; touch-action: none; }
 .placement-preview { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .board-status {
-  position: absolute; z-index: 3; bottom: 9px; right: 12px;
-  padding: 4px 7px; border-radius: 5px; color: var(--board-muted);
-  background: var(--board-bg); font-size: 12px;
+  position: absolute; z-index: 3; bottom: 10px; left: 10px; max-width: calc(100% - 20px);
+  padding: 3px 7px; border: 1px solid var(--board-border); border-radius: 6px;
+  color: var(--board-muted); background: var(--board-panel); font-size: 12px;
 }
 
 .flow-item { width: 100%; height: 100%; position: relative; }
@@ -164,14 +164,16 @@
 .node-edit-actions .icon-tool { width: 25px; height: 25px; }
 
 .board-inspector {
-  padding: 7px 2px 12px;
-  display: flex; flex-direction: column; gap: 8px;
+  padding: 7px 2px 4px;
+  display: flex; flex-direction: column; gap: 10px;
 }
 .board-inspector-empty { margin: 14px 6px; color: var(--board-muted); font-size: 13px; line-height: 1.5; }
-.board-inspector-head { display: flex; justify-content: space-between; align-items: center; }
+.board-inspector-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .board-inspector .quiet { align-self: start; }
 .board-inspector-head .quiet { padding: 4px 7px; }
+.board-inspector .inspector-remove { color: var(--board-danger); padding-inline: 7px; }
 .board-field { display: grid; gap: 4px; color: var(--board-label); font-size: 13px; }
+.board-field small { font-size: 11px; color: var(--board-muted); }
 .board-field input:not([type=color]), .board-field textarea { width: 100%; }
 .board-field select { width: 100%; padding: 6px 7px; font: inherit; color: var(--board-text); background: var(--board-raised); border: 1px solid var(--board-border); border-radius: 6px; }
 .board-field textarea {
@@ -179,7 +181,13 @@
   border: 1px solid var(--board-border); border-radius: 7px; padding: 8px; resize: vertical;
 }
 .board-field input[type=color] { width: 37px; height: 28px; padding: 3px !important; cursor: pointer; }
-.board-inspector p { margin: 0; font-size: 13px; color: var(--board-muted); }
+.edge-endpoints {
+  display: grid; align-items: center; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 7px; padding: 6px 8px; border: 1px solid var(--board-border); border-radius: 6px;
+  background: var(--board-raised); color: var(--board-muted); font-size: 12px;
+}
+.edge-endpoints span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.edge-color { display: flex; align-items: center; justify-content: space-between; }
 
 .board-preview {
   position: fixed; inset: 0; z-index: 20; padding: 16px; background: #2e254570;

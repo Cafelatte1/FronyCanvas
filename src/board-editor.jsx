@@ -5,7 +5,7 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { downloadBoard } from "./board-export.js";
-import { deleteObjects, insertItem, keepUsedFiles, makeItem, placementItem, readImage, safeColor, validLink } from "./board-model.js";
+import { defaultLinkColor, deleteObjects, insertItem, keepUsedFiles, makeItem, placementItem, readImage, safeColor, validLink } from "./board-model.js";
 import { BoardInspector, StoryPreview } from "./board-inspector.jsx";
 import { useCanvasSave } from "./storage.js";
 import { rectangleRadius } from "./sketch-shapes.js";
@@ -163,8 +163,8 @@ function BoardWorkspace({ active, busy, path, register, inspectorTarget, showIns
     return {
       id: item.id, type: "canvasItem",
       position: { x: view.x, y: view.y },
-      initialWidth: view.width,
-      initialHeight: view.height,
+      width: view.width,
+      height: view.height,
       selected: selection.items.includes(item.id),
       draggable: tool === "select" && !editing,
       ariaLabel: item.name || (item.type === "scene" ? item.title || "장면" : item.text ||
@@ -176,11 +176,12 @@ function BoardWorkspace({ active, busy, path, register, inspectorTarget, showIns
 
   const edges = useMemo(() => board.links.map((link) => {
     const dark = colorMode === "dark";
-    const color = safeColor(link.color, link.kind === "story"
-      ? (dark ? "#bc9bee" : "#7454b1") : (dark ? "#a498b2" : "#746f80"));
+    const color = safeColor(link.color, defaultLinkColor(link.kind, colorMode));
     return {
       id: link.id, source: link.from, target: link.to,
       sourceHandle: "out", targetHandle: "in",
+      ariaLabel: link.name || link.label || (link.kind === "story" ? "장면 연결" : "일반 연결"),
+      interactionWidth: 22,
       markerEnd: { type: MarkerType.ArrowClosed, color, width: 17, height: 17 },
       label: link.label, labelBgPadding: [7, 4], labelBgBorderRadius: 4,
       labelBgStyle: { fill: dark ? "#272133" : "#f8f6f3", fillOpacity: 0.95 },
@@ -485,10 +486,15 @@ function BoardWorkspace({ active, busy, path, register, inspectorTarget, showIns
             finishEditing();
           }}
           onNodeContextMenu={openComponentMenu}
-          onEdgeClick={finishEditing}
+          onEdgeClick={(event, edge) => {
+            finishEditing();
+            if (event.shiftKey || !["select", "link"].includes(tool)) return;
+            setSelection({ items: [], links: [edge.id] });
+            showInspector();
+          }}
           onPaneClick={() => { setSelection(emptySelection); finishEditing(); setExportMenu(false); }}
           defaultViewport={board.viewport ?? defaultViewport}
-          fitView={Boolean(active.fit)}
+          fitView={Boolean(active.fit) || window.matchMedia("(max-width: 640px)").matches}
           fitViewOptions={{ padding: 0.16, maxZoom: 1 }}
           onMoveEnd={(event, viewport) => {
             if (!event) return;
@@ -547,7 +553,7 @@ function BoardWorkspace({ active, busy, path, register, inspectorTarget, showIns
       {inspectorTarget && createPortal(
         <div inert={busy ? "" : undefined}>
           {activeItem || activeLink ? (
-            <BoardInspector item={activeItem} link={activeLink} board={board}
+            <BoardInspector item={activeItem} link={activeLink} board={board} colorMode={colorMode}
               updateItem={updateItem} updateLink={updateLink} setStart={(id) => edit((document) => ({ ...document, startSceneId: id }))}
               remove={removeSelection} close={hideInspector} />
           ) : <p className="board-inspector-empty">캔버스에서 수정할 컴포넌트를 선택하세요.</p>}

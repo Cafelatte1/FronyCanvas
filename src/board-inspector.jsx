@@ -1,5 +1,6 @@
 import React from "react";
 import ReactMarkdown from "react-markdown";
+import { defaultLinkColor } from "./board-model.js";
 
 const markdownComponents = {
   img: ({ alt }) => alt ? <span>[{alt}]</span> : null,
@@ -20,7 +21,7 @@ function colorValue(value, fallback) {
 }
 
 export function BoardInspector({
-  item, link, board, updateItem, updateLink, setStart, remove, close,
+  item, link, board, updateItem, updateLink, setStart, remove, close, colorMode,
 }) {
   if (!item && !link) return null;
 
@@ -33,12 +34,17 @@ export function BoardInspector({
   const hasFill = item && (item.type === "scene" || isShape);
   const label = item
     ? ({ scene: "장면", text: "텍스트", rect: "사각형", ellipse: "원", diamond: "마름모", image: "이미지", stroke: "선" }[item.type] || "요소")
-    : "연결선";
+    : link.kind === "story" ? "장면 연결" : "일반 연결";
+  const story = link?.kind === "story";
+  const endpointName = (id) => {
+    const endpoint = board.items.find((item) => item.id === id);
+    return endpoint?.title || endpoint?.name || endpoint?.text || "이름 없는 컴포넌트";
+  };
 
   return (
     <aside className="board-inspector" aria-label="컴포넌트 설정">
       <div className="board-inspector-head">
-        <strong>컴포넌트 설정 · {label}</strong>
+        <strong>{label}</strong>
         <button type="button" className="quiet" onClick={close} aria-label="편집 패널 닫기">닫기</button>
       </div>
 
@@ -120,15 +126,49 @@ export function BoardInspector({
       )}
       {link && (
         <>
-          <p>{link.kind === "story" ? "장면 연결" : "일반 연결"}</p>
+          <div className="edge-endpoints" aria-label="연결 경로">
+            <span>{endpointName(link.from)}</span>
+            <span aria-label="에서 다음으로">→</span>
+            <span>{endpointName(link.to)}</span>
+          </div>
           <label className="board-field">
             <span>연결선 이름</span>
+            <input type="text" value={link.name || ""} maxLength={120}
+              onChange={(event) => updateLink(link.id, { name: event.target.value })} />
+          </label>
+          <label className="board-field">
+            <span>{story ? "선택지 문구" : "캔버스 라벨"}</span>
             <input type="text" value={link.label || ""} maxLength={5000}
               onChange={(event) => updateLink(link.id, { label: event.target.value })} />
           </label>
+          <label className="board-field">
+            <span>{story ? "조건·전환 메모" : "연결 메모"}</span>
+            <textarea rows={3} maxLength={2000} value={link.note || ""}
+              placeholder={story ? "예: 편지를 읽은 뒤에만 이어짐" : undefined}
+              onChange={(event) => updateLink(link.id, { note: event.target.value })} />
+          </label>
+          {story && (
+            <label className="board-field">
+              <span>선택지 순서</span>
+              <input type="number" min="1" max="9999" step="1" value={link.order ?? ""}
+                placeholder="기본 순서" aria-describedby="edge-order-hint"
+                onChange={(event) => {
+                  const input = event.currentTarget;
+                  if (input.validity.valid) {
+                    updateLink(link.id, { order: input.value ? input.valueAsNumber : undefined });
+                  }
+                }} />
+              <small id="edge-order-hint">숫자가 작을수록 재생에서 먼저 표시됩니다.</small>
+            </label>
+          )}
+          <label className="board-field edge-color">
+            <span>선 색상</span>
+            <input type="color" value={colorValue(link.color, defaultLinkColor(link.kind, colorMode))}
+              onChange={(event) => updateLink(link.id, { color: event.target.value })} />
+          </label>
         </>
       )}
-      <button type="button" className="quiet" onClick={remove}>
+      <button type="button" className="quiet inspector-remove" onClick={remove}>
         {item ? "컴포넌트 삭제" : "연결선 삭제"}
       </button>
     </aside>
@@ -142,6 +182,7 @@ export function StoryPreview({ board, nodeId, history, choose, previous, restart
     ? board.links.filter((link) => link.kind === "story" && link.from === scene.id)
       .map((link) => ({ link, target: board.items.find((item) => item.id === link.to && item.type === "scene") }))
       .filter(({ target }) => target)
+      .sort((a, b) => (a.link.order ?? 10_000) - (b.link.order ?? 10_000))
     : [];
 
   return (
