@@ -169,6 +169,10 @@
 .prop-row dt { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
 .prop-row dd { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .scene-card .prop-row { height: 18px; line-height: 18px; }
+.scene-divider {
+  flex: none; width: 100%; margin: 0; border: 0;
+  border-top: 1.5px dashed color-mix(in srgb, var(--ink) 35%, transparent);
+}
 .scene-card img { min-height: 25px; max-height: 70%; width: 100%; object-fit: cover; border-radius: 8px; }
 .canvas-markdown {
   position: relative; width: 100%; min-height: 0; max-height: 100%;

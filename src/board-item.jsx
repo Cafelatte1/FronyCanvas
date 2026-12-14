@@ -148,6 +148,7 @@ export const NodeCard = memo(function NodeCard({ data, selected, isConnectable }
                 <PropRows props={node.props} />
               </div>
             )}
+            {(file || editing || node.body) && <hr className="scene-divider" aria-hidden="true" />}
             {file && <img src={file.dataURL} alt="" draggable={false} />}
             {editing ? (
               <textarea className="node-inline-body nodrag nopan nowheel" aria-label="노드 설명 (Markdown)"

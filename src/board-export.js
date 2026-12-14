@@ -285,7 +285,13 @@ function renderItem(item, board, index) {
     const props = item.props.slice(0, visibleProps);
     const propsTop = metaTop + (chip ? 22 : 0);
     const metaMarkup = (chip?.markup ?? "") + propRows(props, inset, propsTop - 4, innerWidth, 18);
-    const imageTop = propsTop + props.length * 18 + (chip || props.length ? 6 : 0);
+    const headBottom = propsTop + props.length * 18 + (chip || props.length ? 6 : 0);
+    // A dashed rule parts the title block from the image and body, as on the canvas.
+    const hasBody = Boolean(source || String(item.markdown ?? "").trim());
+    const dividerMarkup = hasBody
+      ? `<line x1="${inset}" x2="${width - inset}" y1="${headBottom}" y2="${headBottom}" stroke="${ink}" stroke-opacity=".35" stroke-width="1.5" stroke-dasharray="4 3"/>`
+      : "";
+    const imageTop = headBottom + (hasBody ? 9 : 0);
     const imageHeight = source ? Math.max(0, Math.min(110, height * 0.45)) : 0;
     const imageMarkup = imageHeight > 15
       ? `<image href="${escapeXml(source)}" x="${inset}" y="${imageTop}" width="${innerWidth}" height="${imageHeight}" preserveAspectRatio="xMidYMid slice" clip-path="url(#image-${index})"/>`
@@ -308,7 +314,7 @@ function renderItem(item, board, index) {
     const outline = sketchPaths("rect", width, height, {
       id: item.id, stroke: safeColor(item.stroke, colors.ink), strokeWidth, roughness: item.roughness, radius: sceneRadius,
     });
-    body = `<defs><clipPath id="scene-${index}"><rect width="${width}" height="${height}" rx="${radius}"/></clipPath><clipPath id="image-${index}"><rect x="${inset}" y="${imageTop}" width="${innerWidth}" height="${imageHeight}" rx="8"/></clipPath></defs><rect x="3" y="4" width="${width}" height="${height}" rx="${radius}" fill="${colors.ink}"/><rect width="${width}" height="${height}" rx="${radius}" fill="${escapeXml(sceneFill)}"/><rect width="${width}" height="10" fill="${band}" clip-path="url(#scene-${index})"/>${outline}<g clip-path="url(#scene-${index})">${titleMarkup}${chipMarkup}${metaMarkup}${imageMarkup}${preview}</g>`;
+    body = `<defs><clipPath id="scene-${index}"><rect width="${width}" height="${height}" rx="${radius}"/></clipPath><clipPath id="image-${index}"><rect x="${inset}" y="${imageTop}" width="${innerWidth}" height="${imageHeight}" rx="8"/></clipPath></defs><rect x="3" y="4" width="${width}" height="${height}" rx="${radius}" fill="${colors.ink}"/><rect width="${width}" height="${height}" rx="${radius}" fill="${escapeXml(sceneFill)}"/><rect width="${width}" height="10" fill="${band}" clip-path="url(#scene-${index})"/>${outline}<g clip-path="url(#scene-${index})">${titleMarkup}${chipMarkup}${metaMarkup}${dividerMarkup}${imageMarkup}${preview}</g>`;
   } else if (item.type === "rect" || item.type === "ellipse" || item.type === "diamond") {
     body = sketchPaths(item.type, width, height, {
       id: item.id, stroke: border, fill, strokeWidth, roughness: item.roughness,
