@@ -124,7 +124,8 @@ function AddTile({ label, full, hint, inlineHint = true, onPick }) {
 }
 
 // The full-screen view for one node's candidates (FCV-024, mockup B): Retrieval → Refine → 최종.
-export function ImageCuration({ path, projectPath, node, finalSrc, choose, onSet, close }) {
+// `refresh` changes when the node's set changed elsewhere (an `images` event, FCV-025), to load it again.
+export function ImageCuration({ path, projectPath, node, finalSrc, choose, onSet, close, refresh }) {
   const base = `${path}/images/${node.id}`;
   const finalId = node.image;
   const root = useRef(null);
@@ -152,7 +153,7 @@ export function ImageCuration({ path, projectPath, node, finalSrc, choose, onSet
     let live = true;
     request(base).then((answer) => { if (live) apply(answer); }).catch((error) => { if (live) setProblem(error.message); });
     return () => { live = false; };
-  }, [base]);
+  }, [base, refresh]);
   // The final may sit outside the set (chosen before, or its pick removed since): fetch its metadata too.
   useEffect(() => {
     if (!finalId || !sha256.test(finalId) || meta[finalId] || !set) return;

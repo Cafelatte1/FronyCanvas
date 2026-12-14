@@ -20,8 +20,9 @@ export async function request(path, method = "GET", data, { details = false, hea
   return details ? { data: result, etag: response.headers.get("ETag") } : result;
 }
 
-// `onStored(files)` hears which inline images a save stored, as { key: id } (FCV-023).
-export function useCanvasSave(path, initialBoard, initialEtag, onStored) {
+// `onStored(files)` hears which inline images a save stored, as { key: id } (FCV-023); `onSettled()`
+// runs after every flush that saved everything, so the live reload can look again (FCV-025).
+export function useCanvasSave(path, initialBoard, initialEtag, onStored, onSettled) {
   const pending = useRef(null);
   const inFlight = useRef(null);
   const timer = useRef(null);
@@ -47,7 +48,7 @@ export function useCanvasSave(path, initialBoard, initialEtag, onStored) {
           if (change !== lastSaved.current) {
             const saved = await request(path, "PUT", change, {
               details: true,
-              headers: revision.current ? { "If-Match": revision.current } : undefined,
+              headers: { "X-FronyCanvas-Source": "browser", ...(revision.current && { "If-Match": revision.current }) },
             });
             revision.current = saved.etag;
             lastSaved.current = change;
@@ -60,7 +61,7 @@ export function useCanvasSave(path, initialBoard, initialEtag, onStored) {
             blocked.current = failure;
             setConflict(true);
             setError(failure.status === 412
-              ? "다른 탭에서 먼저 저장했어요. 내 편집 내용을 복구본으로 저장할 수 있어요."
+              ? "다른 곳(다른 탭이나 AI)에서 먼저 저장했어요. 내 편집 내용을 복구본으로 저장할 수 있어요."
               : "원본에 저장할 수 없어요. 내 편집 내용을 복구본으로 보관하세요.");
             setStatus("저장 충돌");
           } else {
@@ -75,7 +76,8 @@ export function useCanvasSave(path, initialBoard, initialEtag, onStored) {
       await inFlight.current;
     }
     setStatus("저장됨");
-  }, [path, onStored]);
+    onSettled?.();
+  }, [path, onStored, onSettled]);
 
   useEffect(() => {
     function warn(event) {
@@ -99,5 +101,9 @@ export function useCanvasSave(path, initialBoard, initialEtag, onStored) {
     timer.current = setTimeout(() => flush().catch(() => {}), 500);
   }, [flush]);
 
-  return { onChange, flush, status, error, conflict };
+  // Nothing waits to be saved, is being saved or is held back by a conflict.
+  const isIdle = useCallback(() => !pending.current && !inFlight.current && !blocked.current, []);
+  const currentRevision = useCallback(() => revision.current, []);
+
+  return { onChange, flush, status, error, conflict, isIdle, currentRevision };
 }

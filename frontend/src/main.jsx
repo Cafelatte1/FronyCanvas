@@ -9,6 +9,8 @@ import { sketchFontCss } from "./sketch-fonts.js";
 import { cardFontCss } from "./card-fonts.js";
 import { downloadProject, exampleProject } from "./project-files.js";
 import { ActionMenu } from "./action-menu.jsx";
+import { HistoryDialog } from "./history-dialog.jsx";
+import { useLiveBoard } from "./live-board.js";
 import "./style.css";
 
 const themeOptions = [
@@ -123,6 +125,8 @@ function App() {
   const [canvasRename, setCanvasRename] = useState(null);
   const [renameValue, setRenameValue] = useState(null);
   const [menu, setMenu] = useState(null);
+  // The canvas whose 변경 이력 dialog is open (FCV-025).
+  const [historyFor, setHistoryFor] = useState(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -146,13 +150,38 @@ function App() {
   const canvasSave = useRef(null);
   const importInput = useRef(null);
   const projectImportInput = useRef(null);
-  // The open editor's handle: `flush()` saves now, `focus(id)` selects an element and centres it.
+  // The open editor's handle: `flush()` saves now, `focus(id)` selects an element and centres it,
+  // `check()` reloads outside writes when idle and `images(event)` refreshes a node's candidates.
   const register = useMemo(() => (handle) => { canvasSave.current = handle; }, []);
   const closeMenu = useCallback(() => setMenu(null), []);
   const closeSettings = useCallback(() => setSettingsOpen(false), []);
+  const closeHistory = useCallback(() => setHistoryFor(null), []);
   const colorMode = theme === "system" ? (systemDark ? "dark" : "light") : theme;
   const base = project ? `/${project.id}` : "";
   const dirty = Boolean(project && draft !== project.description);
+  const activePath = active ? `${base}/canvases/${active.id}` : null;
+  // The newest revision the open canvas's event stream reported; the editor compares it with its own.
+  const remoteEtag = useRef(null);
+  const watchedPath = useRef(activePath);
+  watchedPath.current = activePath;
+  useEffect(() => { remoteEtag.current = null; }, [activePath]);
+  useLiveBoard(activePath, {
+    // A write between opening the canvas (or a dropped connection) and the stream's start sent no event.
+    onOpen: () => {
+      const path = activePath;
+      fetch(`/api/projects${path}`, { method: "HEAD" }).then((response) => {
+        const etag = response.ok && response.headers.get("ETag");
+        if (!etag || watchedPath.current !== path) return;
+        remoteEtag.current = etag;
+        void canvasSave.current?.check?.();
+      }).catch(() => {});
+    },
+    onBoard: ({ etag }) => {
+      remoteEtag.current = etag;
+      void canvasSave.current?.check?.();
+    },
+    onImages: (event) => canvasSave.current?.images?.(event),
+  });
 
   useEffect(() => {
     const query = window.matchMedia("(prefers-color-scheme: dark)");
@@ -260,6 +289,22 @@ function App() {
       setRenameValue(null);
       setActive({ ...canvas, ...loaded, etag });
     });
+  }
+
+  // Swaps in the board written elsewhere: a new editor key resets its undo history and save state together,
+  // while the tab's viewport and the selection that still exists stay (FCV-025).
+  function reloadCanvas(canvasId, { document, etag, viewport, selection }) {
+    const board = { ...loadBoard(document), viewport };
+    setActive((current) => current?.id !== canvasId ? current : {
+      ...current, board, etag, selection, fit: false, skipped: 0, reloaded: true, generation: (current.generation ?? 0) + 1,
+    });
+  }
+
+  // Restores an earlier version from the 변경 이력 dialog. The open editor saves first, so its own
+  // pending change does not land on top; the restore's event then reloads it.
+  async function restoreVersion(canvas, entry) {
+    if (active?.id === canvas.id) await canvasSave.current?.flush().catch(() => {});
+    await request(`${base}/canvases/${canvas.id}/history/${entry.id}/restore`, "POST", {});
   }
 
   async function addCanvas(name, converted, legacy) {
@@ -632,6 +677,7 @@ function App() {
               return canvas && (
                 <ActionMenu anchor={menu.anchor} label={`${canvas.name} 메뉴`} close={closeMenu} items={[
                   { label: "이름 변경", action: () => setCanvasRename({ id: canvas.id, value: canvas.name }) },
+                  { label: "변경 이력", action: () => setHistoryFor(canvas) },
                   { label: "휴지통으로 이동", action: () => archiveCanvas(canvas), danger: true },
                 ]} />
               );
@@ -640,10 +686,12 @@ function App() {
           <main className="project-body">
             {active ? (
               <div className="canvas-page">
-                <BoardEditor key={active.id} active={active} busy={busy || settingsOpen}
-                  path={`${base}/canvases/${active.id}`} projectPath={base} register={register}
+                <BoardEditor key={`${active.id}:${active.generation ?? 0}`} active={active}
+                  busy={busy || settingsOpen || Boolean(historyFor)}
+                  path={activePath} projectPath={base} register={register}
                   outlineTarget={outlineTarget} toolbarTarget={toolbarTarget}
-                  colorMode={colorMode} saveCopy={saveCopy} />
+                  colorMode={colorMode} saveCopy={saveCopy}
+                  remote={remoteEtag} reload={(next) => reloadCanvas(active.id, next)} />
               </div>
             ) : (
               <Notes key={project.id} draft={draft} setDraft={setDraft} dirty={dirty} busy={busy} onSave={() => run(saveNotes)} />
@@ -652,6 +700,10 @@ function App() {
         </div>
       )}
       {settingsOpen && <SettingsModal theme={theme} setTheme={setTheme} close={closeSettings} />}
+      {historyFor && project && (
+        <HistoryDialog path={`${base}/canvases/${historyFor.id}`} name={historyFor.name}
+          restore={(entry) => restoreVersion(historyFor, entry)} close={closeHistory} />
+      )}
     </div>
   );
 }

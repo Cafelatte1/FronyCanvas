@@ -530,3 +530,127 @@ test("image candidates need a node in the stored board, and every API error carr
   const broken = await fetch(`${base}/${project.id}/name`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: "{" });
   await refusedWith(broken, 400, "invalid_json");
 });
+
+// Edit history, change events and shutdown (FCV-025).
+async function readJSONFile(path) {
+  return JSON.parse(await readFile(path, "utf8"));
+}
+
+// Opens a canvas's event stream; `next(name)` resolves with the data of the next event of that name.
+async function events(url) {
+  const controller = new AbortController();
+  const response = await fetch(url, { signal: controller.signal });
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("content-type"), /^text\/event-stream/);
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  const blocks = [];
+  async function next(name) {
+    for (;;) {
+      const index = blocks.findIndex((block) => block.event === name);
+      if (index >= 0) return blocks.splice(index, 1)[0].data;
+      const { value, done } = await reader.read();
+      if (done) assert.fail(`stream ended before a ${name} event`);
+      buffer += value;
+      let end;
+      while ((end = buffer.indexOf("\n\n")) >= 0) {
+        const lines = buffer.slice(0, end).split("\n");
+        buffer = buffer.slice(end + 2);
+        const field = (key) => lines.find((line) => line.startsWith(key + ": "))?.slice(key.length + 2);
+        blocks.push({ event: field("event") ?? (field("retry") ? "retry" : undefined), data: field("data") && JSON.parse(field("data")), retry: field("retry") });
+      }
+    }
+  }
+  return { next, close: () => controller.abort(), raw: () => blocks };
+}
+
+test("a PUT records its source, keeps the earlier board, and a restore keeps the current one and changes the ETag", async () => {
+  const project = await created("", { name: "History" });
+  const node = (title) => ({ id: "n1", title, body: "", props: [] });
+  const canvas = await created(`/${project.id}/canvases`, { name: "Board", board: { ...emptyBoard(), nodes: [node("처음")] } });
+  const path = `/${project.id}/canvases/${canvas.id}`;
+  const dir = join(dataDir, "projects", project.id, "canvases", canvas.id);
+  let tag = (await request(path)).headers.get("etag");
+  const put = async (title, source) => {
+    const response = await request(path, "PUT", { ...emptyBoard(), nodes: [node(title)] },
+      { "If-Match": tag, ...(source && { "X-FronyCanvas-Source": source }) });
+    assert.equal(response.status, 204);
+    tag = response.headers.get("etag");
+  };
+  await put("브라우저", "browser");
+  assert.deepEqual((await readJSONFile(join(dir, "history", "index.json"))).current, { source: "browser", etag: tag });
+  await put("AI", "mcp");
+  assert.equal((await readJSONFile(join(dir, "history", "index.json"))).current.source, "mcp");
+  await put("도구", "anything-else");
+  assert.equal((await readJSONFile(join(dir, "history", "index.json"))).current.source, "api");
+
+  const { entries } = await (await request(`${path}/history`)).json();
+  // Before 브라우저 (the first snapshot), before AI and before 도구 (each a change of source).
+  assert.deepEqual(entries.map((entry) => entry.source), ["mcp", "browser", null]);
+  assert.ok(entries.every((entry) => entry.nodes === 1 && entry.bytes > 0));
+  const beforeAi = entries[1];
+  assert.equal((await (await request(`${path}/history/${beforeAi.id}`)).json()).nodes[0].title, "브라우저");
+  await refusedWith(await request(`${path}/history/2026-01-01T00-00-00.000Z-000000000000`), 404, "snapshot_not_found");
+  await refusedWith(await request(`${path}/history/..%2Fboard`), 404, "snapshot_not_found");
+
+  const restored = await request(`${path}/history/${beforeAi.id}/restore`, "POST", {});
+  assert.equal(restored.status, 200);
+  const { etag } = await restored.json();
+  assert.equal(restored.headers.get("etag"), etag);
+  assert.notEqual(etag, tag);
+  const now = await request(path);
+  assert.equal(now.headers.get("etag"), etag);
+  assert.equal((await now.json()).nodes[0].title, "브라우저");
+  const after = (await (await request(`${path}/history`)).json()).entries;
+  assert.equal(after.length, entries.length + 1, "the restore kept the board it replaced");
+  assert.equal(after[0].source, "api");
+  assert.equal((await (await request(`${path}/history/${after[0].id}`)).json()).nodes[0].title, "도구");
+  assert.equal((await readJSONFile(join(dir, "history", "index.json"))).current.source, "browser");
+  // The old revision no longer saves.
+  assert.equal((await request(path, "PUT", emptyBoard(), { "If-Match": tag })).status, 412);
+});
+
+test("the event stream gets board after a PUT and images after a candidate change", async () => {
+  const { project, canvas, set } = await canvasWithNode("Events");
+  const path = `/${project.id}/canvases/${canvas.id}`;
+  const stream = await events(base + path + "/events");
+  try {
+    const response = await request(path);
+    const board = await response.json();
+    const saved = await request(path, "PUT", { ...board, nodes: [{ ...board.nodes[0], title: "바뀜" }] },
+      { "If-Match": response.headers.get("etag"), "X-FronyCanvas-Source": "mcp" });
+    assert.equal(saved.status, 204);
+    assert.deepEqual(await stream.next("board"), { etag: saved.headers.get("etag"), source: "mcp" });
+    const added = await request(`${set}/retrieval`, "POST", { data: (await noisePng(20, 14)).toString("base64"), mimeType: "image/png" });
+    assert.equal(added.status, 200);
+    assert.deepEqual(await stream.next("images"), { node: "scene-1" });
+    assert.equal(stream.raw().find((block) => block.event === "retry")?.retry, "3000");
+  } finally {
+    stream.close();
+  }
+  await refusedWith(await request(`/${project.id}/canvases/00000000-0000-4000-8000-000000000000/events`), 404, "not_found");
+});
+
+test("SIGTERM with an event stream open ends it and exits within 2 s", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "fronycanvas-shutdown-"));
+  let server;
+  try {
+    server = await startServer({ ...withoutNameVariables(), FRONYCANVAS_DATA_DIR: dir, FRONYCANVAS_HOST: "127.0.0.1" });
+    const post = (path, data) => fetch(server.base + path, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data),
+    }).then((response) => response.json());
+    const project = await post("", { name: "Shutdown" });
+    const canvas = await post(`/${project.id}/canvases`, { name: "Board" });
+    const stream = await events(`${server.base}/${project.id}/canvases/${canvas.id}/events`);
+    const started = Date.now();
+    const exited = once(server.child, "exit");
+    server.child.kill("SIGTERM");
+    const [code] = await exited;
+    assert.ok(Date.now() - started < 2000, `exited after ${Date.now() - started} ms`);
+    assert.equal(code, 0);
+    stream.close();
+  } finally {
+    await stopServer(server?.child);
+    await rm(dir, { recursive: true, force: true });
+  }
+});
