@@ -213,7 +213,8 @@ test("a zip backup restores a node's image and its 이미지 고르기 candidate
   const download = page.waitForEvent("download");
   await page.getByRole("menuitem", { name: "프로젝트 백업" }).click();
   const file = await download;
-  expect(file.suggestedFilename()).toBe(`${name}.fronycanvas-project.zip`);
+  // WebKit on Linux turns spaces in a download name into underscores.
+  expect(file.suggestedFilename().replaceAll("_", " ")).toBe(`${name}.fronycanvas-project.zip`);
   const zip = await readFile(await file.path());
   expect(Object.keys(unzipSync(zip))).toContain("canvases/c1/images/cabin.json");
 
