@@ -1,6 +1,6 @@
 # FronyCanvas
 
-A local-first visual workspace for story planning. Mix scene cards, handwritten shapes, text, images, and freehand strokes on one canvas, then play the story branches you connect.
+A local-first visual workspace for story planning. Write each scene as a card with a title, a Markdown body and an optional image, connect the cards into branches, then play the story.
 
 [한국어 안내](docs/README.ko.md) · [Contributing](CONTRIBUTING.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)
 
@@ -26,9 +26,9 @@ The app is an early beta. It is intended for a single person running it locally.
 
 ## Make a board
 
-Create a project and add a canvas. Use the toolbar to place a scene, rectangle, text, image, or pen stroke. Drag from a scene's right handle to another scene to connect them, or drop the connection on an empty area to create the next scene. Select **스토리 재생** to follow the story from its starting scene. The **연결선** tool creates a visual annotation that is separate from story playback.
+Create a project and add a canvas. Right-click an empty area and choose **장면 만들기** to add a scene card there; an empty canvas also shows a **장면 만들기** button. Drag from a card's right handle to another card to connect them, or drop the connection on an empty area to create the next card. To give a card an image, drop an image file onto it or use the image button while editing the card; dropping an image on an empty area creates a new card with that image. Select **스토리 재생** to follow the story from its starting scene. Text, shapes, images, pen strokes, and annotation links in older boards or Excalidraw imports still open and can be edited, moved, copied, and deleted, but new ones cannot be created.
 
-Double-click a scene card, a text component, or a shape to edit its content on the canvas. Open the Component tab in the left sidebar for its independent name, font, size, alignment, and colors. The Project and Component tabs share one row with the sidebar toggle. Right-click a component for actions, or use Backspace when focus is outside an editor. The settings button beside the canvas title offers system, light, and dark themes.
+Double-click a card to edit its title and body on the canvas. Open the Component tab in the left sidebar for its independent name, font, size, alignment, and colors. The Project and Component tabs share one row with the sidebar toggle. Right-click a component for actions, or use Backspace when focus is outside an editor. The settings button beside the canvas title offers system, light, and dark themes.
 
 The current interface uses Korean labels. Canvas text and Markdown can be written in other languages.
 

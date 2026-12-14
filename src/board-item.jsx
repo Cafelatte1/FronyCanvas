@@ -46,11 +46,11 @@ function CanvasMarkdown({ children }) {
 }
 
 export const CanvasItem = memo(function CanvasItem({ data, selected, isConnectable }) {
-  const { item, file, start, tool, dark, editing, update, finish, pickImage } = data;
+  const { item, file, start, dark, editing, update, finish, pickImage } = data;
   const { id, type, width, height, roughness, fill, strokeWidth } = item;
   const isScene = type === "scene";
   const isShape = shapes.has(type);
-  const connectable = isConnectable && !editing && (tool === "link" || (tool === "select" && isScene));
+  const connectable = isConnectable && !editing && isScene;
   const visual = {
     transform: item.angle ? `rotate(${item.angle}deg)` : undefined,
     color: canvasInk(item.color ?? (type === "text" ? item.stroke : undefined), dark),
@@ -92,7 +92,7 @@ export const CanvasItem = memo(function CanvasItem({ data, selected, isConnectab
   return (
     <div className={`flow-item type-${type}${selected ? " is-selected" : ""}${editing ? " is-editing" : ""}`}
       data-kind={type} data-item-id={id} title={!editing ? item.name || undefined : undefined}>
-      <NodeResizer isVisible={selected && tool === "select" && !editing} minWidth={24} minHeight={20}
+      <NodeResizer isVisible={selected && !editing} minWidth={24} minHeight={20}
         handleClassName="board-resize-handle" lineClassName="board-resize-edge" />
       <Handle id="in" type="target" position={Position.Left}
         isConnectable={connectable} className={connectable ? "board-handle" : "board-handle handle-off"} />

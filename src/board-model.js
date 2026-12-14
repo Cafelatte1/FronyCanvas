@@ -1,11 +1,5 @@
 export const itemSize = {
   scene: [244, 165],
-  text: [210, 64],
-  rect: [180, 100],
-  ellipse: [160, 100],
-  diamond: [160, 115],
-  image: [240, 150],
-  stroke: [1, 1],
 };
 
 export function safeColor(value, fallback) {
@@ -37,7 +31,6 @@ export function makeItem(type, position, fields = {}) {
     width,
     height,
     ...(type === "scene" && { title: "새 장면", markdown: "" }),
-    ...(type === "text" && { text: "텍스트", fontSize: 22 }),
     ...fields,
   };
 }
@@ -76,27 +69,6 @@ export function deleteObjects(board, selection) {
   });
 }
 
-export function placementItem(tool, points, byClick) {
-  const first = points[0];
-  const last = points.at(-1);
-  if (tool === "stroke") {
-    const xs = points.map((point) => point.x);
-    const ys = points.map((point) => point.y);
-    const x = Math.min(...xs);
-    const y = Math.min(...ys);
-    const width = Math.max(1, Math.max(...xs) - x);
-    const height = Math.max(1, Math.max(...ys) - y);
-    return makeItem(tool, { x, y }, {
-      width, height,
-      points: points.map((point) => [(point.x - x) / width, (point.y - y) / height]),
-      stroke: "#302b3c", strokeWidth: 2,
-    });
-  }
-  return byClick ? makeItem(tool, first) : makeItem(tool, {
-    x: Math.min(first.x, last.x), y: Math.min(first.y, last.y),
-  }, { width: Math.max(30, Math.abs(last.x - first.x)), height: Math.max(28, Math.abs(last.y - first.y)) });
-}
-
 export async function readImage(file) {
   if (!["image/png", "image/jpeg", "image/gif", "image/webp"].includes(file.type)) {
     throw new Error("PNG, JPEG, GIF 또는 WebP 이미지를 선택하세요.");
@@ -108,17 +80,11 @@ export async function readImage(file) {
     reader.onerror = () => reject(new Error("이미지 파일을 읽을 수 없습니다."));
     reader.readAsDataURL(file);
   });
-  const image = await new Promise((resolve, reject) => {
+  await new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => resolve(img);
     img.onerror = () => reject(new Error("이미지를 열 수 없습니다."));
     img.src = dataURL;
   });
-  const scale = Math.min(1, 350 / image.naturalWidth, 270 / image.naturalHeight);
-  return {
-    id: crypto.randomUUID(),
-    file: { dataURL, mimeType: file.type, name: file.name.slice(0, 300) },
-    width: Math.max(1, image.naturalWidth * scale),
-    height: Math.max(1, image.naturalHeight * scale),
-  };
+  return { id: crypto.randomUUID(), file: { dataURL, mimeType: file.type, name: file.name.slice(0, 300) } };
 }

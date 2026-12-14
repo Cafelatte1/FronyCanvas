@@ -4,6 +4,8 @@ import { exampleProject } from "../../src/project-files.js";
 
 const button = (page, name) => page.getByRole("button", { name, exact: true });
 const tool = (page, name) => button(page.getByRole("toolbar"), name);
+const creationTools = ["선택", "장면", "텍스트", "사각형", "원", "연결선", "펜", "이미지"];
+const pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a/pkAAAAASUVORK5CYII=";
 
 async function open(page, project, canvas) {
   await page.goto("/");
@@ -12,11 +14,23 @@ async function open(page, project, canvas) {
   await page.getByRole("toolbar").waitFor();
 }
 
-async function addText(page, text, x) {
-  await tool(page, "텍스트").click();
-  await page.locator(".board-placement").click({ position: { x, y: 140 } });
-  await page.getByRole("textbox", { name: "캔버스 텍스트" }).fill(text);
+async function addScene(page, title, x) {
+  await page.locator(".board-surface").click({ button: "right", position: { x, y: 140 } });
+  await page.getByRole("menuitem", { name: "장면 만들기" }).click();
+  await page.getByRole("textbox", { name: "장면 제목" }).fill(title);
   await button(page, "편집 완료").click();
+}
+
+async function dropImage(page, x, y) {
+  await page.evaluate(({ x, y, data }) => {
+    const bytes = Uint8Array.from(atob(data), (char) => char.charCodeAt(0));
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File([bytes], "drop.png", { type: "image/png" }));
+    const target = document.elementFromPoint(x, y);
+    for (const type of ["dragover", "drop"]) {
+      target.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, dataTransfer }));
+    }
+  }, { x, y, data: pixel });
 }
 
 test("a stale tab keeps its own edits without replacing the original", async ({ page, context, request }, testInfo) => {
@@ -31,17 +45,17 @@ test("a stale tab keeps its own edits without replacing the original", async ({ 
   await open(page, name, canvas.name);
   await open(other, name, canvas.name);
 
-  await addText(page, "first tab", 100);
-  await expect.poll(async () => (await (await request.get(canvasPath)).json()).items.some(i => i.text === "first tab")).toBe(true);
-  await addText(other, "second tab", 260);
+  await addScene(page, "first tab", 100);
+  await expect.poll(async () => (await (await request.get(canvasPath)).json()).items.some(i => i.title === "first tab")).toBe(true);
+  await addScene(other, "second tab", 260);
   await expect(other.getByText(/다른 탭에서 먼저 저장/)).toBeVisible();
   await button(other, "복구본으로 저장").click();
   await expect(other.getByRole("heading", { name: "Shared canvas (복구본)" })).toBeVisible();
   const copy = (await (await request.get(base)).json()).canvases.find(c => c.name.includes("복구본"));
   expect(copy.id).not.toBe(canvas.id);
-  const getTexts = async (path) => (await (await request.get(path)).json()).items.map(i => i.text);
-  expect(await getTexts(canvasPath)).toEqual(["first tab"]);
-  expect(await getTexts(base + "/canvases/" + copy.id)).toEqual(["second tab"]);
+  const getTitles = async (path) => (await (await request.get(path)).json()).items.map(i => i.title);
+  expect(await getTitles(canvasPath)).toEqual(["first tab"]);
+  expect(await getTitles(base + "/canvases/" + copy.id)).toEqual(["second tab"]);
 });
 
 test("onboarding, branching preview, whole-project recovery and trash", async ({ page }, info) => {
@@ -162,18 +176,14 @@ test("scene text edits in place and its separate settings persist", async ({ pag
   const canvas = await (await request.post(path, { data: { name: "Scene editing" } })).json();
   await open(page, name, canvas.name);
 
-  for (const label of ["선택", "장면", "텍스트", "사각형"]) {
-    const control = tool(page, label);
-    await expect(control.locator("svg")).toBeVisible();
-    expect(await control.textContent()).toBe("");
-  }
+  for (const label of creationTools) await expect(tool(page, label)).toHaveCount(0);
   const row = page.locator(".sidebar-toolbar");
   await expect(row.getByRole("tab", { name: "프로젝트" })).toBeVisible();
   await expect(row.getByRole("tab", { name: "컴포넌트" })).toBeVisible();
   await expect(button(row, "사이드바 접기")).toBeVisible();
 
-  await tool(page, "장면").click();
-  await page.locator(".board-placement").click({ position: { x: 185, y: 145 } });
+  await page.locator(".board-surface").click({ button: "right", position: { x: 185, y: 145 } });
+  await page.getByRole("menuitem", { name: "장면 만들기" }).click();
   const scene = page.locator(".type-scene");
   const markdown = "## 개요\n\n**첫차**가 들어온다.\n*다음 줄*이다.\n\n- 마지막 항목";
   await scene.getByRole("textbox", { name: "장면 제목" }).fill("지하철역");
@@ -508,7 +518,7 @@ test("copy and paste carry components, attachments, and their links across canva
   await expect.poll(async () => (await saved()).links.length).toBe(1);
 });
 
-test("selection, panning, and zoom share the default tool", async ({ page, request }, info) => {
+test("selection, panning, and zoom work without choosing a tool", async ({ page, request }, info) => {
   const name = "Navigation " + info.project.name;
   const project = await (await request.post("/api/projects", { data: { name } })).json();
   const board = {
@@ -521,8 +531,7 @@ test("selection, panning, and zoom share the default tool", async ({ page, reque
   };
   await request.post("/api/projects/" + project.id + "/canvases", { data: { name: "Navigation", board } });
   await open(page, name, "Navigation");
-  await expect(tool(page, "선택")).toHaveAttribute("aria-pressed", "true");
-  await expect(tool(page, "손")).toHaveCount(0);
+  for (const label of [...creationTools, "손"]) await expect(tool(page, label)).toHaveCount(0);
 
   const surface = await page.locator(".board-surface").boundingBox();
   const viewport = () => page.locator(".react-flow__viewport").evaluate((element) => {
@@ -614,4 +623,57 @@ test("connection properties persist and control choice order on a narrow screen"
   const choices = preview.locator(".board-choice-list").getByRole("button");
   await expect(choices).toHaveText(["지금은 읽지 않는다", "열어 본다"]);
   await expect(preview.getByText("편지를 읽지 않은 상태")).toHaveCount(0);
+});
+
+test("scene cards come from the canvas menu, the empty-canvas button and image drops", async ({ page, request }, info) => {
+  const name = "Card creation " + info.project.name;
+  const project = await (await request.post("/api/projects", { data: { name } })).json();
+  const path = `/api/projects/${project.id}/canvases`;
+  const canvas = await (await request.post(path, { data: { name: "Cards" } })).json();
+  await open(page, name, canvas.name);
+  for (const label of creationTools) await expect(tool(page, label)).toHaveCount(0);
+
+  const surface = page.locator(".board-surface");
+  const scenes = page.locator(".type-scene");
+  const title = page.getByRole("textbox", { name: "장면 제목" });
+  await expect(surface.getByText("빈 곳을 우클릭해 장면을 만드세요.")).toBeVisible();
+  await button(surface, "장면 만들기").click();
+  await expect(scenes).toHaveCount(1);
+  await expect(title).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(button(surface, "장면 만들기")).toHaveCount(0);
+
+  const box = await surface.boundingBox();
+  const click = { x: box.x + 60, y: box.y + 60 };
+  await page.mouse.click(click.x, click.y, { button: "right" });
+  const menu = page.getByRole("menu", { name: "캔버스 메뉴" });
+  await expect(menu.getByRole("menuitem")).toHaveText([/^장면 만들기/, /^붙여넣기/]);
+  await menu.getByRole("menuitem", { name: "장면 만들기" }).click();
+  await expect(scenes).toHaveCount(2);
+  await expect(title).toBeFocused();
+  await title.fill("우클릭 장면");
+  const card = scenes.filter({ has: title });
+  const placed = await card.boundingBox();
+  expect(Math.abs(placed.x - click.x)).toBeLessThan(3);
+  expect(Math.abs(placed.y - click.y)).toBeLessThan(3);
+  await page.keyboard.press("Escape");
+
+  const stored = async () => (await (await request.get(path + "/" + canvas.id)).json());
+  await dropImage(page, box.x + 60, box.y + 260);
+  await expect(scenes).toHaveCount(3);
+  await expect(page.locator(".scene-card img")).toHaveCount(1);
+  await expect(page.locator(".scene-card img")).toBeVisible();
+  await expect(page.locator(".type-image")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect.poll(async () => (await stored()).items.filter((item) => item.fileId).map((item) => item.type)).toEqual(["scene"]);
+
+  const target = await page.locator(".type-scene").filter({ hasText: "우클릭 장면" }).boundingBox();
+  await dropImage(page, target.x + target.width / 2, target.y + target.height / 2);
+  await expect(page.locator(".scene-card img")).toHaveCount(2);
+  await expect(scenes).toHaveCount(3);
+  await expect.poll(async () => {
+    const board = await stored();
+    const scene = board.items.find((item) => item.title === "우클릭 장면");
+    return Boolean(scene.fileId && board.files[scene.fileId]);
+  }).toBe(true);
 });
