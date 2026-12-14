@@ -2,7 +2,7 @@
 
 A local-first visual workspace for story planning. Mix scene cards, handwritten shapes, text, images, and freehand strokes on one canvas, then play the story branches you connect.
 
-[한국어 안내](docs/README.ko.md) · [Contributing](CONTRIBUTING.md) · [Release plan](docs/release-readiness.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)
+[한국어 안내](docs/README.ko.md) · [Contributing](CONTRIBUTING.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)
 
 ## Start
 

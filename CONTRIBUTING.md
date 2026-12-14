@@ -28,4 +28,4 @@ On PowerShell, use `$env:FRONYCANVAS_PORT = '5001'` before the same Docker Compo
 
 Keep changes focused and include meaningful tests for data safety, navigation, and browser interactions. Exercise both Chromium and WebKit for visible editing, save/restore, and export changes when possible. Do not check in application data, test exports, screenshots with private content, credentials, or generated build output.
 
-See [the release-readiness plan](docs/release-readiness.md) for the beta's boundaries and outstanding verification. Respect the existing upstream and font licenses described in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Respect the existing upstream and font licenses described in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

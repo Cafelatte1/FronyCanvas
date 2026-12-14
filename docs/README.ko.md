@@ -26,4 +26,4 @@ PNG·SVG·편집 가능한 `.fronycanvas.json` 내보내기를 지원합니다. 
 
 FronyCanvas의 이전 이름은 MyCanvas입니다. 그때 만든 캔버스, 프로젝트 백업, `.mycanvas.json` 파일도 그대로 열 수 있고, `FRONYCANVAS_*` 환경변수가 없으면 예전 `MYCANVAS_*` 값을 읽습니다.
 
-일반 캔버스 저장 요청은 48 MiB, 프로젝트 백업 가져오기는 96 MiB까지입니다. 이 베타는 한 사람이 로컬에서 실행하는 용도입니다. 계정, 공개 서버, 실시간 협업은 제공하지 않습니다. 개발 방법은 [CONTRIBUTING.md](../CONTRIBUTING.md), 개선 계획은 [공개 준비 계획](release-readiness.md)을 참고하세요.
+일반 캔버스 저장 요청은 48 MiB, 프로젝트 백업 가져오기는 96 MiB까지입니다. 이 베타는 한 사람이 로컬에서 실행하는 용도입니다. 계정, 공개 서버, 실시간 협업은 제공하지 않습니다. 개발 방법은 [CONTRIBUTING.md](../CONTRIBUTING.md)를 참고하세요.
