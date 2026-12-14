@@ -60,6 +60,45 @@ export function nextChoices(board, nodeId) {
   return [...choices, ...choicesFrom(board, container.id)];
 }
 
+// The 흐름 outline (FCV-019): free nodes and containers as units, a container listing its children in order.
+// Breadth-first from `start` along directed edges (a container is left by its own and its children's edges),
+// then the units not reached by layout x, then y, then those without a position in board order.
+export function outline(board) {
+  const unitOf = new Map(board.nodes.map((node) => [node.id, node.id]));
+  for (const container of board.containers) {
+    unitOf.set(container.id, container.id);
+    for (const nodeId of container.nodes) unitOf.set(nodeId, container.id);
+  }
+  const units = [
+    ...board.nodes.filter((node) => unitOf.get(node.id) === node.id).map((node) => ({ kind: "node", id: node.id })),
+    ...board.containers.map((container) => ({ kind: "container", id: container.id, children: [...container.nodes] })),
+  ];
+  const byId = new Map(units.map((unit) => [unit.id, unit]));
+  const order = [];
+  const seen = new Set();
+  const first = unitOf.get(board.start);
+  const queue = first ? [first] : [];
+  if (first) seen.add(first);
+  while (queue.length) {
+    const unit = byId.get(queue.shift());
+    order.push(unit);
+    const members = new Set([unit.id, ...(unit.children ?? [])]);
+    for (const edge of board.edges) {
+      if (edge.directed === false || !members.has(edge.from)) continue;
+      const next = unitOf.get(edge.to);
+      if (next && !seen.has(next)) {
+        seen.add(next);
+        queue.push(next);
+      }
+    }
+  }
+  const rest = units.filter((unit) => !seen.has(unit.id));
+  const placed = (unit) => Number.isFinite(board.layout[unit.id]?.x) && Number.isFinite(board.layout[unit.id]?.y);
+  const positioned = rest.filter(placed).toSorted((a, b) =>
+    board.layout[a.id].x - board.layout[b.id].x || board.layout[a.id].y - board.layout[b.id].y);
+  return [...order, ...positioned, ...rest.filter((unit) => !placed(unit))];
+}
+
 export function usedFiles(board) {
   const used = new Set([
     ...board.nodes.map((node) => node.image),

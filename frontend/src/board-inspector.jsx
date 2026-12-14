@@ -163,12 +163,22 @@ function Endpoints({ board, from, to }) {
   );
 }
 
+// The selection panel's header for one element: its kind and its title.
+export function selectionHeading(board, id, kind) {
+  if (kind === "node" || kind === "container") return [kind === "node" ? "노드" : "컨테이너", elementName(board, id)];
+  if (kind === "edge") return ["연결", board.edges.find((edge) => edge.id === id)?.title || "제목 없는 연결"];
+  const item = board.decorations.find((decoration) => decoration.id === id);
+  if (kind === "link") return ["주석 연결", item?.label || item?.name || "주석 연결"];
+  return [decorationLabels[item?.type] || "요소", elementName(board, id)];
+}
+
 function usedTypes(elements) {
   return [...new Set(elements.map((element) => element.type).filter(Boolean))].sort();
 }
 
 // The settings of one selected node, container, connection or legacy decoration.
-export function BoardInspector({ id, kind, board, update, setStart, setEnd, moveEdge, remove, close, colorMode }) {
+// `images` (nodes only) carries the final's thumbnail, the candidate summary and the curation dialog's opener.
+export function BoardInspector({ id, kind, board, update, setStart, setEnd, moveEdge, remove, colorMode, images }) {
   const colors = colorsFor(colorMode);
   const set = (patch) => update(id, patch);
   const look = board.layout[id] ?? {};
@@ -188,6 +198,15 @@ export function BoardInspector({ id, kind, board, update, setStart, setEnd, move
           <TypeField value={node.type} used={usedTypes(board.nodes)} onChange={(type) => set({ type })} />
         </Section>
         <Section title="속성"><PropsEditor props={node.props} onChange={(props) => set({ props })} /></Section>
+        {images && (
+          <Section title="이미지">
+            <div className="inspector-image">
+              {images.src ? <img src={images.src} alt="최종 이미지" /> : <span className="inspector-image-empty">최종 미정</span>}
+            </div>
+            <p className="inspector-note">{images.status ?? "후보 없음"}</p>
+            <button type="button" className="quiet inspector-image-open" onClick={images.open}>이미지 고르기</button>
+          </Section>
+        )}
         <Section title="재생">
           <label className="board-check">
             <input type="checkbox" checked={board.start === id} onChange={(event) => setStart(id, event.target.checked)} />
@@ -288,14 +307,10 @@ export function BoardInspector({ id, kind, board, update, setStart, setEnd, move
   }
 
   return (
-    <aside className="board-inspector" aria-label="컴포넌트 설정">
-      <div className="board-inspector-head">
-        <strong>{label}</strong>
-        <button type="button" className="quiet" onClick={close} aria-label="편집 패널 닫기">닫기</button>
-      </div>
+    <div className="board-inspector">
       {body}
       <button type="button" className="quiet inspector-remove" onClick={remove}>{label} 삭제</button>
-    </aside>
+    </div>
   );
 }
 
@@ -333,7 +348,7 @@ export function StoryPreview({ board, projectPath, nodeId, history, choose, prev
           </>
         ) : <p>시작할 노드가 없습니다.</p>}
         <div className="board-preview-actions">
-          <button type="button" className="quiet" disabled={!history?.length} onClick={previous}>이전 장면</button>
+          <button type="button" className="quiet" disabled={!history?.length} onClick={previous}>이전 노드</button>
           <button type="button" className="quiet" onClick={restart}>처음부터</button>
         </div>
       </div>

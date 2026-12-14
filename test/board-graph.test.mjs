@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { validateBoardV2 } from "../shared/board.mjs";
 import {
   addEdge, childOffsets, containerHeader, containerPadding, containerPropRow, defaultNodeHeight, groupNodes, moveEdge,
-  newId, nextChoices, placeInContainer, propsError, releaseFromContainer, removeElements, setEnd, setStart, stackGap,
+  newId, nextChoices, outline, placeInContainer, propsError, releaseFromContainer, removeElements, setEnd, setStart, stackGap,
 } from "../shared/board-graph.js";
 
 const png = { mimeType: "image/png", name: "p.png", dataURL: "data:image/png;base64,iVBORw0KGgo=" };
@@ -109,6 +109,57 @@ test("nextChoices does not walk back along the edge it arrived by into an empty 
     edges: [edge("ae", "a", "e"), edge("ea", "e", "a"), edge("eb", "e", "b")],
   });
   assert.deepEqual(targets(nextChoices(graph, "a")), [["A", "a", "ae"], ["B", "b", "ae"]]);
+});
+
+const shape = (units) => units.map((unit) => unit.children ? [unit.id, unit.children] : unit.id);
+
+test("outline walks breadth-first from start, a container as one unit listing its children in order", () => {
+  const graph = board({
+    nodes: [node("a"), node("b"), node("c"), node("d"), node("e")],
+    containers: [container("act", ["c", "b"])],
+    edges: [edge("ad", "a", "d"), edge("aact", "a", "act"), edge("be", "b", "e")],
+    start: "a",
+  });
+  const output = outline(graph);
+  assert.deepEqual(shape(output), ["a", "d", ["act", ["c", "b"]], "e"]);
+  assert.deepEqual(output[2], { kind: "container", id: "act", children: ["c", "b"] });
+  assert.deepEqual(output[0], { kind: "node", id: "a" });
+});
+
+test("outline leaves a container by its own edges and its children's, in edge order", () => {
+  const graph = board({
+    nodes: [node("b"), node("c"), node("x"), node("y")],
+    containers: [container("act", ["b", "c"])],
+    edges: [edge("out", "act", "y"), edge("cx", "c", "x")],
+    start: "c",
+  });
+  assert.deepEqual(shape(outline(graph)), [["act", ["b", "c"]], "y", "x"]);
+});
+
+test("outline does not walk undirected edges and ends cycles", () => {
+  const graph = board({
+    nodes: [node("a"), node("b"), node("c")],
+    edges: [edge("ab", "a", "b"), edge("ba", "b", "a"), edge("rel", "b", "c", { directed: false })],
+    layout: { c: { x: 0, y: 0 } },
+    start: "a",
+  });
+  assert.deepEqual(shape(outline(graph)), ["a", "b", "c"]);
+});
+
+test("outline puts unreached units by x then y, and units without a position last in board order", () => {
+  const graph = board({
+    nodes: [node("free"), node("left"), node("low"), node("high"), node("start"), node("kid")],
+    containers: [container("box", ["kid"]), container("nowhere", [])],
+    layout: {
+      left: { x: -50, y: 300 }, low: { x: 100, y: 200 }, high: { x: 100, y: 10 }, box: { x: 40, y: 0 },
+      free: { height: 90 },
+    },
+    start: "start",
+  });
+  assert.deepEqual(shape(outline(graph)), ["start", "left", ["box", ["kid"]], "high", "low", "free", ["nowhere", []]]);
+  assert.deepEqual(shape(outline({ ...graph, start: null })),
+    ["left", ["box", ["kid"]], "high", "low", "free", "start", ["nowhere", []]]);
+  assert.deepEqual(outline(board()), []);
 });
 
 const sample = () => board({

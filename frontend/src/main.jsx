@@ -8,6 +8,7 @@ import { MarkdownText } from "./markdown.jsx";
 import { sketchFontCss } from "./sketch-fonts.js";
 import { cardFontCss } from "./card-fonts.js";
 import { downloadProject, exampleProject } from "./project-files.js";
+import { ActionMenu } from "./action-menu.jsx";
 import "./style.css";
 
 const themeOptions = [
@@ -117,14 +118,16 @@ function App() {
   const [trashProjects, setTrashProjects] = useState([]);
   const [trashOpen, setTrashOpen] = useState(false);
   const [canvasTrashOpen, setCanvasTrashOpen] = useState(false);
-  const [canvasName, setCanvasName] = useState("");
+  // The ＋ row's name while it is open, and the canvas row being renamed from its ⋯ menu.
+  const [newCanvas, setNewCanvas] = useState(null);
+  const [canvasRename, setCanvasRename] = useState(null);
   const [renameValue, setRenameValue] = useState(null);
+  const [menu, setMenu] = useState(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [sidebarTab, setSidebarTab] = useState("project");
-  const [inspectorTarget, setInspectorTarget] = useState(null);
+  const [outlineTarget, setOutlineTarget] = useState(null);
   const [toolbarTarget, setToolbarTarget] = useState(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [theme, setTheme] = useState(() => {
@@ -143,12 +146,9 @@ function App() {
   const canvasSave = useRef(null);
   const importInput = useRef(null);
   const projectImportInput = useRef(null);
-  const register = useMemo(() => (save) => { canvasSave.current = save; }, []);
-  const showInspector = useCallback(() => {
-    setSidebarOpen(true);
-    setSidebarTab("component");
-  }, []);
-  const hideInspector = useCallback(() => setSidebarTab("project"), []);
+  // The open editor's handle: `flush()` saves now, `focus(id)` selects an element and centres it.
+  const register = useMemo(() => (handle) => { canvasSave.current = handle; }, []);
+  const closeMenu = useCallback(() => setMenu(null), []);
   const closeSettings = useCallback(() => setSettingsOpen(false), []);
   const colorMode = theme === "system" ? (systemDark ? "dark" : "light") : theme;
   const base = project ? `/${project.id}` : "";
@@ -208,19 +208,20 @@ function App() {
   }
 
   async function saveBeforeLeaving() {
-    await canvasSave.current?.();
+    await canvasSave.current?.flush();
     await saveNotes();
   }
 
   function showProject(next) {
     setProject(next);
     setDraft(next?.description ?? "");
-    setCanvasName("");
+    setNewCanvas(null);
+    setCanvasRename(null);
     setRenameValue(null);
     setProjectRename(null);
     setCanvasTrashOpen(false);
+    setMenu(null);
     setActive(null);
-    setSidebarTab("project");
     setSidebarOpen(true);
   }
 
@@ -268,7 +269,7 @@ function App() {
     // The server stores v1 imports as v2; an Excalidraw drawing stays as it is and converts here.
     const board = loadBoard(legacy ? converted.board : data);
     setProject((current) => ({ ...current, canvases: [...current.canvases, created] }));
-    setCanvasName("");
+    setNewCanvas(null);
     setRenameValue(null);
     setActive({ ...created, board, etag, skipped: converted?.skipped, fit: Boolean(legacy) });
   }
@@ -307,10 +308,7 @@ function App() {
       await request(`${base}/canvases/${canvas.id}/archive`, "PUT", { archived: true });
       const updated = await request(base);
       setProject(updated);
-      if (active?.id === canvas.id) {
-        setActive(null);
-        setSidebarTab("project");
-      }
+      if (active?.id === canvas.id) setActive(null);
     });
   }
 
@@ -373,9 +371,10 @@ function App() {
 
   function createCanvas(event) {
     event.preventDefault();
+    if (!newCanvas?.trim()) return;
     return run(async () => {
       await saveBeforeLeaving();
-      await addCanvas(canvasName);
+      await addCanvas(newCanvas);
     });
   }
 
@@ -403,20 +402,31 @@ function App() {
       await saveBeforeLeaving();
       setRenameValue(null);
       setActive(null);
-      setSidebarTab("project");
     });
   }
 
-  function renameCanvas(event) {
-    event.preventDefault();
+  function renameCanvas(id, name, done) {
     return run(async () => {
-      const updated = await request(`${base}/canvases/${active.id}/name`, "PUT", { name: renameValue });
+      const updated = await request(`${base}/canvases/${id}/name`, "PUT", { name });
       setProject((current) => ({
         ...current, canvases: current.canvases.map((canvas) => canvas.id === updated.id ? updated : canvas),
       }));
-      setActive((current) => ({ ...current, name: updated.name }));
-      setRenameValue(null);
+      setActive((current) => current?.id === updated.id ? { ...current, name: updated.name } : current);
+      done();
     });
+  }
+
+  // A row rename saves on Enter or when the field loses focus with a changed name; Esc or an empty name cancels.
+  function finishCanvasRename(save) {
+    const { id, value } = canvasRename;
+    const name = project.canvases.find((canvas) => canvas.id === id)?.name;
+    if (!save || !value.trim() || value.trim() === name) setCanvasRename(null);
+    else renameCanvas(id, value, () => setCanvasRename(null));
+  }
+
+  function openMenu(event, key) {
+    const anchor = event.currentTarget;
+    setMenu((current) => current?.key === key ? null : { key, anchor });
   }
 
   return (
@@ -441,7 +451,10 @@ function App() {
                   <button type="button" className="quiet" disabled={busy} onClick={() => setRenameValue(active.name)}>이름 변경</button>
                 </>
               ) : (
-                <form className="inline-form rename" onSubmit={renameCanvas}>
+                <form className="inline-form rename" onSubmit={(event) => {
+                  event.preventDefault();
+                  renameCanvas(active.id, renameValue, () => setRenameValue(null));
+                }}>
                   <input aria-label="캔버스 이름" autoFocus maxLength={120} value={renameValue}
                     onChange={(event) => setRenameValue(event.target.value)} required />
                   <button className="primary" disabled={busy || !renameValue.trim()}>저장</button>
@@ -504,14 +517,7 @@ function App() {
         <div className={`project${sidebarOpen ? "" : " sidebar-collapsed"}`}>
           <aside className="sidebar" aria-label="프로젝트 탐색">
             <div className="sidebar-toolbar">
-              <div className="sidebar-tabs" role="tablist" aria-label="사이드바" hidden={!sidebarOpen}>
-                <button type="button" role="tab" aria-selected={sidebarTab === "project"}
-                  aria-controls="sidebar-project" id="sidebar-tab-project"
-                  onClick={() => setSidebarTab("project")}>프로젝트</button>
-                <button type="button" role="tab" aria-selected={sidebarTab === "component"}
-                  aria-controls="sidebar-component" id="sidebar-tab-component" disabled={!active}
-                  onClick={() => setSidebarTab("component")}>컴포넌트</button>
-              </div>
+              {sidebarOpen && <button className="back quiet" onClick={home} disabled={busy}>← 프로젝트 목록</button>}
               <button type="button" className="sidebar-toggle quiet"
                 aria-label={sidebarOpen ? "사이드바 접기" : "사이드바 열기"}
                 title={sidebarOpen ? "사이드바 접기" : "사이드바 열기"}
@@ -525,76 +531,108 @@ function App() {
               </button>
             </div>
             <div id="sidebar-content" hidden={!sidebarOpen} className="sidebar-content">
-              <div id="sidebar-project" role="tabpanel" aria-labelledby="sidebar-tab-project"
-                hidden={sidebarTab !== "project"} className="sidebar-project">
-            <button className="back quiet" onClick={home} disabled={busy}>← 프로젝트 목록</button>
-            {projectRename === null ? (
-              <div className="project-name-row">
-                <h1 title={project.name}>{project.name}</h1>
-                <button type="button" className="quiet" disabled={busy} onClick={() => setProjectRename(project.name)}>이름 변경</button>
-              </div>
-            ) : (
-              <form className="project-rename" onSubmit={renameProject}>
-                <input aria-label="프로젝트 이름" maxLength={120} value={projectRename}
-                  onChange={(event) => setProjectRename(event.target.value)} required autoFocus />
-                <div className="actions">
-                  <button type="submit" className="primary" disabled={busy || !projectRename.trim()}>저장</button>
-                  <button type="button" className="quiet" disabled={busy} onClick={() => setProjectRename(null)}>취소</button>
+              <div className="sidebar-project">
+                {projectRename === null ? (
+                  <div className="project-name-row">
+                    <h1 title={project.name}>{project.name}</h1>
+                    <button type="button" className="quiet more-button" disabled={busy} aria-label="프로젝트 메뉴"
+                      aria-haspopup="menu" aria-expanded={menu?.key === "project"} onClick={(event) => openMenu(event, "project")}>⋯</button>
+                  </div>
+                ) : (
+                  <form className="project-rename" onSubmit={renameProject}>
+                    <input aria-label="프로젝트 이름" maxLength={120} value={projectRename}
+                      onChange={(event) => setProjectRename(event.target.value)} required autoFocus />
+                    <div className="actions">
+                      <button type="submit" className="primary" disabled={busy || !projectRename.trim()}>저장</button>
+                      <button type="button" className="quiet" disabled={busy} onClick={() => setProjectRename(null)}>취소</button>
+                    </div>
+                  </form>
+                )}
+                <button className="nav-item" aria-current={!active ? "page" : undefined} disabled={busy}
+                  onClick={showDescription}>
+                  프로젝트 설명
+                </button>
+                <div className="side-heading">
+                  <span className="side-label">캔버스 <span className="side-count">{project.canvases.length}</span></span>
+                  <button type="button" className="quiet add-button" disabled={busy} aria-label="캔버스 추가" title="캔버스 추가"
+                    onClick={() => setNewCanvas("")}>＋</button>
                 </div>
-              </form>
+                <nav className="canvas-list" aria-label="캔버스">
+                  {project.canvases.map((canvas) => canvasRename?.id === canvas.id ? (
+                    <form className="canvas-list-row canvas-name-form" key={canvas.id}
+                      onSubmit={(event) => { event.preventDefault(); finishCanvasRename(true); }}>
+                      <input aria-label="캔버스 이름 변경" autoFocus maxLength={120} value={canvasRename.value}
+                        onChange={(event) => setCanvasRename({ id: canvas.id, value: event.target.value })}
+                        onKeyDown={(event) => { if (event.key === "Escape") finishCanvasRename(false); }}
+                        onBlur={() => finishCanvasRename(true)} />
+                    </form>
+                  ) : (
+                    <div className={`canvas-list-row${active?.id === canvas.id ? " is-current" : ""}`} key={canvas.id}>
+                      <button className="nav-item" title={canvas.name}
+                        aria-current={active?.id === canvas.id ? "page" : undefined}
+                        onClick={() => openCanvas(canvas)} disabled={busy}>{canvas.name}</button>
+                      <button type="button" className="quiet more-button" disabled={busy} aria-label={`${canvas.name} 메뉴`}
+                        aria-haspopup="menu" aria-expanded={menu?.key === canvas.id}
+                        onClick={(event) => openMenu(event, canvas.id)}>⋯</button>
+                    </div>
+                  ))}
+                  {newCanvas !== null && (
+                    <form className="canvas-list-row canvas-name-form" onSubmit={createCanvas}>
+                      <input aria-label="새 캔버스 이름" placeholder="새 캔버스 이름" autoFocus maxLength={120}
+                        value={newCanvas} onChange={(event) => setNewCanvas(event.target.value)}
+                        onKeyDown={(event) => { if (event.key === "Escape") setNewCanvas(null); }}
+                        onBlur={() => { if (!newCanvas.trim()) setNewCanvas(null); }} />
+                    </form>
+                  )}
+                </nav>
+              </div>
+              {active && (
+                <section className="flow-section" aria-labelledby="flow-heading">
+                  <div className="side-heading"><h2 className="side-label" id="flow-heading">흐름</h2></div>
+                  <div className="flow-scroll" ref={setOutlineTarget} />
+                </section>
+              )}
+              <div className="sidebar-footer">
+                {canvasTrashOpen && <div className="trash-list" aria-label="캔버스 휴지통 목록">
+                  {project.archivedCanvases?.length ? project.archivedCanvases.map((canvas) => (
+                    <div className="trash-row" key={canvas.id}><span>{canvas.name}</span>
+                      <button type="button" className="quiet" disabled={busy} onClick={() => restoreCanvas(canvas)}>복원</button>
+                    </div>
+                  )) : <p>휴지통이 비어 있습니다.</p>}
+                </div>}
+                <input ref={importInput} type="file" hidden accept=".excalidraw,.json" onChange={importCanvas} />
+                <div className="sidebar-file-actions">
+                  <button type="button" className="quiet" disabled={busy}
+                    aria-label="캔버스 파일 가져오기" onClick={() => importInput.current.click()}>가져오기</button>
+                  <span aria-hidden="true">·</span>
+                  <button type="button" className="quiet" disabled={busy} aria-expanded={canvasTrashOpen}
+                    aria-label="캔버스 휴지통" onClick={() => setCanvasTrashOpen((open) => !open)}>휴지통</button>
+                </div>
+              </div>
+            </div>
+            {menu?.key === "project" && (
+              <ActionMenu anchor={menu.anchor} label="프로젝트 메뉴" close={closeMenu} items={[
+                { label: "이름 변경", action: () => setProjectRename(project.name) },
+                { label: "프로젝트 백업", action: backupProject },
+                { label: "프로젝트 휴지통으로 이동", action: archiveProject, danger: true },
+              ]} />
             )}
-            <button className="nav-item" aria-current={!active ? "page" : undefined} disabled={busy}
-              onClick={showDescription}>
-              프로젝트 설명
-            </button>
-            <div className="side-heading">캔버스 <span>{project.canvases.length}</span></div>
-            <nav className="canvas-list" aria-label="캔버스">
-              {project.canvases.map((canvas) => (
-                <div className="canvas-list-row" key={canvas.id}>
-                  <button className="nav-item" title={canvas.name}
-                    aria-current={active?.id === canvas.id ? "page" : undefined}
-                    onClick={() => openCanvas(canvas)} disabled={busy}>{canvas.name}</button>
-                  <button type="button" className="quiet canvas-archive" disabled={busy}
-                    aria-label={`${canvas.name} 휴지통으로 이동`} title="휴지통으로 이동"
-                    onClick={() => archiveCanvas(canvas)}>×</button>
-                </div>
-              ))}
-            </nav>
-            <form className="add-canvas" onSubmit={createCanvas}>
-              <input aria-label="새 캔버스 이름" placeholder="새 캔버스 이름" maxLength={120}
-                value={canvasName} onChange={(event) => setCanvasName(event.target.value)} required />
-              <button className="primary" disabled={busy || !canvasName.trim()}>캔버스 추가</button>
-            </form>
-            <input ref={importInput} type="file" hidden accept=".excalidraw,.json" onChange={importCanvas} />
-            <div className="sidebar-file-actions">
-              <button type="button" className="quiet" disabled={busy}
-                aria-label="캔버스 파일 가져오기" onClick={() => importInput.current.click()}>가져오기</button>
-              <button type="button" className="quiet" disabled={busy} aria-expanded={canvasTrashOpen}
-                aria-label="캔버스 휴지통" onClick={() => setCanvasTrashOpen((open) => !open)}>휴지통</button>
-            </div>
-            {canvasTrashOpen && <div className="trash-list" aria-label="캔버스 휴지통 목록">
-              {project.archivedCanvases?.length ? project.archivedCanvases.map((canvas) => (
-                <div className="trash-row" key={canvas.id}><span>{canvas.name}</span>
-                  <button type="button" className="quiet" disabled={busy} onClick={() => restoreCanvas(canvas)}>복원</button>
-                </div>
-              )) : <p>휴지통이 비어 있습니다.</p>}
-            </div>}
-            <details className="sidebar-project-actions">
-              <summary>프로젝트 관리</summary>
-              <button type="button" className="quiet" disabled={busy} onClick={backupProject}>프로젝트 백업</button>
-              <button type="button" className="quiet" disabled={busy} onClick={archiveProject}>프로젝트 휴지통으로 이동</button>
-            </details>
-              </div>
-              <div id="sidebar-component" role="tabpanel" aria-labelledby="sidebar-tab-component"
-                hidden={sidebarTab !== "component"} className="sidebar-component" ref={setInspectorTarget} />
-            </div>
+            {menu && menu.key !== "project" && (() => {
+              const canvas = project.canvases.find((item) => item.id === menu.key);
+              return canvas && (
+                <ActionMenu anchor={menu.anchor} label={`${canvas.name} 메뉴`} close={closeMenu} items={[
+                  { label: "이름 변경", action: () => setCanvasRename({ id: canvas.id, value: canvas.name }) },
+                  { label: "휴지통으로 이동", action: () => archiveCanvas(canvas), danger: true },
+                ]} />
+              );
+            })()}
           </aside>
           <main className="project-body">
             {active ? (
               <div className="canvas-page">
                 <BoardEditor key={active.id} active={active} busy={busy || settingsOpen}
                   path={`${base}/canvases/${active.id}`} projectPath={base} register={register}
-                  inspectorTarget={inspectorTarget} toolbarTarget={toolbarTarget} showInspector={showInspector} hideInspector={hideInspector}
+                  outlineTarget={outlineTarget} toolbarTarget={toolbarTarget}
                   colorMode={colorMode} saveCopy={saveCopy} />
               </div>
             ) : (
