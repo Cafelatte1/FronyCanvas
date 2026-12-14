@@ -133,7 +133,7 @@
 .scene-card img { min-height: 25px; max-height: 70%; width: 100%; object-fit: cover; border-radius: 5px; }
 .canvas-markdown {
   position: relative; width: 100%; min-height: 0; max-height: 100%;
-  overflow: hidden; overflow-wrap: anywhere; font-synthesis: weight style;
+  overflow: auto; scrollbar-width: thin; overflow-wrap: anywhere; font-synthesis: weight style;
 }
 .scene-card-content > .canvas-markdown { font-size: var(--scene-body-size); line-height: 1.4; }
 .canvas-markdown :where(p, h1, h2, h3, h4, h5, h6, ul, ol, blockquote, pre) { margin: 0; }

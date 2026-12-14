@@ -240,7 +240,7 @@ test("Markdown pipe tables render with readable cells in a dark canvas", async (
   const board = {
     type: "mycanvas-board", version: 1, files: {}, links: [], startSceneId: null,
     viewport: { x: 0, y: 0, zoom: 1 },
-    items: [{ id: "angles", type: "rect", x: 75, y: 100, width: 310, height: 300, text: markdown }],
+    items: [{ id: "angles", type: "rect", x: 75, y: 100, width: 310, height: 115, text: markdown }],
   };
   await request.post("/api/projects/" + project.id + "/canvases", { data: { name: "Markdown", board } });
   await page.emulateMedia({ colorScheme: "dark" });
@@ -260,6 +260,20 @@ test("Markdown pipe tables render with readable cells in a dark canvas", async (
     range.selectNodeContents(cell);
     return range.getClientRects().length;
   })).toBeGreaterThan(1);
+
+  const content = item.locator(".canvas-markdown");
+  const bounds = await content.boundingBox();
+  const viewport = page.locator(".react-flow__viewport");
+  const position = () => viewport.evaluate((element) => getComputedStyle(element).transform);
+  const original = await position();
+  const remaining = () => content.evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop);
+  expect(await remaining()).toBeGreaterThan(0);
+  await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+  await page.mouse.wheel(0, 350);
+  await expect.poll(remaining).toBeLessThan(2);
+  await expect.poll(position).toBe(original);
+  await page.mouse.wheel(0, 60);
+  await expect.poll(position).not.toBe(original);
 
   await item.dblclick();
   await expect(item.getByRole("textbox", { name: "캔버스 텍스트" })).toHaveValue(markdown);

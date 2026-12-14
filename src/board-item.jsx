@@ -30,6 +30,21 @@ function stop(event) {
   event.stopPropagation();
 }
 
+function CanvasMarkdown({ children }) {
+  function scrollContent(event) {
+    if (event.ctrlKey || event.metaKey || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+    const { scrollTop, scrollHeight, clientHeight } = event.currentTarget;
+    const canScroll = event.deltaY < 0 ? scrollTop > 0 : scrollTop < scrollHeight - clientHeight - 1;
+    if (canScroll) event.stopPropagation();
+  }
+
+  return (
+    <div className="canvas-markdown" onWheelCapture={scrollContent}>
+      <MarkdownText>{children}</MarkdownText>
+    </div>
+  );
+}
+
 export const CanvasItem = memo(function CanvasItem({ data, selected, isConnectable }) {
   const { item, file, start, tool, dark, editing, update, finish, pickImage } = data;
   const { id, type, width, height, roughness, fill, strokeWidth } = item;
@@ -71,7 +86,7 @@ export const CanvasItem = memo(function CanvasItem({ data, selected, isConnectab
       aria-label="캔버스 텍스트" value={caption} maxLength={500000}
       onChange={(event) => update(id, { text: event.target.value })} />
   ) : caption && (
-    <div className="canvas-markdown"><MarkdownText>{caption}</MarkdownText></div>
+    <CanvasMarkdown>{caption}</CanvasMarkdown>
   );
 
   return (
@@ -102,7 +117,7 @@ export const CanvasItem = memo(function CanvasItem({ data, selected, isConnectab
                 placeholder="장면 설명" value={item.markdown ?? ""} maxLength={500000}
                 onChange={(event) => update(id, { markdown: event.target.value })} />
             ) : item.markdown && (
-              <div className="canvas-markdown"><MarkdownText>{item.markdown}</MarkdownText></div>
+              <CanvasMarkdown>{item.markdown}</CanvasMarkdown>
             )}
           </div>
         </article>
