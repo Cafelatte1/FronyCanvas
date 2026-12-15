@@ -1,4 +1,4 @@
-import React, { memo, useLayoutEffect, useMemo, useRef } from "react";
+import React, { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Handle, NodeResizer, Position } from "@xyflow/react";
 import { kindChips, safeColor } from "./board-model.js";
 import { BoardIcon } from "./board-icons.jsx";
@@ -16,6 +16,8 @@ const fonts = {
 const sceneBodyFont = "var(--font-body)";
 // Cards and container headers show at most this many props; the inspector shows them all.
 export const visibleProps = 4;
+// 높이 맞춤 grows a card to its whole content up to this height; a longer body scrolls inside the card.
+export const fitHeightLimit = 1000;
 
 export function isTextDecoration(item) {
   return item.type === "text" || shapes.has(item.type);
@@ -95,6 +97,41 @@ function FlowHandles({ connectable, children }) {
   );
 }
 
+// A card's face: title, chips, type, props, image and body, as typed while editing or as read otherwise.
+// `imageHeight` stands a block of that height in for the image, so 높이 맞춤 can measure without waiting for it to load.
+function CardContent({ node, role, src, imageStatus, editing, update, firstEdit, image, imageHeight }) {
+  const { id } = node;
+  return (
+    <>
+      <div className="scene-card-head">
+        {editing ? (
+          <input className="node-inline-title nodrag nopan" ref={firstEdit} aria-label="노드 제목"
+            value={node.title} maxLength={500} onChange={(event) => update(id, { title: event.target.value })} />
+        ) : <strong className="scene-title">{node.title || "제목 없는 노드"}</strong>}
+        {kindChips[role].map((chip) => <span key={chip} className={`scene-chip chip-${chip === "끝" ? "end" : "start"}`}>{chip}</span>)}
+      </div>
+      {(node.type || node.props.length > 0) && (
+        <div className="card-meta">
+          {node.type && <span className="type-chip">{node.type}</span>}
+          <PropRows props={node.props} />
+        </div>
+      )}
+      {(src || imageStatus || editing || node.body) && <hr className="scene-divider" aria-hidden="true" />}
+      {src && (imageHeight === undefined
+        ? <img ref={image} src={src} alt="" draggable={false} />
+        : <div className="scene-fit-image" style={{ height: imageHeight }} />)}
+      {imageStatus && <p className="scene-image-status" title="두 번 클릭해 이미지 고르기">{imageStatus}</p>}
+      {editing ? (
+        <textarea className="node-inline-body nodrag nopan nowheel" aria-label="노드 설명 (Markdown)"
+          placeholder="노드 설명" value={node.body} maxLength={500000}
+          onChange={(event) => update(id, { body: event.target.value })} />
+      ) : node.body && (
+        <CanvasMarkdown>{node.body}</CanvasMarkdown>
+      )}
+    </>
+  );
+}
+
 // A story node: an index card with its type chip, first props and Markdown body.
 export const NodeCard = memo(function NodeCard({ data, selected, isConnectable }) {
   const { node, look, src, role, dark, editing, update, finish, pickImage, openImages, imageStatus, fixedWidth } = data;
@@ -109,9 +146,27 @@ export const NodeCard = memo(function NodeCard({ data, selected, isConnectable }
     id, stroke, strokeWidth, roughness, radius: sceneRadius,
   }), [width, height, id, stroke, strokeWidth, roughness]);
   const firstEdit = useFirstEdit(editing);
+  const image = useRef(null);
+  const measure = useRef(null);
+  // 높이 맞춤 (FCV-032): one render of the card as it reads outside editing, at natural height, then measured.
+  const [fitting, setFitting] = useState(null);
+  useLayoutEffect(() => {
+    if (!fitting) return;
+    setFitting(null);
+    // offsetHeight is in flow units: zoom and the card's own rotation do not scale it.
+    update(id, { height: Math.min(fitHeightLimit, Math.ceil(measure.current.offsetHeight)) });
+  }, [fitting, id, update]);
+  function fitHeight() {
+    const shown = image.current;
+    // The image's natural height at the card's width; while editing its drawn height is capped.
+    const imageHeight = !shown ? 0 : shown.naturalWidth
+      ? shown.offsetWidth * shown.naturalHeight / shown.naturalWidth : shown.offsetHeight;
+    setFitting({ imageHeight });
+  }
   const inlineProps = editing ? {
     onClick: stop, onDoubleClick: stop, onContextMenu: stop, onKeyDown: finishWith(finish),
   } : undefined;
+  const face = { node, role, src, imageStatus, update };
 
   return (
     <div className={`flow-item type-node${selected ? " is-selected" : ""}${editing ? " is-editing" : ""}`}
@@ -135,30 +190,13 @@ export const NodeCard = memo(function NodeCard({ data, selected, isConnectable }
           }}><div className="scene-band" /></div>
           <SketchOutline width={width} height={height} paths={outline} />
           <div className="scene-card-content">
-            <div className="scene-card-head">
-              {editing ? (
-                <input className="node-inline-title nodrag nopan" ref={firstEdit} aria-label="노드 제목"
-                  value={node.title} maxLength={500} onChange={(event) => update(id, { title: event.target.value })} />
-              ) : <strong className="scene-title">{node.title || "제목 없는 노드"}</strong>}
-              {kindChips[role].map((chip) => <span key={chip} className={`scene-chip chip-${chip === "끝" ? "end" : "start"}`}>{chip}</span>)}
-            </div>
-            {(node.type || node.props.length > 0) && (
-              <div className="card-meta">
-                {node.type && <span className="type-chip">{node.type}</span>}
-                <PropRows props={node.props} />
-              </div>
-            )}
-            {(src || imageStatus || editing || node.body) && <hr className="scene-divider" aria-hidden="true" />}
-            {src && <img src={src} alt="" draggable={false} />}
-            {imageStatus && <p className="scene-image-status" title="두 번 클릭해 이미지 고르기">{imageStatus}</p>}
-            {editing ? (
-              <textarea className="node-inline-body nodrag nopan nowheel" aria-label="노드 설명 (Markdown)"
-                placeholder="노드 설명" value={node.body} maxLength={500000}
-                onChange={(event) => update(id, { body: event.target.value })} />
-            ) : node.body && (
-              <CanvasMarkdown>{node.body}</CanvasMarkdown>
-            )}
+            <CardContent {...face} editing={editing} firstEdit={firstEdit} image={image} />
           </div>
+          {fitting && (
+            <div className="scene-card-content scene-fit-measure" ref={measure} aria-hidden="true">
+              <CardContent {...face} editing={false} imageHeight={fitting.imageHeight} />
+            </div>
+          )}
         </article>
         {editing && (
           <InlineActions>
@@ -167,8 +205,8 @@ export const NodeCard = memo(function NodeCard({ data, selected, isConnectable }
               onClick={() => pickImage(id)}><BoardIcon icon="image" size={16} /></button>
             <button type="button" className="board-tool icon-tool" aria-label="이미지 고르기" title="이미지 고르기"
               onClick={() => openImages(id)}><BoardIcon icon="images" size={16} /></button>
-            <button type="button" className="board-tool icon-tool" aria-label="편집 완료" title="편집 완료"
-              onClick={finish}><BoardIcon icon="check" size={16} /></button>
+            <button type="button" className="board-tool icon-tool" aria-label="높이 맞춤" title="높이 맞춤"
+              onClick={fitHeight}><BoardIcon icon="fitHeight" size={16} /></button>
           </InlineActions>
         )}
       </FlowHandles>
@@ -258,12 +296,6 @@ export const CanvasItem = memo(function CanvasItem({ data, selected }) {
             <SketchOutline width={width} height={height} paths={outline} />
             {captionContent}
           </div>
-        )}
-        {editing && (
-          <InlineActions>
-            <button type="button" className="board-tool icon-tool" aria-label="편집 완료" title="편집 완료"
-              onClick={finish}><BoardIcon icon="check" size={16} /></button>
-          </InlineActions>
         )}
       </FlowHandles>
     </div>

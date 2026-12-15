@@ -163,13 +163,31 @@ function Endpoints({ board, from, to }) {
   );
 }
 
-// The selection panel's header for one element: its kind and its title.
-export function selectionHeading(board, id, kind) {
-  if (kind === "node" || kind === "container") return [kind === "node" ? "노드" : "컨테이너", elementName(board, id)];
-  if (kind === "edge") return ["연결", board.edges.find((edge) => edge.id === id)?.title || "제목 없는 연결"];
+const titledKinds = { node: "노드", container: "컨테이너", edge: "연결" };
+
+// The selection panel's header for one element: its kind and its title, which nodes, containers and
+// connections rename right here (FCV-032).
+export function SelectionTitle({ board, id, kind, update }) {
+  const elements = { node: board.nodes, container: board.containers, edge: board.edges }[kind];
+  const element = elements?.find((item) => item.id === id);
+  if (element) {
+    return (
+      <div className="selection-title">
+        <span className="selection-kind">{titledKinds[kind]}</span>
+        <input type="text" className="selection-title-input" aria-label="제목" value={element.title}
+          placeholder={`제목 없는 ${titledKinds[kind]}`} maxLength={kind === "edge" ? 5000 : 500}
+          onChange={(event) => update(id, { title: event.target.value })}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && !event.nativeEvent.isComposing) event.currentTarget.blur();
+          }} />
+      </div>
+    );
+  }
   const item = board.decorations.find((decoration) => decoration.id === id);
-  if (kind === "link") return ["주석 연결", item?.label || item?.name || "주석 연결"];
-  return [decorationLabels[item?.type] || "요소", elementName(board, id)];
+  const [label, title] = kind === "link"
+    ? ["주석 연결", item?.label || item?.name || "주석 연결"]
+    : [decorationLabels[item?.type] || "요소", elementName(board, id)];
+  return <div className="selection-title"><span className="selection-kind">{label}</span><h2>{title}</h2></div>;
 }
 
 function usedTypes(elements) {
@@ -191,10 +209,6 @@ export function BoardInspector({ id, kind, board, update, setStart, setEnd, move
     body = (
       <>
         <Section title="내용">
-          <label className="board-field">
-            <span>제목</span>
-            <input type="text" value={node.title} maxLength={500} onChange={(event) => set({ title: event.target.value })} />
-          </label>
           <TypeField value={node.type} used={usedTypes(board.nodes)} onChange={(type) => set({ type })} />
         </Section>
         <Section title="속성"><PropsEditor props={node.props} onChange={(props) => set({ props })} /></Section>
@@ -230,10 +244,6 @@ export function BoardInspector({ id, kind, board, update, setStart, setEnd, move
     body = (
       <>
         <Section title="내용">
-          <label className="board-field">
-            <span>제목</span>
-            <input type="text" value={container.title} maxLength={500} onChange={(event) => set({ title: event.target.value })} />
-          </label>
           <TypeField value={container.type} used={usedTypes(board.containers)} onChange={(type) => set({ type })} />
           <p className="inspector-note">노드 {container.nodes.length}개를 순서대로 담고 있습니다.</p>
         </Section>
@@ -255,12 +265,7 @@ export function BoardInspector({ id, kind, board, update, setStart, setEnd, move
       <>
         <Endpoints board={board} from={edge.from} to={edge.to} />
         <Section title="내용">
-          <label className="board-field">
-            <span>제목</span>
-            <input type="text" value={edge.title} maxLength={5000} aria-describedby={`${id}-title-hint`}
-              onChange={(event) => set({ title: event.target.value })} />
-            <small id={`${id}-title-hint`}>재생할 때 선택지 문구</small>
-          </label>
+          <p className="inspector-note">제목은 재생할 때 선택지 문구로 쓰입니다.</p>
           <TypeField value={edge.type} used={usedTypes(board.edges)} onChange={(type) => set({ type })} />
           <label className="board-check">
             <input type="checkbox" checked={edge.directed !== false}

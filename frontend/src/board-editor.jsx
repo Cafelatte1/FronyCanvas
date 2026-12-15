@@ -18,7 +18,7 @@ import {
 } from "./board-model.js";
 import { imageSrc, inlineCached, inlineImages, uploadImage, warmImages } from "./image-files.js";
 import { colorsFor } from "./palette.js";
-import { BoardInspector, StoryPreview, selectionHeading } from "./board-inspector.jsx";
+import { BoardInspector, SelectionTitle, StoryPreview } from "./board-inspector.jsx";
 import { FlowOutline } from "./flow-outline.jsx";
 import { request, useCanvasSave } from "./storage.js";
 import { isIdleFor } from "./live-board.js";
@@ -915,10 +915,9 @@ function BoardWorkspace({
       {selectedCount > 0 && (!activeId || activeKind) && (
         <aside className="selection-panel" aria-label="선택 정보" inert={busy ? "" : undefined}>
           <header className="selection-head">
-            {activeKind ? (() => {
-              const [kindLabel, title] = selectionHeading(board, activeId, activeKind);
-              return <div className="selection-title"><span className="selection-kind">{kindLabel}</span><h2>{title}</h2></div>;
-            })() : <div className="selection-title"><h2>{selectedCount}개 선택됨</h2></div>}
+            {activeKind
+              ? <SelectionTitle key={activeId} board={board} id={activeId} kind={activeKind} update={update} />
+              : <div className="selection-title"><h2>{selectedCount}개 선택됨</h2></div>}
             <button type="button" className="quiet" aria-label="선택 정보 닫기" onClick={() => setSelection(emptySelection)}>닫기</button>
           </header>
           <div className="selection-body">
