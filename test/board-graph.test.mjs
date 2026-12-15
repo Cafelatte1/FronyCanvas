@@ -299,3 +299,16 @@ test("propsError reports empty and duplicate keys in Korean", () => {
   assert.equal(propsError([{ key: "  ", value: "x" }]), "속성 이름을 입력하세요.");
   assert.equal(propsError([{ key: "장소", value: "a" }, { key: " 장소 ", value: "b" }]), '"장소" 속성이 이미 있습니다.');
 });
+
+test("newId makes v4 UUIDs without randomUUID, as on a plain-HTTP private-network page", () => {
+  // randomUUID sits on Crypto.prototype; an own property hides it the way an insecure context does.
+  Object.defineProperty(crypto, "randomUUID", { value: undefined, configurable: true });
+  try {
+    const ids = new Set(Array.from({ length: 50 }, () => newId()));
+    assert.equal(ids.size, 50);
+    for (const id of ids) assert.match(id, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  } finally {
+    delete crypto.randomUUID;
+  }
+  assert.equal(typeof crypto.randomUUID, "function");
+});
