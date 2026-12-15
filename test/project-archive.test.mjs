@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { strToU8, unzipSync, zipSync } from "fflate";
 import sharp from "sharp";
-import { emptyBoard } from "../shared/board.mjs";
+import { emptyBoard, validateBoard } from "../shared/board.mjs";
 import { addRefine, addRetrieval, setPicked } from "../shared/image-set.mjs";
 import { patchMeta, put } from "../backend/file-store.mjs";
 import { updateSet } from "../backend/image-sets.mjs";
@@ -91,9 +91,11 @@ test("an archive parses back to byte-identical boards, sidecars, files and metad
   const parsed = await parseArchive(archive);
   assert.deepEqual(parsed.project, { name: "영화", description: "# 메모" });
   assert.deepEqual(parsed.canvases.map(({ name, archived }) => [name, archived]), [["현재", false], ["지난 작업", true]]);
-  for (const [index, canvas] of canvases.entries()) {
-    assert.equal(json(parsed.canvases[index].board), await readFile(join(canvas.path, "board.json"), "utf8"));
-  }
+  assert.equal(json(parsed.canvases[0].board), await readFile(join(canvases[0].path, "board.json"), "utf8"));
+  // A board stored with a legacy image decoration parses with it as a node on the same stored image (FCV-033).
+  const legacy = JSON.parse(await readFile(join(canvases[1].path, "board.json"), "utf8"));
+  assert.deepEqual(parsed.canvases[1].board, validateBoard(legacy));
+  assert.equal(parsed.canvases[1].board.nodes[0].image, ids.decoration);
   assert.deepEqual(parsed.canvases[0].sets.map((set) => json(set)), [await readFile(join(canvases[0].path, "images", "cabin.json"), "utf8")]);
   assert.deepEqual(parsed.canvases[1].sets, []);
   assert.deepEqual(parsed.files.map((file) => file.id).sort(), Object.values(ids).sort());

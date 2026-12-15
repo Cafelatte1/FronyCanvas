@@ -31,7 +31,7 @@ paths:
   - "test/board-history.test.mjs"
 ---
 # Board, backup and clipboard formats
-- `validateBoard` in `shared/board.mjs` is the one gate for saves, canvas imports, backup restores and clipboard pastes: it accepts v1 (migrated through `migrateBoard`) or v2 and always returns v2 with `type: "fronycanvas-board"` (FCV-017).
+- `validateBoard` in `shared/board.mjs` is the one gate for saves, canvas imports, backup restores and clipboard pastes: it accepts v1 (migrated through `migrateBoard`) or v2 and always returns v2 with `type: "fronycanvas-board"` (FCV-017) and empty `decorations`: legacy text, shapes and images become nodes with the same ids, annotation links undirected edges, pen strokes are dropped, so the app, export, clipboard and graph helpers handle only nodes, containers and edges. A stored `board.json` keeps its decorations until its next save, so readers of stored boards that skip `validateBoard` (file GC in `file-store.mjs`, history refs in `board-history.mjs`) still count decoration `fileId`s (FCV-033).
 - v2 keeps content (`nodes`, `containers`, `edges`, `start`, `ends`) apart from `layout`, and every layout entry is optional so AI can add elements without coordinates; the client places missing ones (`placeMissing`) (FCV-017).
 - Containers hold node ids only, never containers, and a node sits in at most one; edges join any node or container; prop keys are trimmed and unique per element, so trim before saving (FCV-017).
 - Edit boards only through the pure helpers in `shared/board-graph.js` (`removeElements`, `placeInContainer`, `groupNodes`, ...): a dangling id anywhere makes the save a 400 (FCV-017).

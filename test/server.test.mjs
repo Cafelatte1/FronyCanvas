@@ -224,9 +224,10 @@ test("a JSON backup from before FCV-026 still restores its boards, inline images
   assert.equal(restored.canvases.length, 1);
   assert.equal(restored.archivedCanvases.length, 1);
   const restoredPath = `/${restored.id}/canvases/${restored.canvases[0].id}`;
+  // The v1 image item restores as a node holding the stored image (FCV-033).
   const migrated = validateBoard(board);
   assert.deepEqual(await (await request(restoredPath)).json(), {
-    ...migrated, files: {}, decorations: [{ ...board.items[0], fileId: sha(png) }],
+    ...migrated, files: {}, nodes: [{ id: "pic", title: "", body: "", image: sha(png), props: [] }],
   });
   assert.equal((await request(`/${restored.id}/files/${sha(png)}`)).status, 200);
   assert.equal(await (await request(restoredPath + "/original")).text(), original);

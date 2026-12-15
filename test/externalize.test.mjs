@@ -26,17 +26,16 @@ async function withProject(run) {
   }
 }
 
-test("withFileRefs rewrites node and decoration refs and drops the mapped files only", () => {
+test("withFileRefs rewrites mapped node refs and drops the mapped files only", () => {
   const board = {
     ...emptyBoard(),
-    nodes: [node("a", { image: "k1" }), node("b")],
-    decorations: [{ id: "d", type: "image", x: 0, y: 0, width: 1, height: 1, fileId: "k2" }],
+    nodes: [node("a", { image: "k1" }), node("b"), node("d", { image: "k2" })],
     files: { k1: { mimeType: "image/png", dataURL: "data:image/png;base64," }, k2: { mimeType: "image/png", dataURL: "data:image/png;base64," } },
   };
   const next = withFileRefs(board, { k1: "1".repeat(64) });
   assert.equal(next.nodes[0].image, "1".repeat(64));
   assert.equal(next.nodes[1].image, undefined);
-  assert.equal(next.decorations[0].fileId, "k2");
+  assert.equal(next.nodes[2].image, "k2");
   assert.deepEqual(Object.keys(next.files), ["k2"]);
   assert.deepEqual(imageRefs(next).toSorted(), ["1".repeat(64), "k2"].toSorted());
 });
@@ -54,6 +53,7 @@ test("externalize stores inline files once, rewrites refs to their ids and empti
   const board = validateBoard({
     ...emptyBoard(),
     nodes: [node("a", { image: "k1" }), node("b", { image: "k2" }), node("c", { image: "k3" })],
+    // A legacy image decoration arrives as a node and keeps its ref (FCV-033).
     decorations: [{ id: "d", type: "image", x: 0, y: 0, width: 30, height: 20, fileId: "k1" }],
     // k3 holds the same bytes as k1, so it stores nothing new.
     files: { k1: inlineFile(one, "one.png"), k2: inlineFile(two), k3: inlineFile(one) },
@@ -61,8 +61,8 @@ test("externalize stores inline files once, rewrites refs to their ids and empti
   const result = await externalize(dir, board);
   assert.deepEqual(result.files, { k1: sha(one), k2: sha(two), k3: sha(one) });
   assert.deepEqual(result.stored.toSorted(), [sha(one), sha(two)].toSorted());
-  assert.deepEqual(result.board.nodes.map((item) => item.image), [sha(one), sha(two), sha(one)]);
-  assert.equal(result.board.decorations[0].fileId, sha(one));
+  assert.deepEqual(result.board.nodes.map((item) => item.image), [sha(one), sha(two), sha(one), sha(one)]);
+  assert.deepEqual(result.board.decorations, []);
   assert.deepEqual(result.board.files, {});
   assert.equal((await readdir(join(dir, "files"))).length, 6);
   validateBoard(result.board);

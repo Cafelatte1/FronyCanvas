@@ -23,16 +23,14 @@ import { FlowOutline } from "./flow-outline.jsx";
 import { request, useCanvasSave } from "./storage.js";
 import { isIdleFor } from "./live-board.js";
 import { ImageCuration, imageStatus } from "./image-curation.jsx";
-import { CanvasItem, ContainerCard, NodeCard, isTextDecoration } from "./board-item.jsx";
+import { ContainerCard, NodeCard } from "./board-item.jsx";
 import "./board.css";
 
 const emptySelection = { items: [], links: [] };
 const defaultViewport = { x: 0, y: 0, zoom: 1 };
 const zoomKeys = ["Meta", "Control"];
 const reloadedNotice = "다른 곳에서 바뀐 내용을 불러왔어요";
-const decorationNames = { text: "텍스트", rect: "사각형", ellipse: "원", diamond: "마름모", image: "이미지", stroke: "펜선" };
-
-const nodeTypes = { node: NodeCard, container: ContainerCard, canvasItem: CanvasItem };
+const nodeTypes = { node: NodeCard, container: ContainerCard };
 
 function editSelection(ids, changes) {
   const selected = new Set(ids);
@@ -43,13 +41,11 @@ function editSelection(ids, changes) {
   return selected.size === ids.length && ids.every((id) => selected.has(id)) ? ids : [...selected];
 }
 
-// What kind of element an id names: "node", "container", "decoration", "edge" or "link".
+// What kind of element an id names: "node", "container" or "edge".
 function kindOf(board, id) {
   if (board.nodes.some((node) => node.id === id)) return "node";
   if (board.containers.some((container) => container.id === id)) return "container";
-  if (board.edges.some((edge) => edge.id === id)) return "edge";
-  const decoration = board.decorations.find((item) => item.id === id);
-  return decoration ? (decoration.kind === "link" ? "link" : "decoration") : null;
+  return board.edges.some((edge) => edge.id === id) ? "edge" : null;
 }
 
 function containerAt(board, point) {
@@ -339,20 +335,6 @@ function BoardWorkspace({
   const nodes = useMemo(() => {
     const dark = colorMode === "dark";
     const view = (id, base) => ({ ...base, ...live[id] });
-    const decorations = board.decorations.filter((item) => item.kind !== "link").map((decoration) => {
-      const item = view(decoration.id, decoration);
-      const editing = item.id === editingId;
-      return {
-        id: item.id, type: "canvasItem",
-        position: { x: item.x, y: item.y }, width: item.width, height: item.height,
-        selected: selection.items.includes(item.id), draggable: !editing,
-        ariaLabel: item.name || item.text || decorationNames[item.type],
-        data: {
-          kind: "decoration", item, src: imageSrc(board, projectPath, item.fileId), name: board.files[item.fileId]?.name,
-          dark, editing, update, finish: finishEditing,
-        },
-      };
-    });
     const containers = board.containers.map((container) => {
       const layout = board.layout[container.id] ?? {};
       const size = containerSize(board, container);
@@ -392,7 +374,7 @@ function BoardWorkspace({
         },
       };
     });
-    return [...decorations, ...containers, ...cards];
+    return [...containers, ...cards];
   }, [board, live, selection.items, colorMode, editingId, update, finishEditing, pickImage, openImages, imageSets, projectPath]);
 
   // Fetch the selection's stored images ahead, so a copy can put them inline at once.
@@ -403,10 +385,10 @@ function BoardWorkspace({
 
   const edges = useMemo(() => {
     const colors = colorsFor(colorMode);
-    const storyEdges = board.edges.map((edge) => {
+    return board.edges.map((edge) => {
       const selected = selection.links.includes(edge.id);
       // An edge's own colour wins; default-coloured edges turn accent while selected.
-      const color = safeColor(board.layout[edge.id]?.color, selected ? colors.accent : defaultLinkColor("edge", colorMode));
+      const color = safeColor(board.layout[edge.id]?.color, selected ? colors.accent : defaultLinkColor(colorMode));
       const undirected = edge.directed === false;
       return {
         id: edge.id, source: edge.from, target: edge.to, sourceHandle: "out", targetHandle: "in",
@@ -417,20 +399,7 @@ function BoardWorkspace({
         selected, className: `board-edge story${undirected ? " undirected" : ""}`,
       };
     });
-    const annotations = board.decorations.filter((item) => item.kind === "link").map((link) => {
-      const selected = selection.links.includes(link.id);
-      const color = safeColor(link.color, selected ? colors.accent : defaultLinkColor("link", colorMode));
-      return {
-        id: link.id, source: link.from, target: link.to, sourceHandle: "out", targetHandle: "in",
-        ariaLabel: link.name || link.label || "주석 연결", interactionWidth: 22,
-        markerEnd: { type: MarkerType.Arrow, color, width: 13, height: 13, strokeWidth: 1.4 },
-        label: link.label, labelBgPadding: [8, 3], labelBgBorderRadius: 6,
-        style: { stroke: color, strokeWidth: 1.6, strokeDasharray: "1 5", strokeLinecap: "round" },
-        selected, className: "board-edge annotation",
-      };
-    });
-    return [...storyEdges, ...annotations];
-  }, [board.edges, board.decorations, board.layout, selection.links, colorMode]);
+  }, [board.edges, board.layout, selection.links, colorMode]);
 
   function selectOne(id) {
     setSelection({ items: [id], links: [] });
@@ -439,10 +408,7 @@ function BoardWorkspace({
 
   function editContent(id) {
     setSelection({ items: [id], links: [] });
-    const kind = kindOf(current.current, id);
-    const decoration = kind === "decoration" && current.current.decorations.find((item) => item.id === id);
-    if (kind === "node" || (decoration && isTextDecoration(decoration))) setEditingId(id);
-    else if (decoration?.type === "image") pickImage(id);
+    if (kindOf(current.current, id) === "node") setEditingId(id);
     else selectOne(id);
   }
 
@@ -489,7 +455,7 @@ function BoardWorkspace({
   }
 
   function pasteComponents(components, screenPoint) {
-    if (!components || !(components.nodes.length || components.containers.length || components.decorations.length)) return;
+    if (!components || !(components.nodes.length || components.containers.length)) return;
     const bounds = surface.current.getBoundingClientRect();
     const point = screenPoint ?? pointer.current;
     const position = flow.screenToFlowPosition(point
@@ -758,11 +724,8 @@ function BoardWorkspace({
         addNode(makeNode({ image: id }), flow.screenToFlowPosition(at));
         return;
       }
-      edit((document) => {
-        const kind = kindOf(document, target);
-        if (kind !== "node" && kind !== "decoration") return document;
-        return withUsedFiles(updateElement(document, target, kind === "node" ? { image: id } : { fileId: id }));
-      });
+      edit((document) => kindOf(document, target) === "node"
+        ? withUsedFiles(updateElement(document, target, { image: id })) : document);
     } catch (error) { if (mounted.current) setProblem(error.message); }
   }
 
@@ -781,7 +744,7 @@ function BoardWorkspace({
   }
 
   const units = useMemo(() => outline(board), [board]);
-  const empty = !board.nodes.length && !board.containers.length && !board.decorations.length;
+  const empty = !board.nodes.length && !board.containers.length;
   const menuActions = componentMenu && (componentMenu.target ? {
     edit: () => editContent(componentMenu.target.id),
     images: () => openImages(componentMenu.target.id),

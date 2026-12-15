@@ -45,46 +45,6 @@ function visualStyle(element) {
   };
 }
 
-function convertPoints(element) {
-  if (
-    !finite(element.x) || !finite(element.y) ||
-    !Array.isArray(element.points) || element.points.length < 2 || element.points.length > 50_000 ||
-    element.points.some(
-      (point) =>
-        !Array.isArray(point) || point.length < 2 ||
-        !finite(point[0]) || !finite(point[1]),
-    )
-  ) {
-    return null;
-  }
-
-  const xs = element.points.map((point) => point[0]);
-  const ys = element.points.map((point) => point[1]);
-  const left = Math.min(...xs);
-  const top = Math.min(...ys);
-  const width = Math.max(Math.max(...xs) - left, 1);
-  const height = Math.max(Math.max(...ys) - top, 1);
-  // Preserve the rotated path's original center when it occupies only part of its box.
-  const angle = finite(element.angle) ? element.angle : 0;
-  const oldCenterX = element.x + (finite(element.width) ? element.width : width) / 2;
-  const oldCenterY = element.y + (finite(element.height) ? element.height : height) / 2;
-  const pathCenterX = element.x + left + width / 2;
-  const pathCenterY = element.y + top + height / 2;
-  const dx = pathCenterX - oldCenterX;
-  const dy = pathCenterY - oldCenterY;
-  const rotatedCenterX = oldCenterX + dx * Math.cos(angle) - dy * Math.sin(angle);
-  const rotatedCenterY = oldCenterY + dx * Math.sin(angle) + dy * Math.cos(angle);
-
-  return {
-    x: rotatedCenterX - width / 2,
-    y: rotatedCenterY - height / 2,
-    width,
-    height,
-    points: element.points.map(([x, y]) => [(x - left) / width, (y - top) / height]),
-    ...(angle !== 0 ? { angle: (angle * 180) / Math.PI } : {}),
-  };
-}
-
 function validImage(file) {
   return (
     file &&
@@ -224,20 +184,8 @@ export function convertExcalidraw(drawing) {
       links.push(link);
       continue;
     }
-    const path = convertPoints(element);
-    if (!path) {
-      skipped++;
-      continue;
-    }
-    const id = newId();
-    itemOrder.set(id, sourceOrder.get(element.id));
-    items.push({
-      id,
-      type: "stroke",
-      ...path,
-      ...visualStyle(element),
-      ...(element.type === "arrow" && element.endArrowhead ? { arrowhead: true } : {}),
-    });
+    // Lines, free drawing and unbound arrows have no node form (FCV-033).
+    skipped++;
   }
 
   // Preserve labels on unbound arrows as ordinary text objects.

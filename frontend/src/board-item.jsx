@@ -6,7 +6,6 @@ import { MarkdownText } from "./markdown.jsx";
 import { sketchFontFamily } from "./sketch-fonts.js";
 import { canvasInk, rectangleRadius, sceneRadius, sketchShape } from "./sketch-shapes.js";
 
-const shapes = new Set(["rect", "ellipse", "diamond"]);
 const fonts = {
   handwritten: `${sketchFontFamily}, cursive, sans-serif`,
   sans: "system-ui, sans-serif",
@@ -18,10 +17,6 @@ const sceneBodyFont = "var(--font-body)";
 export const visibleProps = 4;
 // 높이 맞춤 grows a card to its whole content up to this height; a longer body scrolls inside the card.
 export const fitHeightLimit = 1000;
-
-export function isTextDecoration(item) {
-  return item.type === "text" || shapes.has(item.type);
-}
 
 function SketchOutline({ width, height, paths }) {
   return (
@@ -236,67 +231,6 @@ export const ContainerCard = memo(function ContainerCard({ data, selected, isCon
           <PropRows props={container.props} />
           {!container.nodes.length && <p className="container-empty">노드를 끌어다 놓으세요</p>}
         </section>
-      </FlowHandles>
-    </div>
-  );
-});
-
-// Legacy v1 decorations: drawn, selectable, movable and deletable, never created.
-export const CanvasItem = memo(function CanvasItem({ data, selected }) {
-  const { item, src, name, dark, editing, update, finish } = data;
-  const { id, type, width, height, roughness, fill, strokeWidth } = item;
-  const isShape = shapes.has(type);
-  const visual = {
-    transform: item.angle ? `rotate(${item.angle}deg)` : undefined,
-    color: canvasInk(item.color ?? (type === "text" ? item.stroke : undefined), dark),
-    fontSize: item.fontSize ?? (type === "text" ? 22 : 16),
-    fontFamily: fonts[item.fontFamily] ?? fonts.handwritten,
-    textAlign: item.textAlign ?? (isShape ? "center" : "left"),
-  };
-  const caption = item.text ?? "";
-  const stroke = canvasInk(item.stroke, dark);
-  const outline = useMemo(() => isShape ? sketchShape(type, width, height, {
-    id, stroke, fill, strokeWidth, roughness,
-  }) : [], [isShape, type, width, height, id, stroke, fill, strokeWidth, roughness]);
-  const firstEdit = useFirstEdit(editing);
-
-  const inlineProps = editing ? {
-    onClick: stop, onDoubleClick: stop, onContextMenu: stop, onKeyDown: finishWith(finish),
-  } : undefined;
-  const captionContent = editing ? (
-    <textarea className="node-inline-caption nodrag nopan nowheel" ref={firstEdit}
-      aria-label="캔버스 텍스트" value={caption} maxLength={500000}
-      onChange={(event) => update(id, { text: event.target.value })} />
-  ) : caption && (
-    <CanvasMarkdown>{caption}</CanvasMarkdown>
-  );
-
-  return (
-    <div className={`flow-item type-${type}${selected ? " is-selected" : ""}${editing ? " is-editing" : ""}`}
-      data-kind={type} data-item-id={id} title={!editing ? item.name || undefined : undefined}>
-      <NodeResizer isVisible={selected && !editing} minWidth={24} minHeight={20}
-        handleClassName="board-resize-handle" lineClassName="board-resize-edge" />
-      <FlowHandles connectable={false}>
-        {type === "image" ? (
-          <img className="board-image" src={src ?? undefined} alt={name || "첨부 이미지"} style={visual} draggable={false} />
-        ) : type === "stroke" ? (
-          <svg className="board-stroke" viewBox="0 0 100 100" preserveAspectRatio="none" style={visual} aria-hidden="true">
-            {item.arrowhead && <defs><marker id={`arrow-${id}`} markerWidth="8" markerHeight="7" refX="7" refY="3.5" orient="auto" markerUnits="userSpaceOnUse">
-              <path d="M0 0 L8 3.5 L0 7 Z" fill={stroke} />
-            </marker></defs>}
-            <polyline points={item.points?.map(([x, y]) => `${x * 100},${y * 100}`).join(" ")}
-              stroke={stroke} strokeWidth={strokeWidth ?? 2}
-              fill="none" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke"
-              markerEnd={item.arrowhead ? `url(#arrow-${id})` : undefined} />
-          </svg>
-        ) : type === "text" ? (
-          <div className="free-text" style={visual} {...inlineProps}>{captionContent}</div>
-        ) : (
-          <div className="shape-face" style={visual} {...inlineProps}>
-            <SketchOutline width={width} height={height} paths={outline} />
-            {captionContent}
-          </div>
-        )}
       </FlowHandles>
     </div>
   );

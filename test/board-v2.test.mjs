@@ -180,7 +180,7 @@ test("the sample project is a v2 board showing containers, types, props, ends an
 });
 
 test("validateBoard migrates v1, passes v2 through and refuses anything else with a 400", () => {
-  const v1 = e2eBoards[0];
+  const v1 = e2eBoards[5];
   const before = structuredClone(v1);
   assert.deepEqual(validateBoard(v1), migrateBoard(validateBoardV1(v1)));
   assert.deepEqual(v1, before);
@@ -189,6 +189,46 @@ test("validateBoard migrates v1, passes v2 through and refuses anything else wit
   for (const bad of [null, [], { ...v2Board(), version: 3 }, { ...v1, items: "x" }]) {
     assert.throws(() => validateBoard(bad), (error) => error.status === 400);
   }
+});
+
+test("validateBoard turns legacy decorations into nodes and annotation links into undirected edges", () => {
+  const before = structuredClone(fullV1);
+  const board = validateBoard(fullV1);
+  assert.deepEqual(fullV1, before);
+  assert.deepEqual(board.decorations, []);
+  assert.deepEqual(board.nodes.map((item) => item.id), ["scene", "other", "text", "rect", "ellipse", "diamond", "image"]);
+  assert.deepEqual(board.nodes[2], { id: "text", title: "", body: "메모", props: [{ key: "이름", value: "t" }] });
+  assert.deepEqual(board.nodes[3], { id: "rect", title: "", body: "", props: [] });
+  assert.deepEqual(board.nodes[6], { id: "image", title: "", body: "", image: "photo", props: [] });
+  // Same place and width at the default height; the old look stays behind, so every converted card reads like any other node.
+  for (const id of ["text", "rect", "ellipse", "diamond", "image"]) assert.deepEqual(board.layout[id], { x: 1, y: 2, width: 3 });
+  assert.deepEqual(board.edges.at(-1), {
+    id: "note-link", from: "text", to: "scene", title: "주석", directed: false,
+    props: [{ key: "메모", value: "x" }, { key: "이름", value: "n" }],
+  });
+  assert.deepEqual(board.layout["note-link"], { color: "#888" });
+  assert.deepEqual(board.edges.map((edge) => edge.id), ["story", "late", "plain", "note-link"]);
+  assert.equal(board.start, "scene");
+  assert.deepEqual(board.ends, ["other"]);
+  // A stored board converts the same way on every read, and a converted board passes through.
+  assert.deepEqual(validateBoard(fullV1), board);
+  assert.deepEqual(validateBoard(board), board);
+});
+
+test("a stored v2 board with decorations converts too, dropping strokes and the links that touched them", () => {
+  const board = validateBoard(v2Board({
+    nodes: [node("n")],
+    decorations: [
+      { id: "pen", type: "stroke", x: 0, y: 0, width: 3, height: 4, points: [[0, 0], [1, 1]] },
+      { id: "memo", type: "text", x: 5, y: 6, width: 7, height: 8, text: "메모" },
+      { kind: "link", id: "to-pen", from: "memo", to: "pen" },
+      { kind: "link", id: "to-node", from: "memo", to: "n", label: "설명" },
+    ],
+  }));
+  assert.deepEqual(board.nodes.map((item) => item.id), ["n", "memo"]);
+  assert.deepEqual(board.edges, [{ id: "to-node", from: "memo", to: "n", title: "설명", directed: false, props: [] }]);
+  assert.deepEqual(board.layout, { memo: { x: 5, y: 6, width: 7 } });
+  assert.deepEqual(board.decorations, []);
 });
 
 test("v1 boards v2 cannot express fail v2 validation instead of being repaired", () => {
