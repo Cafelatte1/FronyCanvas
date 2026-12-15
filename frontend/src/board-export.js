@@ -1,9 +1,9 @@
 import { boardType } from "../../shared/board.mjs";
 import { containerHeader, containerPadding, containerPropRow } from "../../shared/board-graph.js";
 import { defaultLinkColor, elementFrame, kindChips, nodeKind, plainMarkdown, safeColor } from "./board-model.js";
-import { bodyFontFamily, embeddedCardFontCss, titleFontFamily } from "./card-fonts.js";
+import { bodyFontFamily, embeddedCardFontCss } from "./card-fonts.js";
 import { palette } from "./palette.js";
-import { sketchFontFamily } from "./sketch-fonts.js";
+import { embeddedSketchFontCss, sketchFontFamily } from "./sketch-fonts.js";
 import { rectangleRadius, sceneRadius, sketchShape } from "./sketch-shapes.js";
 
 const PADDING = 48;
@@ -12,8 +12,9 @@ const MAX_PNG_PIXELS = 24_000_000;
 const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 // Exports always use the light paper look.
 const colors = palette.light;
-const titleFont = `"${titleFontFamily}", cursive`;
 const bodyFont = `"${bodyFontFamily}", system-ui, sans-serif`;
+// Node and container text, as on the canvas (FCV-034).
+const sketchFont = `"${sketchFontFamily}", cursive`;
 const visibleProps = 4;
 
 function escapeXml(value) {
@@ -67,8 +68,8 @@ function textLines(lines, x, y, { size = 16, color = colors.ink, weight = 400, l
   return `<text x="${x}" y="${y}" fill="${escapeXml(color)}" font-size="${size}" font-weight="${weight}" font-family="${escapeXml(family)}" text-anchor="${anchor}">${lines.map((line, index) => `<tspan x="${x}" dy="${index === 0 ? 0 : size * lineHeight}">${escapeXml(line || " ")}</tspan>`).join("")}</text>`;
 }
 
-// Measured Hangul advances of the card fonts, in em.
-const titleCjk = 0.82;
+// Measured Hangul advances, in em: the sketch font's Xiaolai and the interface's Gowun Dodum.
+const sketchCjk = 0.92;
 const bodyCjk = 0.92;
 
 function textWidth(text, fontSize, cjk = bodyCjk) {
@@ -233,11 +234,11 @@ function renderContainer(container, board, frame) {
   const outline = sketchPaths("rect", width, height, { id: container.id, stroke: safeColor(look.stroke, colors.ink), strokeWidth: 2, radius: sceneRadius });
   const chip = container.type ? typeChip(container.type, 0, 0) : null;
   const titleWidth = Math.max(10, width - containerPadding * 2 - (chip ? chip.width + 8 : 0));
-  const [title] = lineText(container.title || "컨테이너", titleWidth, 24, 1, titleCjk);
+  const [title] = lineText(container.title || "컨테이너", titleWidth, 24, 1, sketchCjk);
   const chipMarkup = chip ? typeChip(container.type, width - containerPadding - chip.width, 18).markup : "";
   const props = propRows(container.props, containerPadding, containerHeader - 4, width - containerPadding * 2, containerPropRow);
   const empty = container.nodes.length ? "" : `<text x="${width / 2}" y="${height - 30}" text-anchor="middle" font-family="${escapeXml(bodyFont)}" font-size="13" fill="${colors.muted}">노드를 끌어다 놓으세요</text>`;
-  return `<g transform="translate(${x} ${y})"><rect x="3" y="4" width="${width}" height="${height}" rx="${radius}" fill="${colors.ink}"/><rect width="${width}" height="${height}" rx="${radius}" fill="${escapeXml(safeColor(look.fill, colors.desk))}"/><rect x="0" y="0" width="${width}" height="${containerHeader - 6}" rx="${radius}" fill="${colors.card}"/><rect x="0" y="${radius}" width="${width}" height="${containerHeader - 6 - radius}" fill="${colors.card}"/><path d="M 0 ${containerHeader - 6} H ${width}" stroke="${colors.line}" stroke-width="1.5" stroke-dasharray="4 3"/>${outline}${textLines([title], containerPadding, 36, { size: 24, color: ink, weight: 700, family: titleFont })}${chipMarkup}${props}${empty}</g>`;
+  return `<g transform="translate(${x} ${y})"><rect x="3" y="4" width="${width}" height="${height}" rx="${radius}" fill="${colors.ink}"/><rect width="${width}" height="${height}" rx="${radius}" fill="${escapeXml(safeColor(look.fill, colors.desk))}"/><rect x="0" y="0" width="${width}" height="${containerHeader - 6}" rx="${radius}" fill="${colors.card}"/><rect x="0" y="${radius}" width="${width}" height="${containerHeader - 6 - radius}" fill="${colors.card}"/><path d="M 0 ${containerHeader - 6} H ${width}" stroke="${colors.line}" stroke-width="1.5" stroke-dasharray="4 3"/>${outline}${textLines([title], containerPadding, 36, { size: 24, color: ink, family: sketchFont })}${chipMarkup}${props}${empty}</g>`;
 }
 
 // A node card: band, sketched outline, title, chips, type, props, image and as many body lines as fit.
@@ -268,10 +269,9 @@ function renderNode(item, board, index) {
   }
   const titleWidth = Math.max(10, innerWidth - chipsWidth - 2);
   const textPosition = alignment(item, "left", inset, width - inset);
-  const title = lineText(String(item.title || "노드"), titleWidth, titleSize, 2, handwritten ? titleCjk : 1);
+  const title = lineText(String(item.title || "노드"), titleWidth, titleSize, 2, handwritten ? sketchCjk : 1);
   const titleMarkup = textLines(title, textPosition.x, 20 + titleSize * 0.9, {
-    size: titleSize, color: ink, weight: handwritten ? 700 : 400, lineHeight: 1.1,
-    family: handwritten ? titleFont : family, anchor: textPosition.anchor,
+    size: titleSize, color: ink, lineHeight: 1.1, family: handwritten ? sketchFont : family, anchor: textPosition.anchor,
   });
   const source = imageSource(board, item.fileId);
   const metaTop = 28 + titleSize * 1.1 * title.length;
@@ -294,8 +294,8 @@ function renderNode(item, board, index) {
   const lineHeight = bodySize * 1.55;
   // Only whole lines that end above the card's bottom edge, as the canvas clips them.
   const count = Math.max(0, Math.floor((height - 8 - bodySize * 0.3 - bodyY) / lineHeight) + 1);
-  const bodyFamily = handwritten ? bodyFont : family;
-  const preview = count ? sceneBodyLines(item.markdown, innerWidth, bodySize, count, handwritten ? bodyCjk : 1).map((line, row) => {
+  const bodyFamily = handwritten ? sketchFont : family;
+  const preview = count ? sceneBodyLines(item.markdown, innerWidth, bodySize, count, handwritten ? sketchCjk : 1).map((line, row) => {
     if (!line.text) return "";
     const y = bodyY + row * lineHeight;
     const x = textPosition.anchor === "start" ? textPosition.x + (line.indent ?? 0) : textPosition.x;
@@ -379,15 +379,18 @@ export async function downloadBoard(board, name, format) {
   const { nodes } = drawables(board);
   const handwritten = (item) => !item.fontFamily || item.fontFamily === "handwritten";
   const cards = nodes.filter(handwritten);
-  const titleText = [...cards.map((node) => node.title || "노드"), ...board.containers.map((container) => container.title || "컨테이너")].join("");
+  // Handwritten card titles and bodies and container titles use the sketch font.
+  const sketchText = [
+    ...cards.flatMap((node) => { const text = plainMarkdown(node.markdown); return [node.title || "노드", text, text.toUpperCase()]; }),
+    ...board.containers.map((container) => container.title || "컨테이너"),
+  ].join("");
   // Chips, props, connection labels and container hints use the body font on every board.
   const bodyText = [
-    ...cards.map((node) => { const text = plainMarkdown(node.markdown); return text + text.toUpperCase(); }),
     ...[...board.nodes, ...board.containers].flatMap((element) => [element.type ?? "", ...element.props.slice(0, visibleProps).map(propLine)]),
     board.nodes.length ? "시작끝" : "", board.containers.some((container) => !container.nodes.length) ? "노드를 끌어다 놓으세요" : "",
     ...board.edges.map((edge) => edge.title),
   ].join("");
-  const fontCss = await embeddedCardFontCss(titleText, bodyText);
+  const fontCss = [await embeddedSketchFontCss(sketchText), await embeddedCardFontCss("", bodyText)].filter(Boolean).join("\n");
   const svg = boardToSvg(board, fontCss);
   const blob = format === "svg"
     ? new Blob([svg], { type: "image/svg+xml;charset=utf-8" })

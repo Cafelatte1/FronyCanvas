@@ -11,8 +11,8 @@ const fonts = {
   sans: "system-ui, sans-serif",
   mono: "ui-monospace, monospace",
 };
-// Node cards write the handwritten option as Gaegu titles over a Gowun Dodum body.
-const sceneBodyFont = "var(--font-body)";
+// Node cards write the handwritten option in the Excalidraw sketch font, titles and body alike (FCV-034).
+const sceneBodyFont = "var(--font-sketch)";
 // Cards and container headers show at most this many props; the inspector shows them all.
 export const visibleProps = 4;
 // 높이 맞춤 grows a card to its whole content up to this height; a longer body scrolls inside the card.

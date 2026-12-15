@@ -22,6 +22,8 @@
   --notice: #F5E6C8;
   --backdrop: #2A252066;
   --font-hand: Gaegu, cursive;
+  /* Node and container text on the canvas: Excalidraw's Excalifont with its Xiaolai Hangul fallback (FCV-034). */
+  --font-sketch: FronyCanvasSketch, Gaegu, cursive;
   --font-body: "Gowun Dodum", system-ui, sans-serif;
   font-family: var(--font-body);
   color: var(--ink);
