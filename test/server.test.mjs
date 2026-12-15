@@ -2,6 +2,7 @@ import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { spawn } from "node:child_process";
+import { request as httpRequest } from "node:http";
 import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -649,6 +650,41 @@ test("SIGTERM with an event stream open ends it and exits within 2 s", async () 
     assert.ok(Date.now() - started < 2000, `exited after ${Date.now() - started} ms`);
     assert.equal(code, 0);
     stream.close();
+  } finally {
+    await stopServer(server?.child);
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+// fetch cannot set Host, so these requests go through node:http.
+function withHost(url, host, { method = "GET", origin } = {}) {
+  return new Promise((resolve, reject) => {
+    const headers = { Host: host, ...(origin && { Origin: origin }), ...(method === "POST" && { "Content-Type": "application/json" }) };
+    const req = httpRequest(url, { method, headers }, (response) => {
+      response.resume();
+      response.on("end", () => resolve(response.statusCode));
+    });
+    req.on("error", reject);
+    req.end(method === "POST" ? JSON.stringify({ name: "via tailnet" }) : undefined);
+  });
+}
+
+test("only loopback and the configured private-network hosts can open the UI", async () => {
+  assert.equal(await withHost(base, "canvas-box:8690"), 403);
+  const dir = await mkdtemp(join(tmpdir(), "fronycanvas-hosts-"));
+  let server;
+  try {
+    server = await startServer({
+      ...withoutNameVariables(), FRONYCANVAS_DATA_DIR: dir, FRONYCANVAS_HOST: "127.0.0.1",
+      FRONYCANVAS_ALLOWED_HOSTS: " Canvas-Box:8690, 100.64.0.7:8690 ",
+    });
+    assert.equal(await withHost(server.base, "canvas-box:8690"), 200);
+    assert.equal(await withHost(server.base, "100.64.0.7:8690"), 200);
+    assert.equal(await withHost(server.base, "127.0.0.1:8690"), 200);
+    assert.equal(await withHost(server.base, "canvas-box:9999"), 403);
+    assert.equal(await withHost(server.base, "canvas.frony.app"), 403);
+    assert.equal(await withHost(server.base, "canvas-box:8690", { method: "POST", origin: "http://canvas-box:8690" }), 201);
+    assert.equal(await withHost(server.base, "canvas-box:8690", { method: "POST", origin: "http://attacker.example" }), 403);
   } finally {
     await stopServer(server?.child);
     await rm(dir, { recursive: true, force: true });

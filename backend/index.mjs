@@ -25,6 +25,9 @@ const host = setting("HOST") || "127.0.0.1";
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const base64 = /^[A-Za-z0-9+/]*={0,2}$/;
 const loopback = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]+)?$/i;
+// Extra Host values the UI answers to, exactly as a browser sends them (`name:port`), for a
+// private-network address (FCV-028); every other name stays refused, as a DNS-rebinding guard.
+const allowedHosts = new Set((setting("ALLOWED_HOSTS") || "").split(",").map((name) => name.trim().toLowerCase()).filter(Boolean));
 // The MCP listener (FCV-021) starts only when its port is set, and then only with every auth setting:
 // a missing one stops the process, so no configuration never means an open server.
 const mcpPort = setting("MCP_PORT");
@@ -275,7 +278,7 @@ function parseBackup(value) {
 app.disable("x-powered-by");
 app.use((req, res, next) => {
   const authority = req.get("host") || "";
-  if (!loopback.test(authority)) return sendError(res, 403, "이 주소로는 열 수 없습니다.");
+  if (!loopback.test(authority) && !allowedHosts.has(authority.toLowerCase())) return sendError(res, 403, "이 주소로는 열 수 없습니다.");
   const origin = req.get("origin");
   if (origin && origin !== "http://" + authority) return sendError(res, 403, "다른 사이트의 요청은 받지 않습니다.");
   res.set("X-Content-Type-Options", "nosniff");

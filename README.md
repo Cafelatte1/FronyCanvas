@@ -108,7 +108,7 @@ The mock accepts `frony_mock_api_key` and `fbat_mock_oauth_token`. The default C
 docker compose -f compose.prod.yaml -p fronycanvas-prod up -d --build --wait
 ```
 
-It reads `FRONY_AUTH_URL` and `FRONY_SERVICE_KEY` from the server's env file (`FRONYCANVAS_ENV_FILE`, default `/srv/fronycanvas-prod/.env`) and keeps data in `FRONYCANVAS_DATA_DIR` (default `/srv/fronycanvas-prod/data`). The UI is published on `FRONYCANVAS_UI_PORT` (default 8690) and MCP on `FRONYCANVAS_MCP_PUBLISHED_PORT` (default 8691), both bound to `127.0.0.1` unless `FRONYCANVAS_UI_BIND` or `FRONYCANVAS_MCP_BIND` widen them. The UI has no authentication, so it should only be reachable on a private network; only `/mcp` and its metadata path belong on the public tunnel.
+It reads `FRONY_AUTH_URL` and `FRONY_SERVICE_KEY` from the server's env file (`FRONYCANVAS_ENV_FILE`, default `/srv/fronycanvas-prod/.env`) and keeps data in `FRONYCANVAS_DATA_DIR` (default `/srv/fronycanvas-prod/data`). The UI is published on `FRONYCANVAS_UI_PORT` (default 8690) and MCP on `FRONYCANVAS_MCP_PUBLISHED_PORT` (default 8691), both bound to `127.0.0.1` unless `FRONYCANVAS_UI_BIND` or `FRONYCANVAS_MCP_BIND` widen them. The UI has no authentication, so it should only be reachable on a private network; only `/mcp` and its metadata path belong on the public tunnel. The UI answers only to loopback host names; to open it by a private-network name or address, list each `name:port` exactly as the browser shows it in `FRONYCANVAS_ALLOWED_HOSTS` (comma-separated) in the same env file. Never list the public tunnel's name.
 
 ## Develop and test
 
