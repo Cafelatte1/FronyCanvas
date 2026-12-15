@@ -326,6 +326,17 @@ test("scene text edits in place and its separate settings persist", async ({ pag
   await expect(scene.locator(".scene-title")).toHaveCSS("font-family", /^"?FronyCanvasSketch/);
   await expect(scene.locator(".canvas-markdown")).toHaveCSS("font-family", /^"?FronyCanvasSketch/);
   await expect(page.locator(".brand-name")).toHaveCSS("font-family", /^Gaegu/);
+  // The version reads in the same hand font, on the name's baseline.
+  await expect(page.locator(".brand-version")).toHaveCSS("font-family", /^Gaegu/);
+  const baselines = await page.locator(".brand-title > span").evaluateAll((spans) => spans.map((span) => {
+    const probe = document.createElement("span");
+    probe.style.cssText = "display: inline-block; width: 0; height: 0; vertical-align: baseline";
+    span.append(probe);
+    const top = probe.getBoundingClientRect().top;
+    probe.remove();
+    return top;
+  }));
+  expect(Math.abs(baselines[0] - baselines[1])).toBeLessThan(0.6);
   await expect(page.locator(".selection-title-input")).toHaveCSS("font-family", /^Gaegu/);
   const body = scene.locator(".canvas-markdown");
   await expect(body.getByRole("heading", { name: "개요" })).toBeVisible();

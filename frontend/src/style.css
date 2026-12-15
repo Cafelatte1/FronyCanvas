@@ -74,7 +74,9 @@ body { margin: 0; }
 }
 .brand { display: flex; align-items: center; gap: 10px; flex: 0 0 auto; }
 .brand-name { font-family: var(--font-hand); font-weight: 700; font-size: 24px; line-height: 1; }
-.brand-version { align-self: flex-end; margin-inline-start: -4px; font-size: 12px; color: var(--muted); }
+/* The version sits on the name's baseline in the same hand font, smaller and muted. */
+.brand-title { display: flex; align-items: baseline; gap: 6px; }
+.brand-version { font-family: var(--font-hand); font-weight: 700; font-size: 15px; line-height: 1; color: var(--muted); }
 .brand svg rect:first-child { stroke: var(--ink); }
 .brand svg rect:last-child { stroke: var(--accent); fill: var(--panel); }
 .crumbs { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 14px; color: var(--muted); }
