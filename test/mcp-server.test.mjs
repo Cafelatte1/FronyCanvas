@@ -187,6 +187,7 @@ test("a full flow: list, read, one edit with refs, read again, one history entry
     assert.match(first.value.revision, /^[0-9a-f]{64}$/);
     assert.equal(first.value.nodes[0].body, "비 오는 밤");
     assert.equal(first.value.layout, undefined);
+    assert.deepEqual([first.value.nodes[0].x, first.value.nodes[0].y], [40, 40]);
 
     const edit = await call(client, "edit_canvas", {
       project_id: project.id, canvas_id: canvas.id, revision: first.value.revision,
@@ -204,7 +205,10 @@ test("a full flow: list, read, one edit with refs, read again, one history entry
     const second = await call(client, "read_canvas", { project_id: project.id, canvas_id: canvas.id });
     assert.equal(second.value.revision, revision);
     assert.equal(second.value.start, created.a);
-    assert.deepEqual(second.value.containers, [{ id: created.box, title: "여정", props: [], children: [created.a, created.b] }]);
+    // Not placed yet: the app places it when the canvas is opened; its height follows its two nodes.
+    assert.deepEqual(second.value.containers, [{
+      id: created.box, title: "여정", props: [], children: [created.a, created.b], x: null, y: null, width: 268, height: 56 + 165 + 12 + 165 + 12,
+    }]);
     assert.deepEqual(second.value.edges, [{ id: created.e, from: created.b, to: created.c, title: "숲으로", props: [], directed: true }]);
     assert.deepEqual(second.value.outline, [{ container: created.box, children: [created.a, created.b] }, created.c, "intro"]);
 
@@ -214,7 +218,7 @@ test("a full flow: list, read, one edit with refs, read again, one history entry
     assert.equal(versions.value.versions[0].nodes, 1);
     const index = JSON.parse(await readFile(join(dataDir, "projects", project.id, "canvases", canvas.id, "history", "index.json"), "utf8"));
     assert.equal(index.current.source, "mcp");
-    // New elements carry no coordinates.
+    // New elements given no coordinates are stored without any.
     const stored = await rest(`/${project.id}/canvases/${canvas.id}`);
     for (const id of Object.values(created)) assert.equal(stored.layout[id], undefined);
 
@@ -244,6 +248,35 @@ test("a full flow: list, read, one edit with refs, read again, one history entry
     assert.deepEqual(rows.find((item) => item.id === broken.id), { id: broken.id, name: "망가진", damaged: true });
     const damaged = await call(client, "read_canvas", { project_id: project.id, canvas_id: broken.id });
     assert.deepEqual([damaged.value.code, damaged.value.next_tool], ["invalid_board", "list_canvas_versions"]);
+  } finally {
+    await client.close();
+  }
+});
+
+test("edit_canvas places and sizes a node in the same call that adds it, and answers what now overlaps (FCV-039)", async () => {
+  const { project, canvas } = await seededCanvas();
+  const client = await connect();
+  const frame = ({ x, y, width, height }) => ({ x, y, width, height });
+  try {
+    const first = await call(client, "read_canvas", { project_id: project.id, canvas_id: canvas.id, bodies: [] });
+    assert.deepEqual(frame(first.value.nodes[0]), { x: 40, y: 40, width: 244, height: 165 });
+    const edit = await call(client, "edit_canvas", {
+      project_id: project.id, canvas_id: canvas.id, revision: first.value.revision,
+      changes: { add_nodes: [{ ref: "n", title: "옆", x: 200, y: 100, height: 300 }] },
+    });
+    assert.equal(edit.isError, false, JSON.stringify(edit.value));
+    const added = edit.value.created.n;
+    assert.deepEqual(edit.value.overlaps, [{ ids: [added, "intro"], titles: ["옆", "도입"] }]);
+    const second = await call(client, "read_canvas", { project_id: project.id, canvas_id: canvas.id, bodies: [] });
+    assert.deepEqual(frame(second.value.nodes.find((item) => item.id === added)), { x: 200, y: 100, width: 244, height: 300 });
+    const moved = await call(client, "edit_canvas", {
+      project_id: project.id, canvas_id: canvas.id, revision: second.value.revision, changes: { update_nodes: [{ id: added, x: 400 }] },
+    });
+    assert.equal(moved.value.overlaps, undefined);
+    const narrow = await call(client, "edit_canvas", {
+      project_id: project.id, canvas_id: canvas.id, revision: moved.value.revision, changes: { update_nodes: [{ id: added, width: 10 }] },
+    });
+    assert.deepEqual([narrow.value.code, narrow.value.message], ["invalid_arguments", "changes.update_nodes[0].width must be at least 24. See the tool's inputSchema."]);
   } finally {
     await client.close();
   }

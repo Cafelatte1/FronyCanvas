@@ -33,7 +33,11 @@ test("edit_canvas: refs stand for new ids in later changes, and the result valid
   validateBoard(next);
   const view = readView(next);
   const added = view.nodes.find((item) => item.id === created.n1);
-  assert.deepEqual(added, { id: created.n1, title: "하나", type: "장면", body: "**굵게**", props: [], image: null, container: created.group });
+  // An element without a position reads x and y null, at the size it will be drawn.
+  assert.deepEqual(added, {
+    id: created.n1, title: "하나", type: "장면", body: "**굵게**", props: [], image: null, container: created.group,
+    x: null, y: null, width: 244, height: 165,
+  });
   assert.deepEqual(view.nodes.find((item) => item.id === created.n3).props, [{ key: "장소", value: "숲" }]);
   // Children keep the order given, not a layout order.
   assert.deepEqual(next.containers.find((item) => item.id === created.group).nodes, [created.n2, created.n1]);
@@ -84,6 +88,57 @@ test("edit_canvas: place and release move nodes between containers without coord
   assert.deepEqual(released.layout.c, { height: 200 });
   assert.equal(released.layout.a, undefined);
   validateBoard(released);
+});
+
+const frame = ({ x, y, width, height }) => ({ x, y, width, height });
+
+test("edit_canvas: x, y, width and height apply after every other change, to the board as the call leaves it (FCV-039)", () => {
+  const { board: next, created, overlaps } = applyChanges(seeded(), {
+    add_nodes: [{ ref: "n", title: "새", x: 10, y: 400, width: 300, height: 120 }],
+    update_nodes: [{ id: "c", x: 900, y: 40 }, { id: "a", height: 90 }],
+    update_containers: [{ id: "box", x: 600, y: 300, width: 400 }],
+    release_nodes: ["c"],
+  });
+  assert.deepEqual(next.layout[created.n], { x: 10, y: 400, width: 300, height: 120 });
+  // c is released in the same call, so it takes a place and keeps its own height.
+  assert.deepEqual(next.layout.c, { height: 200, x: 900, y: 40 });
+  assert.deepEqual(next.layout.a, { x: 10, y: 20, height: 90 });
+  assert.deepEqual(next.layout.box, { x: 600, y: 300, width: 400 });
+  assert.deepEqual(overlaps, []);
+  validateBoard(next);
+  const view = readView(next);
+  assert.deepEqual(frame(view.nodes.find((item) => item.id === "c")), { x: 900, y: 40, width: 244, height: 200 });
+  // A placed element may move along one axis.
+  assert.deepEqual(applyChanges(seeded(), { update_nodes: [{ id: "a", y: 500 }] }).board.layout.a, { x: 10, y: 500 });
+  // A contained node keeps the container's place and width but takes its own height.
+  assert.equal(applyChanges(seeded(), { update_nodes: [{ id: "c", height: 300 }] }).board.layout.c.height, 300);
+  // Moving and widening a container moves and widens its nodes.
+  const moved = readView(applyChanges(seeded(), { update_containers: [{ id: "box", x: 0, y: 500, width: 400 }] }).board);
+  assert.deepEqual(frame(moved.nodes.find((item) => item.id === "c")), { x: 12, y: 556, width: 376, height: 200 });
+});
+
+test("edit_canvas: a contained node takes no place or width, and an element without a position needs x and y together", () => {
+  changeError(() => applyChanges(seeded(), { update_nodes: [{ id: "c", x: 5, y: 5 }] }), "update_nodes[0].x");
+  changeError(() => applyChanges(seeded(), {
+    add_nodes: [{ ref: "n", title: "n", width: 300 }], place_nodes: [{ node: "n", container: "box" }],
+  }), "add_nodes[0].width");
+  changeError(() => applyChanges(seeded(), { add_nodes: [{ ref: "n", title: "n", x: 5 }] }), "add_nodes[0].y");
+  changeError(() => applyChanges(seeded(), { add_containers: [{ ref: "g", title: "g", y: 5 }] }), "add_containers[0].x");
+  // A node placed and removed in the same call is no error.
+  assert.equal(applyChanges(seeded(), { update_nodes: [{ id: "b", x: 1, y: 1 }], remove: ["b"] }).board.layout.b, undefined);
+});
+
+test("edit_canvas: overlaps lists free elements that overlap after the call but not before, a grown container too", () => {
+  // a is drawn at 10,20 and b at 300,20, both 244 × 165.
+  const moved = applyChanges(seeded(), { update_nodes: [{ id: "b", x: 100 }] });
+  assert.deepEqual(moved.overlaps, [{ ids: ["b", "a"], titles: ["B", "A"] }]);
+  assert.deepEqual(applyChanges(moved.board, { update_nodes: [{ id: "b", x: 120 }] }).overlaps, []);
+  // A node without a position is not checked.
+  assert.deepEqual(applyChanges(seeded(), { add_nodes: [{ title: "n" }] }).overlaps, []);
+  // The container ends at y 288; a node added to it makes it reach b below.
+  const below = applyChanges(seeded(), { update_nodes: [{ id: "b", x: 600, y: 320 }] });
+  assert.deepEqual(below.overlaps, []);
+  assert.deepEqual(applyChanges(below.board, { place_nodes: [{ node: "a", container: "box" }] }).overlaps, [{ ids: ["box", "b"], titles: ["상자", "B"] }]);
 });
 
 test("edit_canvas: each failing change is named by its path", () => {
@@ -205,11 +260,21 @@ test("read view with bodies keeps every node but only the asked bodies, and the 
   assert.equal(readView(story()).nodes[0].body_length, undefined);
 });
 
-test("read view leaves out layout, viewport and decorations and lists the outline in reading order", () => {
+test("read view gives nodes and containers their drawn frames, leaves out styling, viewport and decorations, and lists the outline", () => {
   const view = readView(seeded());
   assert.deepEqual(Object.keys(view).sort(), ["containers", "edges", "ends", "nodes", "outline", "start"]);
   assert.deepEqual(view.outline, ["a", "b", { container: "box", children: ["c"] }]);
-  assert.deepEqual(view.containers, [{ id: "box", title: "상자", props: [], children: ["c"] }]);
+  // The container's height follows its node: header 56, c's 200, padding 12.
+  assert.deepEqual(view.containers, [{ id: "box", title: "상자", props: [], children: ["c"], x: 600, y: 20, width: 268, height: 268 }]);
+  assert.deepEqual(view.nodes.map(frame), [
+    { x: 10, y: 20, width: 244, height: 165 },
+    { x: 300, y: 20, width: 244, height: 165 },
+    // A contained node is drawn at its container's offset and width, whatever its own layout holds.
+    { x: 612, y: 76, width: 244, height: 200 },
+  ]);
+  const odd = board({ nodes: [node("a", "A")], layout: { a: { x: 10.6, y: -3.2, width: 250.5, fill: "#fff" } } });
+  assert.deepEqual(readView(odd).nodes.map((item) => Object.keys(item).includes("fill")), [false]);
+  assert.deepEqual(frame(readView(odd).nodes[0]), { x: 11, y: -3, width: 251, height: 165 });
 });
 
 test("errors map to { code, message, retryable, next_tool } with an English message", () => {
@@ -260,6 +325,10 @@ test("arguments are checked against each tool's inputSchema and the first proble
   assert.equal(schemaError(edit, { ...base, changes: { add_edges: [{ from: "a" }] } }), "changes.add_edges[0].to is required");
   assert.equal(schemaError(edit, { ...base, changes: { place_nodes: [{ node: "a", container: "b", index: -1 }] } }), "changes.place_nodes[0].index must be at least 0");
   assert.equal(schemaError(edit, { ...base, changes: { start: 3 } }), "changes.start must be string or null");
+  assert.equal(schemaError(edit, { ...base, changes: { update_nodes: [{ id: "a", width: 23.5 }] } }), "changes.update_nodes[0].width must be at least 24");
+  assert.equal(schemaError(edit, { ...base, changes: { update_containers: [{ id: "b", x: 2_000_000 }] } }), "changes.update_containers[0].x must be at most 1000000");
+  assert.equal(schemaError(edit, { ...base, changes: { update_containers: [{ id: "b", height: 300 }] } }), "changes.update_containers[0].height is not a known argument");
+  assert.equal(schemaError(edit, { ...base, changes: { add_nodes: [{ title: "n", x: -12.5, y: 40, height: 400 }] } }), null);
   assert.equal(schemaError(edit, { ...base, changes: { move: [] } }), "changes.move is not a known argument");
   const view = toolList.find((tool) => tool.name === "view_image").inputSchema;
   assert.match(schemaError(view, { project_id: "p", file: "abc" }), /^file is not in the right form/);

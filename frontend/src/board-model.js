@@ -1,12 +1,12 @@
 import { validateBoard } from "../../shared/board.mjs";
-import { childOffsets, containerHeader, containerPadding, containerPropRow, defaultNodeHeight, newId, usedFiles } from "../../shared/board-graph.js";
+import { containerOf, elementFrame, newId, usedFiles } from "../../shared/board-graph.js";
 import { convertExcalidraw } from "./board-import.js";
 import { colorsFor } from "./palette.js";
 
-export const nodeSize = [244, defaultNodeHeight];
-export const containerWidth = nodeSize[0] + containerPadding * 2;
-// Room for the "drop nodes here" hint in an empty container.
-export const emptyContainerBody = 72;
+// The frame maths lives in shared/ so the MCP server reads the same frames the canvas draws (FCV-039).
+export {
+  containerOf, containerSize, containerWidth, elementFrame, emptyContainerBody, nodeSize,
+} from "../../shared/board-graph.js";
 
 export function safeColor(value, fallback) {
   const color = typeof value === "string" ? value.trim() : "";
@@ -33,44 +33,6 @@ export function plainMarkdown(markdown) {
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/^[#>*\-\t ]+/gm, "")
     .replace(/[*_`~]/g, "");
-}
-
-export function containerOf(board, nodeId) {
-  return board.containers.find((container) => container.nodes.includes(nodeId)) ?? null;
-}
-
-export function containerSize(board, container) {
-  const width = board.layout[container.id]?.width ?? containerWidth;
-  if (!container.nodes.length) {
-    return { width, height: containerHeader + containerPropRow * Math.min(container.props.length, 4) + emptyContainerBody };
-  }
-  const offsets = childOffsets(board, container);
-  const last = container.nodes.at(-1);
-  return { width, height: offsets.at(-1).y + (board.layout[last]?.height ?? defaultNodeHeight) + containerPadding };
-}
-
-// Absolute frame of a node or container; null when it has no position yet.
-export function elementFrame(board, id) {
-  const container = board.containers.find((item) => item.id === id);
-  if (container) {
-    const at = board.layout[id];
-    if (at?.x === undefined || at?.y === undefined) return null;
-    return { x: at.x, y: at.y, ...containerSize(board, container) };
-  }
-  if (board.nodes.some((node) => node.id === id)) {
-    const parent = containerOf(board, id);
-    const height = board.layout[id]?.height ?? nodeSize[1];
-    if (parent) {
-      const frame = elementFrame(board, parent.id);
-      if (!frame) return null;
-      const offset = childOffsets(board, parent)[parent.nodes.indexOf(id)];
-      return { x: frame.x + offset.x, y: frame.y + offset.y, width: frame.width - containerPadding * 2, height };
-    }
-    const at = board.layout[id];
-    if (at?.x === undefined || at?.y === undefined) return null;
-    return { x: at.x, y: at.y, width: at.width ?? nodeSize[0], height };
-  }
-  return null;
 }
 
 // Free nodes and containers without a position are stacked in a column right of the existing content.

@@ -29,6 +29,51 @@ export function childOffsets(board, container) {
   });
 }
 
+export const nodeSize = [244, defaultNodeHeight];
+export const containerWidth = nodeSize[0] + containerPadding * 2;
+// Room for the "drop nodes here" hint in an empty container.
+export const emptyContainerBody = 72;
+
+export function containerOf(board, nodeId) {
+  return board.containers.find((container) => container.nodes.includes(nodeId)) ?? null;
+}
+
+// A container's height follows its nodes; only its width is stored.
+export function containerSize(board, container) {
+  const width = board.layout[container.id]?.width ?? containerWidth;
+  if (!container.nodes.length) {
+    return { width, height: containerHeader + containerPropRow * Math.min(container.props.length, 4) + emptyContainerBody };
+  }
+  const offsets = childOffsets(board, container);
+  const last = container.nodes.at(-1);
+  return { width, height: offsets.at(-1).y + (board.layout[last]?.height ?? defaultNodeHeight) + containerPadding };
+}
+
+// Absolute frame of a node or container in canvas pixels (x right, y down); null when it has no position yet.
+// A contained node is drawn at its container's stacking offset and width, whatever its own layout still holds.
+export function elementFrame(board, id) {
+  const container = board.containers.find((item) => item.id === id);
+  if (container) {
+    const at = board.layout[id];
+    if (at?.x === undefined || at?.y === undefined) return null;
+    return { x: at.x, y: at.y, ...containerSize(board, container) };
+  }
+  if (board.nodes.some((node) => node.id === id)) {
+    const parent = containerOf(board, id);
+    const height = board.layout[id]?.height ?? nodeSize[1];
+    if (parent) {
+      const frame = elementFrame(board, parent.id);
+      if (!frame) return null;
+      const offset = childOffsets(board, parent)[parent.nodes.indexOf(id)];
+      return { x: frame.x + offset.x, y: frame.y + offset.y, width: frame.width - containerPadding * 2, height };
+    }
+    const at = board.layout[id];
+    if (at?.x === undefined || at?.y === undefined) return null;
+    return { x: at.x, y: at.y, width: at.width ?? nodeSize[0], height };
+  }
+  return null;
+}
+
 // Undirected edges are relations (친구, 복선), not story choices, so playback follows only directed ones.
 function outgoing(board, elementId, skipEdgeId) {
   return board.edges.flatMap((edge) => {
@@ -210,6 +255,11 @@ export function addNode(board, node) {
 export function addContainer(board, container) {
   if (elementTaken(board, container.id)) return board;
   return { ...board, containers: [...board.containers, { title: "", props: [], ...container, nodes: [] }] };
+}
+
+// Sets geometry fields (x, y, width, height) in an element's layout entry and keeps the rest of it (FCV-039).
+export function setGeometry(board, id, fields) {
+  return { ...board, layout: { ...board.layout, [id]: { ...board.layout[id], ...fields } } };
 }
 
 // Sets content fields (title, body, type, props, image, directed) of a node, container or edge;
