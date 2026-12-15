@@ -130,6 +130,9 @@ function App() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
+  // The open project and canvas live in the address (#/<project id>/<canvas id>), so a reload reopens them.
+  const startAt = useRef(window.location.hash.match(/^#\/([\w-]+)(?:\/([\w-]+))?$/));
+  const [restoring, setRestoring] = useState(Boolean(startAt.current));
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [outlineTarget, setOutlineTarget] = useState(null);
   const [toolbarTarget, setToolbarTarget] = useState(null);
@@ -206,6 +209,32 @@ function App() {
   }, []);
 
   useEffect(() => {
+    const [, projectId, canvasId] = startAt.current ?? [];
+    if (!projectId) return;
+    run(async () => {
+      try {
+        const opened = await request(`/${projectId}`);
+        showProject(opened);
+        const canvas = opened.canvases.find((item) => item.id === canvasId);
+        if (canvas) setActive(await readCanvas(`/${projectId}`, canvas));
+      } catch {
+        // The project or canvas is gone or in the trash: the list stays.
+      } finally {
+        setRestoring(false);
+      }
+    });
+  }, []);
+
+  useEffect(() => {
+    if (restoring) return;
+    const hash = project ? `#/${project.id}${active ? `/${active.id}` : ""}` : "";
+    // Replaced, not pushed: the browser's back button has nothing to undo inside the app.
+    if (window.location.hash !== hash) {
+      window.history.replaceState(window.history.state, "", `${window.location.pathname}${window.location.search}${hash}`);
+    }
+  }, [restoring, project?.id, active?.id]);
+
+  useEffect(() => {
     if (!dirty) return;
     function warn(event) {
       event.preventDefault();
@@ -278,16 +307,21 @@ function App() {
     });
   }
 
+  async function readCanvas(projectPath, canvas) {
+    const { data: document, etag } = await request(`${projectPath}/canvases/${canvas.id}`, "GET", undefined, { details: true });
+    const converted = document.type === "excalidraw" ? convertExcalidraw(document) : null;
+    const loaded = converted
+      ? { board: loadBoard(converted.board), skipped: converted.skipped, fit: true } : { board: loadBoard(document) };
+    return { ...canvas, ...loaded, etag };
+  }
+
   function openCanvas(canvas) {
     return run(async () => {
       if (active?.id === canvas.id) return;
       await saveBeforeLeaving();
-      const { data: document, etag } = await request(`${base}/canvases/${canvas.id}`, "GET", undefined, { details: true });
-      const converted = document.type === "excalidraw" ? convertExcalidraw(document) : null;
-      const loaded = converted
-        ? { board: loadBoard(converted.board), skipped: converted.skipped, fit: true } : { board: loadBoard(document) };
+      const opened = await readCanvas(base, canvas);
       setRenameValue(null);
-      setActive({ ...canvas, ...loaded, etag });
+      setActive(opened);
     });
   }
 
@@ -559,7 +593,7 @@ function App() {
               </div>
             )) : <p>휴지통이 비어 있습니다.</p>}
           </section>}
-          {loading ? <p role="status">불러오는 중…</p> : projects.length ? (
+          {loading || restoring ? <p role="status">불러오는 중…</p> : projects.length ? (
             <div className="project-list">
               {projects.map((item) => (
                 <button className="project-card" key={item.id} onClick={() => openProject(item.id)} disabled={busy}>
