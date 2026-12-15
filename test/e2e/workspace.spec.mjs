@@ -1251,6 +1251,47 @@ test("the panel header renames in place, and 높이 맞춤 fits a card to its co
   await expect.poll(async () => (await folder.boundingBox()).height).toBe(tall);
 });
 
+test("entering editing moves nothing on the card, even a wrapped title", async ({ page, request }, info) => {
+  const board = await canvasWith(request, "Still edit " + info.project.name, boardV2({
+    nodes: [
+      node("wrapped", "주인공이 산장에 도착한다", { body: "눈보라가 친다.\n문이 열려 있다.", type: "장면", props: [{ key: "장소", value: "산장" }] }),
+      node("pictured", "짧은 제목", { body: "본문 한 줄", image: "pic" }),
+    ],
+    start: "wrapped",
+    files: { pic: { mimeType: "image/png", dataURL: "data:image/png;base64," + (await noisePng).toString("base64") } },
+    layout: { wrapped: { x: 40, y: 40, height: 260 }, pictured: { x: 360, y: 40, height: 320 } },
+  }));
+  await page.setViewportSize({ width: 1400, height: 720 });
+  await open(page, board.project, board.canvas);
+  for (const id of ["wrapped", "pictured"]) {
+    const card = page.locator(`[data-item-id="${id}"]`);
+    const parts = () => card.evaluate((root) => Object.fromEntries([
+      ["title", ".scene-title, .node-inline-title"], ["chip", ".scene-chip"], ["type", ".type-chip"], ["props", ".prop-rows"],
+      ["divider", ".scene-divider"], ["image", ".scene-card-content > img"], ["body", ".scene-card-content > .canvas-markdown, .node-inline-body"],
+    ].map(([name, selector]) => {
+      const box = root.querySelector(selector)?.getBoundingClientRect();
+      // The body box may grow downward to give room to type; its top and every other part stay put.
+      return [name, box && [box.left, box.top, box.width, name === "body" ? 0 : box.height]];
+    })));
+    await card.click();
+    const before = await parts();
+    if (id === "wrapped") expect(before.title[3]).toBeGreaterThan(50);
+    await card.locator(".scene-title").dblclick();
+    const title = card.getByRole("textbox", { name: "노드 제목" });
+    await expect(title).toBeFocused();
+    const after = await parts();
+    for (const [name, box] of Object.entries(before)) {
+      if (!box) continue;
+      box.forEach((value, index) => expect(Math.abs(after[name][index] - value), `${id} ${name}`).toBeLessThan(0.6));
+    }
+    // A title stays one line: Enter adds no break.
+    await page.keyboard.press("End");
+    await page.keyboard.press("Enter");
+    await expect(title).not.toHaveValue(/\n/);
+    await page.keyboard.press("Escape");
+  }
+});
+
 test("selected nodes group into a container, drag in, reorder and drag out", async ({ page, request }, info) => {
   const board = await canvasWith(request, "Container drag " + info.project.name, boardV2({
     nodes: [node("a", "가"), node("b", "나"), node("c", "다"), node("d", "라")],

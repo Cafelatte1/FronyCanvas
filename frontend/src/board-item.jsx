@@ -69,6 +69,19 @@ function finishWith(finish) {
   };
 }
 
+// The title field grows with its text like the title it replaces, so a wrapped title keeps its lines (FCV-035).
+function useGrowingField(field, value) {
+  useLayoutEffect(() => {
+    // The 높이 맞춤 copy of the card reads, so it has no field.
+    const element = field?.current;
+    if (!element) return;
+    element.style.height = "0px";
+    // Whole lines, as the title draws them: scrollHeight rounds up and would add a pixel or two.
+    const line = parseFloat(getComputedStyle(element).lineHeight);
+    element.style.height = `${Math.max(1, Math.round(element.scrollHeight / line)) * line}px`;
+  }, [field, value]);
+}
+
 function useFirstEdit(editing) {
   const firstEdit = useRef(null);
   useLayoutEffect(() => {
@@ -96,12 +109,18 @@ function FlowHandles({ connectable, children }) {
 // `imageHeight` stands a block of that height in for the image, so 높이 맞춤 can measure without waiting for it to load.
 function CardContent({ node, role, src, imageStatus, editing, update, firstEdit, image, imageHeight }) {
   const { id } = node;
+  useGrowingField(firstEdit, editing && node.title);
   return (
     <>
       <div className="scene-card-head">
         {editing ? (
-          <input className="node-inline-title nodrag nopan" ref={firstEdit} aria-label="노드 제목"
-            value={node.title} maxLength={500} onChange={(event) => update(id, { title: event.target.value })} />
+          <textarea className="node-inline-title nodrag nopan" ref={firstEdit} aria-label="노드 제목" rows={1}
+            value={node.title} maxLength={500} placeholder="제목 없는 노드"
+            onChange={(event) => update(id, { title: event.target.value.replace(/\s*\n\s*/g, " ") })}
+            onKeyDown={(event) => {
+              // A title is one line: Enter adds no break (Cmd/Ctrl+Enter still ends editing).
+              if (event.key === "Enter" && !event.metaKey && !event.ctrlKey) event.preventDefault();
+            }} />
         ) : <strong className="scene-title">{node.title || "제목 없는 노드"}</strong>}
         {kindChips[role].map((chip) => <span key={chip} className={`scene-chip chip-${chip === "끝" ? "end" : "start"}`}>{chip}</span>)}
       </div>
