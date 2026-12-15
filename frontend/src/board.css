@@ -184,6 +184,10 @@
   flex: 0 1 auto; min-height: calc(var(--scene-body-size) * 1.55 * 2);
   font-size: var(--scene-body-size); line-height: 1.55;
 }
+/* 높이 맞춤 measures this hidden copy of the card at its natural height (FCV-032). */
+.scene-fit-measure { position: absolute; inset: 0 0 auto; height: auto; visibility: hidden; pointer-events: none; }
+.scene-fit-measure > .canvas-markdown { max-height: none; overflow: visible; }
+.scene-fit-image { flex: none; min-height: 40px; }
 .canvas-markdown :where(p, h1, h2, h3, h4, h5, h6, ul, ol, blockquote, pre) { margin: 0; }
 .canvas-markdown > :not(.markdown-blank-lines) + :not(.markdown-blank-lines) { margin-block-start: .45em; }
 .canvas-markdown :is(p, li) { white-space: pre-line; }
@@ -258,12 +262,21 @@
   flex: none; display: flex; align-items: flex-start; justify-content: space-between; gap: 8px;
   padding: 14px 14px 10px 16px; border-bottom: 1.5px dashed var(--line);
 }
-.selection-title { min-width: 0; display: grid; gap: 3px; }
+.selection-title { flex: 1; min-width: 0; display: grid; gap: 3px; }
 .selection-kind { font-size: 12px; font-weight: 700; font-variant: small-caps; letter-spacing: .1em; color: var(--accent); }
 .selection-title h2 {
   margin: 0; font-family: var(--font-hand); font-weight: 700; font-size: 24px; line-height: 1.1;
   overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
+/* The title renames in place (FCV-032): it reads as the heading until hovered or focused. */
+.workspace .selection-head .selection-title-input {
+  width: 100%; min-width: 0; margin: -2px 0 0 -5px; padding: 1px 4px;
+  font-family: var(--font-hand); font-weight: 700; font-size: 24px; line-height: 1.1; color: inherit;
+  background: transparent; border: 1.5px solid transparent; border-radius: 7px;
+}
+.workspace .selection-head .selection-title-input:hover { border-color: var(--line); }
+.workspace .selection-head .selection-title-input:focus { border-color: var(--accent); background: var(--card); outline: none; }
+.selection-title-input::placeholder { color: var(--muted); }
 .selection-head .quiet { flex: none; padding: 4px 8px; }
 .selection-body { flex: 1; min-height: 0; overflow: auto; padding: 10px 16px 18px; scrollbar-width: thin; }
 .selection-actions { display: grid; gap: 4px; justify-items: start; }

@@ -49,7 +49,7 @@ async function addNode(page, title, x) {
   await page.locator(".board-surface").click({ button: "right", position: { x, y: 140 } });
   await page.getByRole("menuitem", { name: "노드 만들기" }).click();
   await page.getByRole("textbox", { name: "노드 제목" }).fill(title);
-  await button(page, "편집 완료").click();
+  await page.keyboard.press("Escape");
 }
 
 // A v2 board fixture; elements without layout are placed when the board loads.
@@ -144,7 +144,7 @@ test("onboarding, branching preview, whole-project recovery and trash", async ({
   const firstScene = page.locator(".type-node").first();
   await firstScene.dblclick();
   await expect(firstScene.getByRole("textbox", { name: "노드 제목" })).toHaveValue("낯선 편지");
-  await button(firstScene, "편집 완료").click();
+  await page.keyboard.press("Escape");
   await tool(page, "스토리 재생").click();
   const preview = page.getByRole("dialog", { name: "이야기 미리보기" });
   await expect(preview.getByRole("heading", { name: "낯선 편지" })).toBeVisible();
@@ -320,7 +320,7 @@ test("scene text edits in place and its separate settings persist", async ({ pag
   const markdown = "## 개요\n\n**첫차**가 들어온다.\n*다음 줄*이다.\n\n- 마지막 항목";
   await scene.getByRole("textbox", { name: "노드 제목" }).fill("지하철역");
   await scene.getByRole("textbox", { name: "노드 설명 (Markdown)" }).fill(markdown);
-  await button(scene, "편집 완료").click();
+  await page.keyboard.press("Escape");
   await expect(scene.locator("svg.component-outline path")).toHaveAttribute("d", /C/);
   await expect(scene.locator(".scene-title")).toHaveCSS("font-family", /^Gaegu/);
   await expect(scene.locator(".canvas-markdown")).toHaveCSS("font-family", /^"?Gowun Dodum/);
@@ -402,7 +402,7 @@ test("standalone text and shape captions render Markdown outside editing", async
   await expect(editor).toHaveValue(markdown);
   await expect(rect.locator(".canvas-markdown")).toHaveCount(0);
   await editor.fill("**수정한 제목**\n다음 줄");
-  await button(rect, "편집 완료").click();
+  await page.keyboard.press("Escape");
   await expect(rect.locator(".canvas-markdown strong")).toHaveText("수정한 제목");
   await expect.poll(async () => {
     const saved = await (await request.get(path + "/" + canvas.id)).json();
@@ -460,7 +460,7 @@ test("Markdown pipe tables render with readable cells in a dark canvas", async (
 
   await item.dblclick();
   await expect(item.getByRole("textbox", { name: "캔버스 텍스트" })).toHaveValue(markdown);
-  await button(item, "편집 완료").click();
+  await page.keyboard.press("Escape");
   await expect(table.getByRole("row")).toHaveCount(3);
 });
 
@@ -1025,7 +1025,7 @@ for (const theme of ["light", "dark"]) {
         "flow end mark": text(".mark-end"),
         "sidebar footer action": text(".sidebar-file-actions .quiet"),
         "panel kind": text(".selection-kind"),
-        "panel title": text(".selection-title h2"),
+        "panel title": text(".selection-title-input"),
         "panel close": text(".selection-head .quiet"),
         "panel section label": text(".selection-body .inspector-section h3"),
         "panel field label": text(".selection-body .board-field span"),
@@ -1244,6 +1244,52 @@ test("a container comes from the canvas menu and shows its empty state", async (
   await page.reload();
   await open(page, board.project, board.canvas);
   await expect(page.locator(".type-container .container-title")).toHaveText("새 컨테이너");
+});
+
+test("the panel header renames in place, and 높이 맞춤 fits a card to its content, inside a container too", async ({ page, request }, info) => {
+  const long = Array.from({ length: 14 }, (_, index) => `${index + 1}번째 줄`).join("\n");
+  const board = await canvasWith(request, "Fit height " + info.project.name, boardV2({
+    nodes: [node("free", "홀로", { body: long }), node("kept", "담긴", { body: "짧은 설명" })],
+    containers: [container("box", "상자", ["kept"])],
+    layout: { free: { x: 40, y: 40 }, box: { x: 400, y: 40 }, kept: { height: 300 } },
+  }));
+  await open(page, board.project, board.canvas);
+  const panel = panelOf(page);
+
+  // The header's title is the one 제목 field, and it renames the element in place.
+  await page.locator('[data-item-id="box"] .container-title').click();
+  await expect(panel.locator(".selection-kind")).toHaveText("컨테이너");
+  await expect(panel.getByLabel("제목")).toHaveCount(1);
+  await panel.getByLabel("제목").fill("새 상자");
+  await page.keyboard.press("Enter");
+  await expect(panel.getByLabel("제목")).not.toBeFocused();
+  await expect(page.locator('[data-item-id="box"] .container-title')).toHaveText("새 상자");
+  await expect.poll(async () => (await board.stored()).containers[0].title).toBe("새 상자");
+
+  // A long body overflows the default card until 높이 맞춤, which took the old check button's place.
+  const free = page.locator('[data-item-id="free"]');
+  const overflow = () => free.locator(".canvas-markdown").evaluate((body) => body.scrollHeight - body.clientHeight);
+  expect(await overflow()).toBeGreaterThan(20);
+  await free.dblclick();
+  await expect(button(free, "편집 완료")).toHaveCount(0);
+  await button(free, "높이 맞춤").click();
+  // A click on the empty canvas leaves editing.
+  await page.locator(".board-surface").click({ position: { x: 340, y: 600 } });
+  await expect(free.getByRole("textbox")).toHaveCount(0);
+  expect(await overflow()).toBeLessThanOrEqual(1);
+  await expect.poll(async () => (await board.stored()).layout.free.height).toBeGreaterThan(165);
+
+  // A short body in a container shrinks its card, the container follows, and one undo brings both back.
+  const kept = page.locator('[data-item-id="kept"]');
+  const folder = page.locator('[data-item-id="box"]');
+  const tall = (await folder.boundingBox()).height;
+  await kept.dblclick();
+  await button(kept, "높이 맞춤").click();
+  await page.keyboard.press("Escape");
+  await expect.poll(async () => (await folder.boundingBox()).height).toBeLessThan(tall - 100);
+  await expect.poll(async () => (await board.stored()).layout.kept.height).toBeLessThan(200);
+  await tool(page, "실행 취소").click();
+  await expect.poll(async () => (await folder.boundingBox()).height).toBe(tall);
 });
 
 test("selected nodes group into a container, drag in, reorder and drag out", async ({ page, request }, info) => {
@@ -1691,7 +1737,7 @@ test("흐름 lists a container with its children in order; a row selects and cen
   await expect(page.locator('[data-item-id="far"].is-selected')).toHaveCount(1);
   const panel = panelOf(page);
   await expect(panel.locator(".selection-kind")).toHaveText("노드");
-  await expect(panel.getByRole("heading", { name: "멀리" })).toBeVisible();
+  await expect(panel.getByLabel("제목")).toHaveValue("멀리");
   await expect.poll(async () => {
     const card = await page.locator('[data-item-id="far"]').boundingBox();
     const area = await page.locator(".board-surface").boundingBox();
