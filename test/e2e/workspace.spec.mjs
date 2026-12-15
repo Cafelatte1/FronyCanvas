@@ -424,6 +424,30 @@ test("Markdown pipe tables render with readable cells in a dark canvas", async (
   await expect(table.getByRole("row")).toHaveCount(3);
 });
 
+test("Markdown tables break lines at <br>, even in a row an AI chat copied with a blank line inside", async ({ page, request }, info) => {
+  const markdown = [
+    "| 단위 (영문) | 개념 정의 |",
+    "| --- | --- |",
+    "| **프레임**<br>", "", "<br>(Frame) | 최소 정지 화상 1장 |",
+    "| **샷 / 컷**<br>", "", "<br>(Shot / Cut) | 연속 화면<br/>한 번에 찍은 |",
+    "", "줄<br>바꿈과 <b>다른 태그</b>",
+  ].join("\n");
+  const board = await canvasWith(request, "Table breaks " + info.project.name, boardV2({
+    nodes: [node("units", "단위", { body: markdown })],
+    layout: { units: { x: 75, y: 100, width: 360, height: 300 } },
+  }));
+  await open(page, board.project, board.canvas);
+  const item = page.locator('[data-item-id="units"]');
+  const table = item.getByRole("table");
+  await expect(table.getByRole("row")).toHaveCount(3);
+  await expect(table.getByRole("cell").first()).toHaveText("프레임(Frame)");
+  await expect(table.locator("td br")).toHaveCount(3);
+  await expect(table.getByRole("cell", { name: /연속 화면/ })).not.toContainText("<br");
+  const paragraph = item.locator(".canvas-markdown > p");
+  await expect(paragraph.locator("br")).toHaveCount(1);
+  await expect(paragraph).toContainText("<b>다른 태그</b>");
+});
+
 test("canvas Markdown lists keep markers beside their text and inside the component", async ({ page, request }, info) => {
   const name = "Markdown lists " + info.project.name;
   const project = await (await request.post("/api/projects", { data: { name } })).json();
