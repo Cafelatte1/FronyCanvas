@@ -833,9 +833,8 @@ test("node cards come from the canvas menu, the empty-canvas button and image dr
   expect(board.files).toEqual({});
   expect(board.nodes.filter((item) => item.image).map((item) => item.image)).toEqual([pngId, pngId]);
   expect((await filesOf(project.id)).toSorted()).toEqual([`${pngId}.json`, `${pngId}.thumb.webp`, `${pngId}.webp`]);
+  // A reload reopens the canvas by itself.
   await page.reload();
-  await button(page, name).click();
-  await button(page, canvas.name).click();
   await expect(page.locator(".scene-card img")).toHaveCount(2);
   for (const image of await page.locator(".scene-card img").all()) {
     await expect(image).toHaveAttribute("src", `/api/projects/${project.id}/files/${pngId}/thumb`);
@@ -1223,6 +1222,37 @@ const shownOrder = (page, id) => page.locator(`.react-flow__node[data-id="${id}"
     return a.left >= b.left && a.right <= b.right && a.top >= b.top && a.bottom <= b.bottom;
   });
   return nodes.sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top).map((card) => card.dataset.id);
+});
+
+test("a reload reopens the project and canvas that were open, and falls back when they are gone", async ({ page, request }, info) => {
+  const name = "Reload " + info.project.name;
+  const project = await (await request.post("/api/projects", { data: { name } })).json();
+  const path = `/api/projects/${project.id}/canvases`;
+  const board = boardV2({ nodes: [node("a", "가")], layout: { a: { x: 40, y: 40 } } });
+  const canvas = await (await request.post(path, { data: { name: "남는 캔버스", board } })).json();
+  const reopen = async (url) => {
+    await page.goto("about:blank");
+    await page.goto(url);
+  };
+  await open(page, name, canvas.name);
+  await expect(page).toHaveURL(new RegExp(`/#/${project.id}/${canvas.id}$`));
+  await page.reload();
+  await expect(canvasButton(page, canvas.name)).toHaveAttribute("aria-current", "page");
+  await expect(page.locator('[data-item-id="a"]')).toBeVisible();
+
+  await button(page, "프로젝트 설명").click();
+  await expect(page).toHaveURL(new RegExp(`/#/${project.id}$`));
+  await page.reload();
+  await expect(button(page, "프로젝트 설명")).toHaveAttribute("aria-current", "page");
+
+  // A canvas in the trash leaves its project open; a project that does not exist leaves the list.
+  await request.put(`${path}/${canvas.id}/archive`, { data: { archived: true } });
+  await reopen(`/#/${project.id}/${canvas.id}`);
+  await expect(button(page, "프로젝트 설명")).toHaveAttribute("aria-current", "page");
+  await expect(page).toHaveURL(new RegExp(`/#/${project.id}$`));
+  await reopen("/#/00000000-0000-0000-0000-000000000000/missing");
+  await expect(page.locator(".project-card").filter({ hasText: name })).toBeVisible();
+  await expect(page).toHaveURL(/:\d+\/$/);
 });
 
 test("a container comes from the canvas menu and shows its empty state", async ({ page, request }, info) => {
