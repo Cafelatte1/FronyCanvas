@@ -322,8 +322,11 @@ test("scene text edits in place and its separate settings persist", async ({ pag
   await scene.getByRole("textbox", { name: "노드 설명 (Markdown)" }).fill(markdown);
   await page.keyboard.press("Escape");
   await expect(scene.locator("svg.component-outline path")).toHaveAttribute("d", /C/);
-  await expect(scene.locator(".scene-title")).toHaveCSS("font-family", /^Gaegu/);
-  await expect(scene.locator(".canvas-markdown")).toHaveCSS("font-family", /^"?Gowun Dodum/);
+  // Card text is in the Excalidraw sketch font; the app around it keeps Gaegu and Gowun Dodum (FCV-034).
+  await expect(scene.locator(".scene-title")).toHaveCSS("font-family", /^"?FronyCanvasSketch/);
+  await expect(scene.locator(".canvas-markdown")).toHaveCSS("font-family", /^"?FronyCanvasSketch/);
+  await expect(page.locator(".brand-name")).toHaveCSS("font-family", /^Gaegu/);
+  await expect(page.locator(".selection-title-input")).toHaveCSS("font-family", /^Gaegu/);
   const body = scene.locator(".canvas-markdown");
   await expect(body.getByRole("heading", { name: "개요" })).toBeVisible();
   await expect(body.getByRole("listitem")).toHaveText("마지막 항목");
@@ -1038,9 +1041,10 @@ for (const theme of ["light", "dark"]) {
       await document.fonts.ready;
       const loaded = (family) => [...document.fonts].some((face) =>
         face.family.replace(/"/g, "") === family && face.status === "loaded");
-      return loaded("Gaegu") && loaded("Gowun Dodum") &&
-        document.fonts.check('700 25px Gaegu', "눈보라 속 조난") &&
-        document.fonts.check('400 14px "Gowun Dodum"', "길을 잃은 주인공이 헤맨다");
+      return loaded("Gaegu") && loaded("Gowun Dodum") && loaded("FronyCanvasSketch") &&
+        document.fonts.check('400 25px FronyCanvasSketch', "눈보라 속 조난") &&
+        document.fonts.check('400 14px FronyCanvasSketch', "길을 잃은 주인공이 헤맨다") &&
+        document.fonts.check('400 14px "Gowun Dodum"', "선택 정보");
     })).toBe(true);
 
     // The image view (FCV-024): step links, buttons, metadata labels and values, and the tile tags.
