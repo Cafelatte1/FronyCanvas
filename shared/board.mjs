@@ -93,11 +93,52 @@ export function emptyBoard() {
   };
 }
 
-// The one gate for saves, imports, restores and pastes: accepts v1 or v2 and returns validated v2.
+// The one gate for saves, imports, restores and pastes: accepts v1 or v2 and returns validated v2
+// whose `decorations` is empty (FCV-033).
 export function validateBoard(board) {
-  return record(board) && board.version === 1
+  const v2 = record(board) && board.version === 1
     ? validateBoardV2(migrateBoard(validateBoardV1(board)))
     : validateBoardV2(board);
+  return v2.decorations.length ? validateBoardV2(decorationsAsNodes(v2)) : v2;
+}
+
+// Legacy decorations (v1 text, shapes and images) become plain nodes at the same place and width, at the
+// default node height so a short caption's text shows, and annotation links between them undirected edges,
+// so playback choices stay as they were; pen strokes have no node form and are dropped. Ids are kept, so a
+// stored board converts the same way on every read.
+function decorationsAsNodes(board) {
+  const nodes = [...board.nodes];
+  const edges = [...board.edges];
+  const layout = { ...board.layout };
+  const endpoints = new Set(board.nodes.map((node) => node.id));
+  for (const item of board.decorations) {
+    if (item.kind === "link" || item.type === "stroke") continue;
+    nodes.push({
+      id: item.id,
+      title: item.title ?? "",
+      body: item.text ?? item.markdown ?? "",
+      ...(item.fileId !== undefined && { image: item.fileId }),
+      props: item.name ? [{ key: "이름", value: item.name }] : [],
+    });
+    layout[item.id] = { x: item.x, y: item.y, width: item.width };
+    endpoints.add(item.id);
+  }
+  for (const link of board.decorations) {
+    if (link.kind !== "link" || !endpoints.has(link.from) || !endpoints.has(link.to) || link.from === link.to) continue;
+    edges.push({
+      id: link.id,
+      from: link.from,
+      to: link.to,
+      title: link.label ?? "",
+      directed: false,
+      props: [
+        ...(link.note !== undefined ? [{ key: "메모", value: link.note }] : []),
+        ...(link.name !== undefined ? [{ key: "이름", value: link.name }] : []),
+      ],
+    });
+    if (link.color !== undefined) layout[link.id] = { color: link.color };
+  }
+  return { ...board, nodes, edges, layout, decorations: [] };
 }
 
 // Validates a v1 board and returns it as v1; only migration reads v1 any more.

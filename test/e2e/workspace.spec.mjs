@@ -266,7 +266,8 @@ test("a theme and canvas file saved under the MyCanvas name still load", async (
     name: "옛 캔버스.mycanvas.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(board)),
   });
   await expect(canvasButton(page, "옛 캔버스")).toBeVisible();
-  await expect(page.locator(".type-text").getByText("옛 메모")).toBeVisible();
+  // Its text item opens as a node (FCV-033).
+  await expect(page.locator('.type-node[data-item-id="note"]').getByText("옛 메모")).toBeVisible();
   const exported = page.waitForEvent("download");
   await tool(page, "내보내기").click();
   await button(page, "FronyCanvas 파일").click();
@@ -274,27 +275,26 @@ test("a theme and canvas file saved under the MyCanvas name still load", async (
   // Browsers normalize suggested names differently (NFD on macOS WebKit, "_" for spaces on Linux WebKit).
   expect(file.suggestedFilename()).toMatch(/\.fronycanvas\.json$/);
   expect(JSON.parse(await readFile(await file.path(), "utf8"))).toMatchObject({
-    type: "fronycanvas-board", version: 2, decorations: [{ id: "note", type: "text", text: "옛 메모" }],
+    type: "fronycanvas-board", version: 2, nodes: [{ id: "note", body: "옛 메모" }], decorations: [],
   });
 });
 
 test("dark outlines are readable, rounded, and exported in the artwork ink", async ({ page, request }, testInfo) => {
   const name = `Rounded test ${testInfo.project.name}`;
   const created = await (await request.post("/api/projects", { data: { name } })).json();
-  const preview = {
-    type: "fronycanvas-board", version: 1, files: {}, links: [], startSceneId: null,
-    viewport: { x: 0, y: 0, zoom: 1 },
-    items: [{ id: "rect", type: "rect", x: 120, y: 130, width: 420, height: 220, stroke: "#101010", roughness: 0 }],
-  };
+  const preview = boardV2({
+    nodes: [node("card", "")],
+    layout: { card: { x: 120, y: 130, width: 420, height: 220, stroke: "#101010", roughness: 0 } },
+  });
   await request.post(`/api/projects/${created.id}/canvases`, { data: { name: "Rounded shape", board: preview } });
   await open(page, name, "Rounded shape");
   await button(page, "설정 열기").click();
   const settings = page.getByRole("dialog", { name: "설정" });
   await settings.getByRole("radio", { name: "다크 모드" }).check();
   await button(settings, "설정 닫기").click();
-  const path = page.locator(".type-rect svg path").first();
+  const path = page.locator('[data-item-id="card"] svg.component-outline path').first();
   await expect(path).toHaveAttribute("stroke", "#EDE4D3");
-  await expect(path).toHaveAttribute("d", /^M33 1.*C/);
+  await expect(path).toHaveAttribute("d", /^M17 1.*C/);
   const exported = page.waitForEvent("download");
   await tool(page, "내보내기").click();
   await button(page, "SVG 이미지").click();
@@ -368,48 +368,6 @@ test("scene text edits in place and its separate settings persist", async ({ pag
   await expect(scene.locator(".scene-card")).toHaveCSS("text-align", "right");
 });
 
-test("standalone text and shape captions render Markdown outside editing", async ({ page, request }, info) => {
-  const name = "Component Markdown " + info.project.name;
-  const project = await (await request.post("/api/projects", { data: { name } })).json();
-  const markdown = "## 제목\n\n**첫 줄**\n*둘째 줄*\n\n- 목록";
-  const types = ["text", "rect", "ellipse", "diamond"];
-  const board = {
-    type: "fronycanvas-board", version: 1, files: {}, links: [], startSceneId: null,
-    viewport: { x: 0, y: 0, zoom: 1 },
-    items: types.map((type, index) => ({
-      id: type, type, x: 60 + index % 2 * 300, y: 95 + Math.floor(index / 2) * 200,
-      width: 220, height: 155, text: markdown, textAlign: type === "text" ? "right" : "center",
-    })),
-  };
-  const path = "/api/projects/" + project.id + "/canvases";
-  const canvas = await (await request.post(path, { data: { name: "Markdown", board } })).json();
-  await open(page, name, canvas.name);
-
-  for (const type of types) {
-    const item = page.locator(".type-" + type);
-    const body = item.locator(".canvas-markdown");
-    await expect(body.getByRole("heading", { name: "제목" })).toBeVisible();
-    await expect(body.getByRole("listitem")).toHaveText("목록");
-    await expect(body).toHaveCSS("text-align", type === "text" ? "right" : "center");
-    const firstLine = await body.locator("strong").boundingBox();
-    const secondLine = await body.locator("em").boundingBox();
-    expect(secondLine.y).toBeGreaterThan(firstLine.y);
-  }
-
-  const rect = page.locator(".type-rect");
-  await rect.dblclick();
-  const editor = rect.getByRole("textbox", { name: "캔버스 텍스트" });
-  await expect(editor).toHaveValue(markdown);
-  await expect(rect.locator(".canvas-markdown")).toHaveCount(0);
-  await editor.fill("**수정한 제목**\n다음 줄");
-  await page.keyboard.press("Escape");
-  await expect(rect.locator(".canvas-markdown strong")).toHaveText("수정한 제목");
-  await expect.poll(async () => {
-    const saved = await (await request.get(path + "/" + canvas.id)).json();
-    return saved.decorations.find(({ id }) => id === "rect").text;
-  }).toBe("**수정한 제목**\n다음 줄");
-});
-
 test("Markdown pipe tables render with readable cells in a dark canvas", async ({ page, request }, info) => {
   const name = "Markdown tables " + info.project.name;
   const project = await (await request.post("/api/projects", { data: { name } })).json();
@@ -420,16 +378,15 @@ test("Markdown pipe tables render with readable cells in a dark canvas", async (
     "| **탑뷰** | Top-down view | 90도 위에서 테이블의 소품과 인물의 위치를 보여준다. |",
     "| 쿼터뷰 | Isometric | 약 30~45도 위에서 아래로 내려다본다. |",
   ].join("\n");
-  const board = {
-    type: "fronycanvas-board", version: 1, files: {}, links: [], startSceneId: null,
-    viewport: { x: 0, y: 0, zoom: 1 },
-    items: [{ id: "angles", type: "rect", x: 75, y: 100, width: 310, height: 115, text: markdown }],
-  };
+  const board = boardV2({
+    nodes: [node("angles", "각도", { body: markdown })],
+    layout: { angles: { x: 75, y: 100, width: 310, height: 220 } },
+  });
   await request.post("/api/projects/" + project.id + "/canvases", { data: { name: "Markdown", board } });
   await page.emulateMedia({ colorScheme: "dark" });
   await open(page, name, "Markdown");
 
-  const item = page.locator(".type-rect");
+  const item = page.locator('[data-item-id="angles"]');
   const table = item.getByRole("table");
   await expect(table.getByRole("columnheader")).toHaveText(["용어", "영문 키워드", "화면 특징"]);
   await expect(table.getByRole("row")).toHaveCount(3);
@@ -459,7 +416,7 @@ test("Markdown pipe tables render with readable cells in a dark canvas", async (
   await expect.poll(position).not.toBe(original);
 
   await item.dblclick();
-  await expect(item.getByRole("textbox", { name: "캔버스 텍스트" })).toHaveValue(markdown);
+  await expect(item.getByRole("textbox", { name: "노드 설명 (Markdown)" })).toHaveValue(markdown);
   await page.keyboard.press("Escape");
   await expect(table.getByRole("row")).toHaveCount(3);
 });
@@ -469,15 +426,15 @@ test("canvas Markdown lists keep markers beside their text and inside the compon
   const project = await (await request.post("/api/projects", { data: { name } })).json();
   const loose = ["### Assets", "- 연출/배경: 산장을 발견", "", "- 인물: 주인공", "", "- **바람**", "  *거친* 숨소리"].join("\n");
   const numbered = ["1. 하나", "2. 둘", "   - 안쪽", "3. 셋", "4. 넷", "5. 다섯", "6. 여섯", "7. 일곱", "8. 여덟", "9. 아홉", "10. 열"].join("\n");
-  const board = {
-    type: "fronycanvas-board", version: 1, files: {}, links: [], startSceneId: "scene",
-    viewport: { x: 0, y: 0, zoom: 1 },
-    items: [
-      { id: "scene", type: "scene", x: 40, y: 30, width: 320, height: 300, title: "장면", markdown: loose },
-      { id: "hand", type: "text", x: 400, y: 30, width: 220, height: 330, text: numbered },
-      { id: "mono", type: "text", x: 660, y: 30, width: 220, height: 330, text: numbered, fontFamily: "mono" },
-    ],
-  };
+  const board = boardV2({
+    start: "scene",
+    nodes: [node("scene", "장면", { body: loose }), node("hand", "손글씨", { body: numbered }), node("mono", "고정폭", { body: numbered })],
+    layout: {
+      scene: { x: 40, y: 30, width: 320, height: 300 },
+      hand: { x: 400, y: 30, width: 220, height: 400 },
+      mono: { x: 660, y: 30, width: 220, height: 400, fontFamily: "mono" },
+    },
+  });
   await request.post(`/api/projects/${project.id}/canvases`, { data: { name: "Lists", board } });
   await open(page, name, "Lists");
 
@@ -485,8 +442,8 @@ test("canvas Markdown lists keep markers beside their text and inside the compon
     [...content.querySelectorAll(":scope > ul > li")].map((li) => {
       return Math.round(li.getBoundingClientRect().height / parseFloat(getComputedStyle(li).lineHeight));
     }));
-  expect(await lines(page.locator(".type-node"))).toEqual([1, 1, 2]);
-  const gaps = await page.locator(".type-node .canvas-markdown li").evaluateAll((items) =>
+  expect(await lines(page.locator('[data-item-id="scene"]'))).toEqual([1, 1, 2]);
+  const gaps = await page.locator('[data-item-id="scene"] .canvas-markdown li').evaluateAll((items) =>
     items.slice(1).map((li, index) => li.getBoundingClientRect().top - items[index].getBoundingClientRect().bottom));
   for (const gap of gaps) expect(gap).toBeGreaterThan(4);
 
@@ -519,16 +476,13 @@ test("canvas Markdown keeps consecutive blank lines around rendered blocks", asy
   const board = {
     type: "fronycanvas-board", version: 1, files: {}, links: [], startSceneId: "scene",
     viewport: { x: 0, y: 0, zoom: 1 },
-    items: [
-      { id: "scene", type: "scene", x: 60, y: 50, width: 235, height: 420, title: "장면", markdown },
-      { id: "caption", type: "rect", x: 340, y: 50, width: 235, height: 420, text: markdown },
-    ],
+    items: [{ id: "scene", type: "scene", x: 60, y: 50, width: 235, height: 420, title: "장면", markdown }],
   };
   await request.post("/api/projects/" + project.id + "/canvases", { data: { name: "Blank lines", board } });
   await open(page, name, "Blank lines");
 
-  for (const type of ["node", "rect"]) {
-    const body = page.locator(".type-" + type + " .canvas-markdown");
+  {
+    const body = page.locator(".type-node .canvas-markdown");
     await expect(body.getByRole("table")).toBeVisible();
     const gaps = await body.evaluate((container) => {
       const paragraphs = [...container.querySelectorAll(":scope > p")].map((p) => p.getBoundingClientRect());
@@ -557,7 +511,8 @@ test("resize works near corners and along edges", async ({ page, request }, info
   };
   const canvas = await (await request.post(path, { data: { name: "Resize", board } })).json();
   await open(page, name, canvas.name);
-  const item = page.locator(".type-rect");
+  // The v1 rectangle opens as a node (FCV-033).
+  const item = page.locator('[data-item-id="rectangle"]');
   await item.click();
   const bounds = await item.boundingBox();
   const drag = async (x, y, dx, dy, control) => {
@@ -575,7 +530,7 @@ test("resize works near corners and along edges", async ({ page, request }, info
   await drag(resized.x + 40, resized.y + resized.height + 5, 0, 33, "board-resize-edge");
   await expect.poll(async () => {
     const saved = await (await request.get(path + "/" + canvas.id)).json();
-    return saved.decorations[0].height;
+    return saved.layout.rectangle.height;
   }).toBeGreaterThan(resized.height + 25);
 });
 

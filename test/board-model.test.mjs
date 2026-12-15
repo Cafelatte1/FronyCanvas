@@ -9,10 +9,9 @@ const node = (id, fields = {}) => ({ id, title: id, body: "", props: [], ...fiel
 test("elements without a position are placed in rows right of the existing content", () => {
   const board = {
     ...emptyBoard(),
-    nodes: [node("a"), node("b"), node("c"), node("d")],
+    nodes: [node("a"), node("b"), node("c"), node("d"), node("note")],
     containers: [{ id: "box", title: "", nodes: ["d"], props: [] }],
-    decorations: [{ id: "note", type: "text", x: 600, y: -20, width: 100, height: 30 }],
-    layout: { a: { x: 0, y: 50, width: 244, height: 100 }, c: { height: 90 } },
+    layout: { a: { x: 0, y: 50, width: 244, height: 100 }, c: { height: 90 }, note: { x: 600, y: -20, width: 100, height: 30 } },
   };
   const placed = placeMissing(board);
   assert.deepEqual(validateBoardV2(placed), placed);
@@ -70,6 +69,8 @@ test("loadBoard turns v1, v2 and Excalidraw documents into placed v2 boards", ()
     type: "excalidraw", version: 2, files: {},
     elements: [{ id: "r", type: "rectangle", x: 0, y: 0, width: 10, height: 10 }],
   });
-  assert.equal(drawing.decorations[0].type, "rect");
+  // Its rectangle arrives as a node at the same place (FCV-033).
+  assert.deepEqual(drawing.decorations, []);
+  assert.deepEqual(drawing.layout[drawing.nodes[0].id], { x: 0, y: 0, width: 10 });
   assert.throws(() => loadBoard({ type: "nope" }));
 });

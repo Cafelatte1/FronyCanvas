@@ -12,12 +12,15 @@ test("copied selections use the FronyCanvas prefix and MyCanvas copies still pas
     items: [
       { id: "a", type: "scene", x: 0, y: 0, width: 244, height: 165, title: "가" },
       { id: "b", type: "scene", x: 300, y: 0, width: 244, height: 165, title: "나" },
+      { id: "memo", type: "text", x: 0, y: 200, width: 200, height: 40, text: "메모" },
     ],
     links: [{ id: "ab", from: "a", to: "b", kind: "story", label: "간다" }],
   }));
   assert.equal(legacy?.type, "fronycanvas-board");
   assert.equal(legacy.version, 2);
-  assert.deepEqual(legacy.nodes.map((node) => node.title), ["가", "나"]);
+  // Its text decoration arrives as a node (FCV-033).
+  assert.deepEqual(legacy.nodes.map((node) => [node.title, node.body]), [["가", ""], ["나", ""], ["", "메모"]]);
+  assert.deepEqual(legacy.decorations, []);
   assert.deepEqual(legacy.edges.map((edge) => edge.title), ["간다"]);
   assert.equal(readClipboardText("plain text"), null);
 });
@@ -32,10 +35,6 @@ const source = {
     { id: "ab", from: "a", to: "box", title: "들어간다", props: [] },
     { id: "cd", from: "c", to: "d", title: "", props: [] },
   ],
-  decorations: [
-    { id: "note", type: "text", x: 500, y: 0, width: 100, height: 40, text: "메모" },
-    { kind: "link", id: "pin", from: "note", to: "a" },
-  ],
   start: "a",
   ends: ["c"],
   layout: { a: { x: 0, y: 0, width: 244, height: 165 }, box: { x: 300, y: 10 }, d: { x: 900, y: 0 }, ab: { color: "#123456" } },
@@ -43,12 +42,12 @@ const source = {
 };
 
 test("a copied fragment carries selected containers with their children, the edges among them and used files", () => {
-  const fragment = selectedComponents(source, ["a", "box", "note"]);
+  const fragment = selectedComponents(source, ["a", "box"]);
   assert.equal(fragment.version, 2);
   assert.deepEqual(fragment.nodes.map((item) => item.id), ["a", "b", "c"]);
   assert.deepEqual(fragment.containers.map((item) => item.id), ["box"]);
   assert.deepEqual(fragment.edges.map((item) => item.id), ["ab"]);
-  assert.deepEqual(fragment.decorations.map((item) => item.id), ["note", "pin"]);
+  assert.deepEqual(fragment.decorations, []);
   assert.deepEqual(Object.keys(fragment.files), ["pic"]);
   assert.equal(fragment.start, "a");
   assert.deepEqual(fragment.ends, ["c"]);
@@ -84,14 +83,12 @@ test("a fragment that refers to stored images keeps its refs when pasted or dupl
   const stored = "c".repeat(64);
   const board = {
     ...emptyBoard(),
-    nodes: [node("a", { image: stored })],
-    decorations: [{ id: "pic", type: "image", x: 0, y: 0, width: 10, height: 10, fileId: stored }],
-    layout: { a: { x: 0, y: 0 } },
+    nodes: [node("a", { image: stored }), node("b", { image: stored })],
+    layout: { a: { x: 0, y: 0 }, b: { x: 300, y: 0 } },
   };
-  const fragment = selectedComponents(board, ["a", "pic"]);
+  const fragment = selectedComponents(board, ["a", "b"]);
   assert.deepEqual(fragment.files, {});
   const { board: next } = insertComponents(board, fragment, { x: 25, y: 25 });
-  assert.deepEqual(next.nodes.map((item) => item.image), [stored, stored]);
-  assert.deepEqual(next.decorations.map((item) => item.fileId), [stored, stored]);
+  assert.deepEqual(next.nodes.map((item) => item.image), [stored, stored, stored, stored]);
   assert.deepEqual(next.files, {});
 });

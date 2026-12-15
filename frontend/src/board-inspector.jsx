@@ -5,8 +5,6 @@ import { imageSrc } from "./image-files.js";
 import { colorsFor } from "./palette.js";
 import { MarkdownText } from "./markdown.jsx";
 
-const decorationLabels = { text: "텍스트", rect: "사각형", ellipse: "원", diamond: "마름모", image: "이미지", stroke: "선" };
-
 function colorValue(value, fallback) {
   return /^#[0-9a-f]{6}$/i.test(value || "") ? value : fallback;
 }
@@ -95,53 +93,45 @@ function ColorField({ label, value, fallback, onChange }) {
   );
 }
 
-// Text and outline controls shared by nodes and legacy decorations.
-function StyleFields({ look, update, ink, fill, defaultFontSize, defaultAlignment, hasText, hasBorder }) {
+// A node card's text and outline controls.
+function StyleFields({ look, update, ink, fill, defaultFontSize, defaultAlignment }) {
   return (
     <>
-      {hasText && (
-        <>
-          <label className="board-field">
-            <span>서체</span>
-            <select value={look.fontFamily || "handwritten"} onChange={(event) => update({ fontFamily: event.target.value })}>
-              <option value="handwritten">손글씨</option>
-              <option value="sans">산세리프</option>
-              <option value="mono">고정폭</option>
-            </select>
-          </label>
-          <label className="board-field">
-            <span>글자 크기</span>
-            <input type="number" min="8" max="120" value={look.fontSize ?? defaultFontSize}
-              onChange={(event) => {
-                const value = Number(event.target.value);
-                if (Number.isFinite(value) && value >= 8 && value <= 120) update({ fontSize: value });
-              }} />
-          </label>
-          <ColorField label="글자 색상" value={look.color} fallback={ink} onChange={(color) => update({ color })} />
-          <label className="board-field">
-            <span>텍스트 정렬</span>
-            <select value={look.textAlign || defaultAlignment} onChange={(event) => update({ textAlign: event.target.value })}>
-              <option value="left">왼쪽</option>
-              <option value="center">가운데</option>
-              <option value="right">오른쪽</option>
-            </select>
-          </label>
-        </>
-      )}
-      {hasBorder && (
-        <>
-          <ColorField label="선 색상" value={look.stroke} fallback={ink} onChange={(stroke) => update({ stroke })} />
-          <label className="board-field">
-            <span>선 두께</span>
-            <input type="number" min="0.5" max="24" step="0.5" value={look.strokeWidth ?? 2}
-              onChange={(event) => {
-                const value = Number(event.target.value);
-                if (value >= 0.5 && value <= 24) update({ strokeWidth: value });
-              }} />
-          </label>
-        </>
-      )}
-      {fill && <ColorField label="채우기 색상" value={look.fill} fallback={fill} onChange={(value) => update({ fill: value })} />}
+      <label className="board-field">
+        <span>서체</span>
+        <select value={look.fontFamily || "handwritten"} onChange={(event) => update({ fontFamily: event.target.value })}>
+          <option value="handwritten">손글씨</option>
+          <option value="sans">산세리프</option>
+          <option value="mono">고정폭</option>
+        </select>
+      </label>
+      <label className="board-field">
+        <span>글자 크기</span>
+        <input type="number" min="8" max="120" value={look.fontSize ?? defaultFontSize}
+          onChange={(event) => {
+            const value = Number(event.target.value);
+            if (Number.isFinite(value) && value >= 8 && value <= 120) update({ fontSize: value });
+          }} />
+      </label>
+      <ColorField label="글자 색상" value={look.color} fallback={ink} onChange={(color) => update({ color })} />
+      <label className="board-field">
+        <span>텍스트 정렬</span>
+        <select value={look.textAlign || defaultAlignment} onChange={(event) => update({ textAlign: event.target.value })}>
+          <option value="left">왼쪽</option>
+          <option value="center">가운데</option>
+          <option value="right">오른쪽</option>
+        </select>
+      </label>
+      <ColorField label="선 색상" value={look.stroke} fallback={ink} onChange={(stroke) => update({ stroke })} />
+      <label className="board-field">
+        <span>선 두께</span>
+        <input type="number" min="0.5" max="24" step="0.5" value={look.strokeWidth ?? 2}
+          onChange={(event) => {
+            const value = Number(event.target.value);
+            if (value >= 0.5 && value <= 24) update({ strokeWidth: value });
+          }} />
+      </label>
+      <ColorField label="채우기 색상" value={look.fill} fallback={fill} onChange={(value) => update({ fill: value })} />
     </>
   );
 }
@@ -149,8 +139,7 @@ function StyleFields({ look, update, ink, fill, defaultFontSize, defaultAlignmen
 function elementName(board, id) {
   const element = board.nodes.find((node) => node.id === id) ?? board.containers.find((container) => container.id === id);
   if (element) return element.title || (element.nodes ? "제목 없는 컨테이너" : "제목 없는 노드");
-  const item = board.decorations.find((decoration) => decoration.id === id);
-  return item?.text || item?.name || decorationLabels[item?.type] || "요소";
+  return "요소";
 }
 
 function Endpoints({ board, from, to }) {
@@ -183,18 +172,14 @@ export function SelectionTitle({ board, id, kind, update }) {
       </div>
     );
   }
-  const item = board.decorations.find((decoration) => decoration.id === id);
-  const [label, title] = kind === "link"
-    ? ["주석 연결", item?.label || item?.name || "주석 연결"]
-    : [decorationLabels[item?.type] || "요소", elementName(board, id)];
-  return <div className="selection-title"><span className="selection-kind">{label}</span><h2>{title}</h2></div>;
+  return null;
 }
 
 function usedTypes(elements) {
   return [...new Set(elements.map((element) => element.type).filter(Boolean))].sort();
 }
 
-// The settings of one selected node, container, connection or legacy decoration.
+// The settings of one selected node, container or connection.
 // `images` (nodes only) carries the final's thumbnail, the candidate summary and the curation dialog's opener.
 export function BoardInspector({ id, kind, board, update, setStart, setEnd, moveEdge, remove, colorMode, images }) {
   const colors = colorsFor(colorMode);
@@ -234,7 +219,7 @@ export function BoardInspector({ id, kind, board, update, setStart, setEnd, move
         <details className="inspector-details">
           <summary>모양</summary>
           <StyleFields look={look} update={set} ink={colors.ink} fill={colors.card}
-            defaultFontSize={18} defaultAlignment="left" hasText hasBorder />
+            defaultFontSize={18} defaultAlignment="left" />
         </details>
       </>
     );
@@ -283,31 +268,9 @@ export function BoardInspector({ id, kind, board, update, setStart, setEnd, move
         </Section>
         <details className="inspector-details">
           <summary>모양</summary>
-          <ColorField label="선 색상" value={look.color} fallback={defaultLinkColor("edge", colorMode)} onChange={(color) => set({ color })} />
+          <ColorField label="선 색상" value={look.color} fallback={defaultLinkColor(colorMode)} onChange={(color) => set({ color })} />
         </details>
       </>
-    );
-  } else if (kind === "link") {
-    const link = board.decorations.find((item) => item.id === id);
-    label = "주석 연결";
-    body = (
-      <>
-        <Endpoints board={board} from={link.from} to={link.to} />
-        <label className="board-field">
-          <span>라벨</span>
-          <input type="text" value={link.label || ""} maxLength={5000} onChange={(event) => set({ label: event.target.value })} />
-        </label>
-        <ColorField label="선 색상" value={link.color} fallback={defaultLinkColor("link", colorMode)} onChange={(color) => set({ color })} />
-      </>
-    );
-  } else {
-    const item = board.decorations.find((decoration) => decoration.id === id);
-    const isShape = ["rect", "ellipse", "diamond"].includes(item.type);
-    label = decorationLabels[item.type] || "요소";
-    body = (
-      <StyleFields look={item} update={set} ink="#1e1e1e" fill={isShape ? "#ffffff" : null}
-        defaultFontSize={item.type === "text" ? 22 : 16} defaultAlignment={isShape ? "center" : "left"}
-        hasText={item.type === "text" || isShape} hasBorder={isShape || item.type === "stroke"} />
     );
   }
 

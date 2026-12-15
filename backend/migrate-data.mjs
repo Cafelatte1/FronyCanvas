@@ -3,7 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
-import { migrateBoard, validateBoardV1, validateBoardV2 } from "../shared/board.mjs";
+import { validateBoard, validateBoardV1 } from "../shared/board.mjs";
 import { externalize } from "./externalize.mjs";
 
 const args = process.argv.slice(2);
@@ -54,7 +54,7 @@ for (const project of await folders(join(dataDir, "projects"), false)) {
       let v2;
       let report;
       if (board?.version === 2) {
-        v2 = validateBoardV2(board);
+        v2 = validateBoard(board);
         if (!Object.keys(v2.files).length) {
           console.log(`${name}: already v2, left as is`);
           continue;
@@ -62,10 +62,8 @@ for (const project of await folders(join(dataDir, "projects"), false)) {
         report = "v2";
       } else {
         const v1 = validateBoardV1(board);
-        v2 = validateBoardV2(migrateBoard(v1));
-        const links = v2.decorations.filter((decoration) => decoration.kind === "link").length;
-        report = `v1 items=${v1.items.length} links=${v1.links.length} -> v2 nodes=${v2.nodes.length} ` +
-          `edges=${v2.edges.length} decorations=${v2.decorations.length - links} annotation-links=${links}`;
+        v2 = validateBoard(v1);
+        report = `v1 items=${v1.items.length} links=${v1.links.length} -> v2 nodes=${v2.nodes.length} edges=${v2.edges.length}`;
       }
       const inline = Object.keys(v2.files).length;
       if (inline) {

@@ -107,19 +107,13 @@ export function outline(board) {
 }
 
 export function usedFiles(board) {
-  const used = new Set([
-    ...board.nodes.map((node) => node.image),
-    ...board.decorations.map((decoration) => decoration.fileId),
-  ]);
+  const used = new Set(board.nodes.map((node) => node.image));
   return Object.fromEntries(Object.entries(board.files).filter(([fileId]) => used.has(fileId)));
 }
 
-// Every image ref of a v2 board: node `image` and decoration `fileId`.
+// Every image ref of a validated v2 board: its nodes' `image`.
 export function imageRefs(board) {
-  return [...new Set([
-    ...board.nodes.map((node) => node.image),
-    ...board.decorations.map((decoration) => decoration.fileId),
-  ].filter((ref) => ref !== undefined))];
+  return [...new Set(board.nodes.map((node) => node.image).filter((ref) => ref !== undefined))];
 }
 
 // Rewrites image refs by `mapping` (inline file key -> store id) and drops the mapped inline files (FCV-023).
@@ -128,7 +122,6 @@ export function withFileRefs(board, mapping) {
   return {
     ...board,
     nodes: board.nodes.map((node) => mapped(node.image) ? { ...node, image: mapping[node.image] } : node),
-    decorations: board.decorations.map((item) => mapped(item.fileId) ? { ...item, fileId: mapping[item.fileId] } : item),
     files: Object.fromEntries(Object.entries(board.files).filter(([key]) => !Object.hasOwn(mapping, key))),
   };
 }
@@ -154,8 +147,6 @@ export function removeElements(board, ids) {
     containers: board.containers.filter((container) => !removed.has(container.id))
       .map((container) => ({ ...container, nodes: container.nodes.filter((nodeId) => !removed.has(nodeId)) })),
     edges: board.edges.filter((edge) => !removed.has(edge.id)),
-    decorations: board.decorations.filter((decoration) =>
-      !removed.has(decoration.id) && !(decoration.kind === "link" && touches(decoration))),
     start: removed.has(board.start) ? null : board.start,
     ends: board.ends.filter((nodeId) => !removed.has(nodeId)),
     layout,
@@ -193,8 +184,7 @@ export function releaseFromContainer(board, nodeId, { x, y }) {
 export function groupNodes(board, nodeIds, container = {}) {
   const ids = [...new Set(nodeIds)].filter((nodeId) => hasNode(board, nodeId));
   const created = { id: newId(), title: "", props: [], ...container, nodes: [] };
-  const taken = [...board.nodes, ...board.containers, ...board.edges, ...board.decorations]
-    .some((element) => element.id === created.id);
+  const taken = [...board.nodes, ...board.containers, ...board.edges].some((element) => element.id === created.id);
   if (!ids.length || taken) return board;
   const position = (nodeId) => board.layout[nodeId] ?? {};
   const value = (coordinate) => coordinate ?? Infinity;
@@ -235,7 +225,7 @@ export function updateContent(board, id, fields) {
 }
 
 const elementTaken = (board, id) =>
-  [...board.nodes, ...board.containers, ...board.edges, ...board.decorations].some((element) => element.id === id);
+  [...board.nodes, ...board.containers, ...board.edges].some((element) => element.id === id);
 
 export function setStart(board, nodeId) {
   if (nodeId !== null && !hasNode(board, nodeId)) return board;
@@ -257,7 +247,7 @@ export function addEdge(board, edge) {
   if (
     created.from === created.to || !endpoint(created.from) || !endpoint(created.to) ||
     board.edges.some((other) => other.from === created.from && other.to === created.to && (other.directed === false) === undirected) ||
-    [...board.nodes, ...board.containers, ...board.edges, ...board.decorations].some((element) => element.id === created.id)
+    [...board.nodes, ...board.containers, ...board.edges].some((element) => element.id === created.id)
   ) return board;
   return { ...board, edges: [...board.edges, created] };
 }

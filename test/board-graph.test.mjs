@@ -164,26 +164,24 @@ test("outline puts unreached units by x then y, and units without a position las
 
 const sample = () => board({
   files: { used: png, alsoUsed: png, orphan: png },
-  nodes: [node("a", { image: "used" }), node("b"), node("c"), node("d")],
+  nodes: [node("a", { image: "used" }), node("b"), node("c"), node("d"), node("pic", { image: "alsoUsed" })],
   containers: [container("box", ["b", "c"], { props: [{ key: "장소", value: "설산" }] })],
-  edges: [edge("ab", "a", "b"), edge("bc", "b", "c"), edge("abox", "a", "box"), edge("boxd", "box", "d")],
-  decorations: [
-    { id: "pic", type: "image", x: 0, y: 0, width: 1, height: 1, fileId: "alsoUsed" },
-    { kind: "link", id: "note", from: "pic", to: "b" },
+  edges: [
+    edge("ab", "a", "b"), edge("bc", "b", "c"), edge("abox", "a", "box"), edge("boxd", "box", "d"),
+    edge("note", "pic", "b", { directed: false }),
   ],
   start: "b",
   ends: ["b", "d"],
   layout: { box: { x: 100, y: 200, width: 300 }, b: { height: 90, fill: "#fff" }, bc: { color: "#000" }, a: { x: 0, y: 0 } },
 });
 
-test("removing a node cleans containers, start, ends, edges, decoration links, layout and unused files", () => {
+test("removing a node cleans containers, start, ends, edges, layout and unused files", () => {
   const output = apply(sample(), removeElements, ["b"]);
-  assert.deepEqual(output.nodes.map((item) => item.id), ["a", "c", "d"]);
+  assert.deepEqual(output.nodes.map((item) => item.id), ["a", "c", "d", "pic"]);
   assert.deepEqual(output.containers[0].nodes, ["c"]);
   assert.equal(output.start, null);
   assert.deepEqual(output.ends, ["d"]);
   assert.deepEqual(output.edges.map((item) => item.id), ["abox", "boxd"]);
-  assert.deepEqual(output.decorations.map((item) => item.id), ["pic"]);
   assert.equal(output.layout.b, undefined);
   assert.equal(output.layout.bc, undefined);
   assert.deepEqual(Object.keys(output.files), ["used", "alsoUsed"]);
@@ -193,7 +191,7 @@ test("removing a node cleans containers, start, ends, edges, decoration links, l
 test("removing a container releases its nodes at their stacked places", () => {
   const output = apply(sample(), removeElements, new Set(["box"]));
   assert.deepEqual(output.containers, []);
-  assert.deepEqual(output.edges.map((item) => item.id), ["ab", "bc"]);
+  assert.deepEqual(output.edges.map((item) => item.id), ["ab", "bc", "note"]);
   const top = 200 + containerHeader + containerPropRow;
   assert.deepEqual(output.layout.b, { height: 90, fill: "#fff", x: 100 + containerPadding, y: top });
   assert.deepEqual(output.layout.c, { x: 100 + containerPadding, y: top + 90 + stackGap });
@@ -203,7 +201,7 @@ test("removing a container releases its nodes at their stacked places", () => {
 
 test("removing a container and one of its nodes releases only the rest", () => {
   const output = apply(sample(), removeElements, ["box", "b"]);
-  assert.deepEqual(output.nodes.map((item) => item.id), ["a", "c", "d"]);
+  assert.deepEqual(output.nodes.map((item) => item.id), ["a", "c", "d", "pic"]);
   assert.equal(output.layout.b, undefined);
   assert.deepEqual(output.layout.c, { x: 100 + containerPadding, y: 200 + containerHeader + containerPropRow + 90 + stackGap });
 });
@@ -212,14 +210,13 @@ test("removing a container without a position leaves its nodes without one", () 
   const input = { ...sample(), layout: {} };
   const output = apply(input, removeElements, ["box"]);
   assert.deepEqual(output.layout, {});
-  assert.deepEqual(output.nodes.map((item) => item.id), ["a", "b", "c", "d"]);
+  assert.deepEqual(output.nodes.map((item) => item.id), ["a", "b", "c", "d", "pic"]);
   assert.equal(childOffsets(input, input.containers[0])[1].y, containerHeader + containerPropRow + defaultNodeHeight + stackGap);
 });
 
-test("removing an edge and a decoration drops their links and layout", () => {
+test("removing an edge and a node drops their edges, layout and unused files", () => {
   const output = apply(sample(), removeElements, ["bc", "pic"]);
   assert.deepEqual(output.edges.map((item) => item.id), ["ab", "abox", "boxd"]);
-  assert.deepEqual(output.decorations, []);
   assert.equal(output.layout.bc, undefined);
   assert.deepEqual(Object.keys(output.files), ["used"]);
 });
@@ -278,18 +275,17 @@ test("addEdge adds an edge with defaults and refuses self, missing and duplicate
   assert.deepEqual(undirected.edges.at(-1), { id: "u", from: "a", to: "b", title: "함께", props: [], directed: false });
   assert.equal(addEdge(input, { from: "a", to: "a" }), input);
   assert.equal(addEdge(input, { from: "a", to: "gone" }), input);
-  assert.equal(addEdge(input, { from: "pic", to: "a" }), input);
   assert.equal(addEdge(input, { from: "a", to: "b" }), input);
   assert.equal(addEdge(input, { id: "ab", from: "b", to: "a" }), input);
-  assert.equal(apply(input, addEdge, { from: "b", to: "a" }).edges.length, 5);
+  assert.equal(apply(input, addEdge, { from: "b", to: "a" }).edges.length, 6);
 });
 
 test("moveEdge swaps with the nearest edge from the same node", () => {
   const input = sample();
-  assert.deepEqual(apply(input, moveEdge, "abox", -1).edges.map((item) => item.id), ["abox", "bc", "ab", "boxd"]);
-  assert.deepEqual(apply(input, moveEdge, "ab", 1).edges.map((item) => item.id), ["abox", "bc", "ab", "boxd"]);
-  assert.deepEqual(apply(input, moveEdge, "ab", -1).edges.map((item) => item.id), ["ab", "bc", "abox", "boxd"]);
-  assert.deepEqual(apply(input, moveEdge, "boxd", 1).edges.map((item) => item.id), ["ab", "bc", "abox", "boxd"]);
+  assert.deepEqual(apply(input, moveEdge, "abox", -1).edges.map((item) => item.id), ["abox", "bc", "ab", "boxd", "note"]);
+  assert.deepEqual(apply(input, moveEdge, "ab", 1).edges.map((item) => item.id), ["abox", "bc", "ab", "boxd", "note"]);
+  assert.deepEqual(apply(input, moveEdge, "ab", -1).edges.map((item) => item.id), ["ab", "bc", "abox", "boxd", "note"]);
+  assert.deepEqual(apply(input, moveEdge, "boxd", 1).edges.map((item) => item.id), ["ab", "bc", "abox", "boxd", "note"]);
   assert.deepEqual(nextChoices(moveEdge(input, "abox", -1), "a").map((choice) => choice.edgeId), ["abox", "ab"]);
 });
 

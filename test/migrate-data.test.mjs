@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
 import { join, relative, sep } from "node:path";
 import sharp from "sharp";
-import { migrateBoard, validateBoardV2 } from "../shared/board.mjs";
+import { migrateBoard, validateBoard } from "../shared/board.mjs";
 // The v1 sample project from before FCV-017.
 const v1 = {
   type: "fronycanvas-board", version: 1,
@@ -67,7 +67,7 @@ test("migrate-data rewrites v1 boards only, skips failures and leaves every othe
   try {
     const result = run(root);
     assert.notEqual(result.status, 0);
-    assert.match(result.stdout, /projects\/p1\/canvases\/old\/board\.json: v1 items=5 links=2 -> v2 nodes=3 edges=2/);
+    assert.match(result.stdout, /projects\/p1\/canvases\/old\/board\.json: v1 items=5 links=2 -> v2 nodes=5 edges=2\n/);
     assert.match(result.stdout, /projects\/p1\/canvases\/new\/board\.json: already v2/);
     assert.match(result.stderr, /projects\/p0\/canvases\/bad\/board\.json: FAILED/);
     const after = await snapshot(root);
@@ -76,8 +76,9 @@ test("migrate-data rewrites v1 boards only, skips failures and leaves every othe
       if (path !== "projects/p1/canvases/old/board.json") assert.equal(after[path], text, path);
     }
     const migrated = JSON.parse(after["projects/p1/canvases/old/board.json"]);
-    assert.deepEqual(migrated, migrateBoard(v1));
-    validateBoardV2(migrated);
+    // Migration goes through the same gate as every read, so the v1 text and rectangle arrive as nodes (FCV-033).
+    assert.deepEqual(migrated, validateBoard(v1));
+    assert.deepEqual(migrated.decorations, []);
     assert.equal(after["projects/p1/canvases/old/board.json"], json(migrated));
 
     const again = run(root);
@@ -151,7 +152,9 @@ test("migrate-data moves inline images of v1 and v2 boards into the project's fi
     assert.deepEqual(two.files, {});
     const one = JSON.parse(after["projects/p1/canvases/one/board.json"]);
     assert.equal(one.version, 2);
-    assert.equal(one.decorations.find((item) => item.id === "pic").fileId, sha(sketch));
+    // Its image decoration is a node now (FCV-033), and keeps the stored ref.
+    assert.equal(one.nodes.find((item) => item.id === "pic").image, sha(sketch));
+    assert.deepEqual(one.decorations, []);
     assert.deepEqual(one.files, {});
     for (const id of [sha(cover), sha(sketch)]) {
       for (const suffix of [".webp", ".thumb.webp", ".json"]) assert.ok(`projects/p1/files/${id}${suffix}` in after, id + suffix);

@@ -14,10 +14,9 @@ export function safeColor(value, fallback) {
     ? color : fallback;
 }
 
-// Board edges draw in ink; legacy annotation links in the quieter annotation colour.
-export function defaultLinkColor(kind, colorMode) {
-  const colors = colorsFor(colorMode);
-  return kind === "link" ? colors.annotation : colors.ink;
+// Edges without a colour of their own draw in ink.
+export function defaultLinkColor(colorMode) {
+  return colorsFor(colorMode).ink;
 }
 
 // "start", "end", "both" (a node that is start and end) or "node".
@@ -50,7 +49,7 @@ export function containerSize(board, container) {
   return { width, height: offsets.at(-1).y + (board.layout[last]?.height ?? defaultNodeHeight) + containerPadding };
 }
 
-// Absolute frame of a node, container or legacy decoration; null when it has no position yet.
+// Absolute frame of a node or container; null when it has no position yet.
 export function elementFrame(board, id) {
   const container = board.containers.find((item) => item.id === id);
   if (container) {
@@ -71,8 +70,7 @@ export function elementFrame(board, id) {
     if (at?.x === undefined || at?.y === undefined) return null;
     return { x: at.x, y: at.y, width: at.width ?? nodeSize[0], height };
   }
-  const decoration = board.decorations.find((item) => item.id === id && item.kind !== "link");
-  return decoration ? { x: decoration.x, y: decoration.y, width: decoration.width, height: decoration.height } : null;
+  return null;
 }
 
 // Free nodes and containers without a position are stacked in a column right of the existing content.
@@ -83,8 +81,7 @@ export function placeMissing(board) {
   const topLevel = [...board.nodes.filter((node) => !contained.has(node.id)), ...board.containers].map(({ id }) => id);
   const missing = topLevel.filter((id) => board.layout[id]?.x === undefined || board.layout[id]?.y === undefined);
   if (!missing.length) return board;
-  const placed = [...topLevel, ...board.decorations.filter((item) => item.kind !== "link").map(({ id }) => id)]
-    .filter((id) => !missing.includes(id)).map((id) => elementFrame(board, id));
+  const placed = topLevel.filter((id) => !missing.includes(id)).map((id) => elementFrame(board, id));
   let x = placed.length ? Math.max(...placed.map((frame) => frame.x + frame.width)) + 80 : 40;
   let y = placed.length ? Math.min(...placed.map((frame) => frame.y)) : 40;
   const layout = { ...board.layout };
@@ -119,7 +116,7 @@ const nodeContent = new Set(["title", "body", "image", "type", "props"]);
 const containerContent = new Set(["title", "type", "props"]);
 const containerGeometry = new Set(["x", "y", "width", "fill", "stroke", "color"]);
 
-// Applies content and layout fields to a node, container or legacy decoration. `undefined` removes a field.
+// Applies content and layout fields to a node, container or edge. `undefined` removes a field.
 export function updateElement(board, id, patch) {
   const split = (allowed) => {
     const content = {};
@@ -162,7 +159,7 @@ export function updateElement(board, id, patch) {
       layout: "color" in patch ? withLayout({ color }) : board.layout,
     };
   }
-  return { ...board, decorations: board.decorations.map((item) => item.id === id ? apply(item, patch) : item) };
+  return board;
 }
 
 // Adds a node (and makes it the start of a board that had no nodes).
