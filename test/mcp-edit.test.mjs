@@ -140,8 +140,8 @@ test("edit_canvas: body edits replace text in order, literally, and echo each ch
   // The context stops at the line and at 40 characters, and a long replaced text is shortened in the echo.
   const long = board({ nodes: [node("n", "N", { body: `${"가".repeat(60)}X${"나".repeat(60)}` })] });
   const [echo] = applyChanges(long, { update_nodes: [{ id: "n", edits: [{ old_text: "X", new_text: "Y".repeat(300) }] }] }).edited;
-  assert.equal(echo.before, `…${"가".repeat(40)}X${"나".repeat(40)}…`);
-  assert.equal(echo.after, `…${"가".repeat(40)}${"Y".repeat(100)}…${"Y".repeat(100)}${"나".repeat(40)}…`);
+  assert.equal(echo.before, `${"가".repeat(40)}X${"나".repeat(40)}`);
+  assert.equal(echo.after, `${"가".repeat(40)}${"Y".repeat(100)}…${"Y".repeat(100)}${"나".repeat(40)}`);
   // Without edits the answer has none.
   assert.deepEqual(applyChanges(story(), { update_nodes: [{ id: "hall", title: "x" }] }).edited, []);
 });
@@ -182,6 +182,11 @@ test("find_text: the exact text, letter case ignored, one entry per line across 
   ]);
   assert.equal(result.matches[1].text, "석궁을 들고 석궁과 함께");
   assert.equal(result.matches[1].title, "석궁 보관실");
+  // A long line is cut without a marker, so every piece of the text is in the body as written.
+  const longLine = board({ nodes: [node("n", "N", { body: `${"가".repeat(60)}석궁${"나".repeat(60)}` })] });
+  const [cut] = findText(longLine, "석궁").matches;
+  assert.equal(cut.text, `${"가".repeat(40)}석궁${"나".repeat(40)}`);
+  assert.ok(longLine.nodes[0].body.includes(cut.text));
   assert.equal(result.truncated, undefined);
   assert.deepEqual(findText(searched, "CROSSBOW").matches.map((match) => match.field), ["title", "body"]);
   // Not a pattern: the dot and the brackets match only themselves.

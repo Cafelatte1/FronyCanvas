@@ -32,14 +32,13 @@ function occurrences(text, part) {
 
 const shorten = (text) => text.length > shownChars ? `${text.slice(0, shownChars / 2)}…${text.slice(-shownChars / 2)}` : text;
 
-// Up to contextChars of the same line on each side of body[start, end).
+// Up to contextChars of the same line on each side of body[start, end), cut without a marker: an AI copies
+// these words into old_text, and a "…" it copied along would never match (FCV-038).
 function surroundings(body, start, end) {
   const lineStart = body.lastIndexOf("\n", start - 1) + 1;
   const newline = body.indexOf("\n", end);
   const lineEnd = newline === -1 ? body.length : newline;
-  const from = Math.max(lineStart, start - contextChars);
-  const to = Math.min(lineEnd, end + contextChars);
-  return [(from > lineStart ? "…" : "") + body.slice(from, start), body.slice(end, to) + (to < lineEnd ? "…" : "")];
+  return [body.slice(Math.max(lineStart, start - contextChars), start), body.slice(end, Math.min(lineEnd, end + contextChars))];
 }
 
 function editBody(body, edits, path, node, edited) {
@@ -224,7 +223,8 @@ export function applyChanges(original, changes) {
 
 // find_text (FCV-037): the exact text, letter case ignored, in node titles, bodies and props values and in
 // container and edge titles and props values. One match per line that holds it, with up to contextChars of
-// the line on each side, so an update_nodes edit can be written from it without reading the canvas.
+// the line on each side and no marker where it is cut, so any piece of it is text the body holds and an
+// update_nodes edit can be written from it without reading the canvas.
 const lineLimit = 200;
 const literal = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -246,7 +246,7 @@ export function findText(board, query) {
     const to = Math.min(line.length, end + contextChars);
     matches.push({
       kind, id: element.id, title: element.title, field, line: index + 1, count: found.length,
-      text: (from > 0 ? "…" : "") + line.slice(from, to) + (to < line.length ? "…" : ""),
+      text: line.slice(from, to),
     });
   });
   const searchElement = (kind, element, body) => {
