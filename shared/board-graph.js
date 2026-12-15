@@ -1,8 +1,15 @@
 // Pure helpers for board format v2 (FCV-017): playback and edits that return a new board.
 // No React or DOM imports, so `node --test` can load this file.
 
+// randomUUID exists only in secure contexts, so the UI opened by a private-network name over
+// plain HTTP (FCV-028) builds the same v4 UUID from getRandomValues, which works everywhere.
 export function newId() {
-  return crypto.randomUUID();
+  if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
 // Stacking inside a container, shared with the canvas so released nodes land where they were drawn.
