@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { emptyBoard, validateBoard } from "../shared/board.mjs";
-import { applyChanges, readView } from "../backend/mcp-edit.mjs";
+import { applyChanges, findText, readView } from "../backend/mcp-edit.mjs";
 import { schemaError, toolError, toolList } from "../backend/mcp.mjs";
 
 const board = (fields) => validateBoard({ ...emptyBoard(), ...fields });
@@ -114,6 +114,90 @@ test("edit_canvas: a rejected call leaves the board it was given untouched", () 
     add_nodes: [{ ref: "n", title: "새" }], remove: ["a"], add_edges: [{ from: "n", to: "ghost" }],
   }));
   assert.deepEqual(original, copy);
+});
+
+const story = () => board({
+  nodes: [
+    node("hall", "산장 내부1", { body: "사냥꾼은 가지고 있는 석궁을 겨눈다.\n사냥꾼의 석궁과 칼이 벽에 걸려 있다.\n서큐버스가 웃는다." }),
+    node("notes", "참고", { body: "aaa $1 끝" }),
+  ],
+});
+
+test("edit_canvas: body edits replace text in order, literally, and echo each change with the words around it", () => {
+  const { board: after, edited } = applyChanges(story(), {
+    update_nodes: [
+      { id: "hall", edits: [{ old_text: "가지고 있는 석궁을", new_text: "가지고 있는 총을" }, { old_text: "석궁과", new_text: "총과" }] },
+      { id: "notes", edits: [{ old_text: "$1", new_text: "$& $$" }] },
+    ],
+  });
+  assert.equal(after.nodes[0].body, "사냥꾼은 가지고 있는 총을 겨눈다.\n사냥꾼의 총과 칼이 벽에 걸려 있다.\n서큐버스가 웃는다.");
+  assert.equal(after.nodes[1].body, "aaa $& $$ 끝");
+  assert.deepEqual(edited, [
+    { node: "hall", edit: "update_nodes[0].edits[0]", before: "사냥꾼은 가지고 있는 석궁을 겨눈다.", after: "사냥꾼은 가지고 있는 총을 겨눈다." },
+    { node: "hall", edit: "update_nodes[0].edits[1]", before: "사냥꾼의 석궁과 칼이 벽에 걸려 있다.", after: "사냥꾼의 총과 칼이 벽에 걸려 있다." },
+    { node: "notes", edit: "update_nodes[1].edits[0]", before: "aaa $1 끝", after: "aaa $& $$ 끝" },
+  ]);
+  // The context stops at the line and at 40 characters, and a long replaced text is shortened in the echo.
+  const long = board({ nodes: [node("n", "N", { body: `${"가".repeat(60)}X${"나".repeat(60)}` })] });
+  const [echo] = applyChanges(long, { update_nodes: [{ id: "n", edits: [{ old_text: "X", new_text: "Y".repeat(300) }] }] }).edited;
+  assert.equal(echo.before, `…${"가".repeat(40)}X${"나".repeat(40)}…`);
+  assert.equal(echo.after, `…${"가".repeat(40)}${"Y".repeat(100)}…${"Y".repeat(100)}${"나".repeat(40)}…`);
+  // Without edits the answer has none.
+  assert.deepEqual(applyChanges(story(), { update_nodes: [{ id: "hall", title: "x" }] }).edited, []);
+});
+
+test("edit_canvas: a body edit must match exactly once, after the earlier edits, and never comes with body", () => {
+  const refused = (changes, code, path, message) => assert.throws(() => applyChanges(story(), changes), (error) => {
+    assert.deepEqual([error.code, error.path], [code, path]);
+    if (message) assert.match(error.message, message);
+    return true;
+  });
+  refused({ update_nodes: [{ id: "hall", edits: [{ old_text: "활", new_text: "총" }] }] }, "text_not_found", "update_nodes[0].edits[0].old_text", /node "hall"/);
+  refused({ update_nodes: [{ id: "hall", edits: [{ old_text: "석궁", new_text: "총" }] }] }, "text_ambiguous", "update_nodes[0].edits[0].old_text", /found 2 times/);
+  // Overlapping occurrences count: "aa" is twice in "aaa".
+  refused({ update_nodes: [{ id: "notes", edits: [{ old_text: "aa", new_text: "b" }] }] }, "text_ambiguous", "update_nodes[0].edits[0].old_text", /found 2 times/);
+  // The second edit sees the first one's result: "석궁을" is gone by then.
+  refused({ update_nodes: [{ id: "hall", edits: [{ old_text: "석궁을", new_text: "총을" }, { old_text: "석궁을", new_text: "총을" }] }] }, "text_not_found", "update_nodes[0].edits[1].old_text");
+  refused({ update_nodes: [{ id: "hall", body: "새 본문", edits: [{ old_text: "석궁을", new_text: "총을" }] }] }, "invalid_change", "update_nodes[0].edits", /body or edits/);
+  const original = story();
+  const copy = structuredClone(original);
+  assert.throws(() => applyChanges(original, { update_nodes: [{ id: "hall", edits: [{ old_text: "석궁을", new_text: "총을" }, { old_text: "활", new_text: "총" }] }] }));
+  assert.deepEqual(original, copy);
+});
+
+test("find_text: the exact text, letter case ignored, one entry per line across titles, bodies and props", () => {
+  const searched = board({
+    nodes: [
+      node("hall", "석궁 보관실", { body: "석궁을 들고 석궁과 함께\n다른 줄\n그의 석궁.", props: [{ key: "무기", value: "석궁" }] }),
+      node("plain", "Crossbow", { body: "a crossbow (x.y)" }),
+    ],
+    containers: [{ id: "box", title: "석궁 장", props: [], nodes: [] }],
+    edges: [{ id: "e", from: "hall", to: "plain", title: "석궁을 쏜다", props: [] }],
+  });
+  const result = findText(searched, "석궁");
+  assert.equal(result.total, 7);
+  assert.deepEqual(result.matches.map(({ kind, id, field, line, count }) => [kind, id, field, line, count]), [
+    ["node", "hall", "title", 1, 1], ["node", "hall", "body", 1, 2], ["node", "hall", "body", 3, 1], ["node", "hall", "props.무기", 1, 1],
+    ["container", "box", "title", 1, 1], ["edge", "e", "title", 1, 1],
+  ]);
+  assert.equal(result.matches[1].text, "석궁을 들고 석궁과 함께");
+  assert.equal(result.matches[1].title, "석궁 보관실");
+  assert.equal(result.truncated, undefined);
+  assert.deepEqual(findText(searched, "CROSSBOW").matches.map((match) => match.field), ["title", "body"]);
+  // Not a pattern: the dot and the brackets match only themselves.
+  assert.equal(findText(searched, "(x.y)").total, 1);
+  assert.equal(findText(searched, "x?y").total, 0);
+  // At most 200 lines come back.
+  const many = board({ nodes: [node("n", "N", { body: Array.from({ length: 250 }, (_, index) => `줄 ${index} 석궁`).join("\n") })] });
+  const capped = findText(many, "석궁");
+  assert.deepEqual([capped.total, capped.matches.length, capped.truncated], [250, 200, true]);
+});
+
+test("read view with bodies keeps every node but only the asked bodies, and the rest show body_length", () => {
+  const view = readView(story(), ["notes"]);
+  assert.deepEqual(view.nodes.map((item) => [item.id, item.body, item.body_length]), [["hall", undefined, 53], ["notes", "aaa $1 끝", undefined]]);
+  assert.deepEqual(readView(story(), []).nodes.map((item) => item.body_length), [53, 8]);
+  assert.equal(readView(story()).nodes[0].body_length, undefined);
 });
 
 test("read view leaves out layout, viewport and decorations and lists the outline in reading order", () => {

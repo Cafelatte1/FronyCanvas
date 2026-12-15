@@ -1,31 +1,74 @@
 // What the MCP tools read and write (FCV-021), as pure functions over a validated v2 board.
 // `applyChanges` runs an edit_canvas call: every change goes through the shared/board-graph.js helpers,
-// in a fixed order, and the first failing one throws `invalid_change` naming its path, so nothing is written.
+// in a fixed order, and the first failing one throws `invalid_change` (or a body edit's own code) naming its
+// path, so nothing is written.
 import {
   addContainer, addEdge, addNode, newId, outline, placeInContainer, propsError, releaseFromContainer,
   removeElements, setEnd, setStart, updateContent,
 } from "../shared/board-graph.js";
 
 export class ChangeError extends Error {
-  constructor(path, message) {
+  constructor(path, message, code = "invalid_change") {
     super(`${path}: ${message}`);
     this.status = 400;
-    this.code = "invalid_change";
+    this.code = code;
     this.path = path;
   }
 }
 
-const fail = (path, message) => { throw new ChangeError(path, message); };
+const fail = (path, message, code) => { throw new ChangeError(path, message, code); };
 
-// The board as the AI reads it: content only, no layout, viewport or decorations.
-export function readView(board) {
+// Body edits (FCV-037): each old_text must occur exactly once, overlaps counted, in the body as the earlier
+// edits left it, so a wrong or too short old_text is refused instead of changing the wrong place. The answer
+// echoes every edit with a few words around it, so the AI can check it without reading the canvas again.
+const contextChars = 40;
+const shownChars = 200;
+
+function occurrences(text, part) {
+  let count = 0;
+  for (let at = text.indexOf(part); at !== -1; at = text.indexOf(part, at + 1)) count += 1;
+  return count;
+}
+
+const shorten = (text) => text.length > shownChars ? `${text.slice(0, shownChars / 2)}…${text.slice(-shownChars / 2)}` : text;
+
+// Up to contextChars of the same line on each side of body[start, end).
+function surroundings(body, start, end) {
+  const lineStart = body.lastIndexOf("\n", start - 1) + 1;
+  const newline = body.indexOf("\n", end);
+  const lineEnd = newline === -1 ? body.length : newline;
+  const from = Math.max(lineStart, start - contextChars);
+  const to = Math.min(lineEnd, end + contextChars);
+  return [(from > lineStart ? "…" : "") + body.slice(from, start), body.slice(end, to) + (to < lineEnd ? "…" : "")];
+}
+
+function editBody(body, edits, path, node, edited) {
+  return edits.reduce((text, { old_text: oldText, new_text: newText }, index) => {
+    const at = `${path}[${index}].old_text`;
+    const count = occurrences(text, oldText);
+    if (count === 0) fail(at, `not found in the body of node "${node}" as the earlier edits left it; copy the text exactly from read_canvas or find_text`, "text_not_found");
+    if (count > 1) fail(at, `found ${count} times in the body of node "${node}"; add surrounding words so it occurs once`, "text_ambiguous");
+    const start = text.indexOf(oldText);
+    // Sliced, not String.replace, so "$&" or "$1" in new_text stays as written.
+    const next = text.slice(0, start) + newText + text.slice(start + oldText.length);
+    const [before, after] = surroundings(text, start, start + oldText.length);
+    edited.push({ node, edit: `${path}[${index}]`, before: before + shorten(oldText) + after, after: before + shorten(newText) + after });
+    return next;
+  }, body);
+}
+
+// The board as the AI reads it: content only, no layout, viewport or decorations. With `bodies`, a list of node
+// ids, only those nodes carry their Markdown body and the rest show its length (FCV-037).
+export function readView(board, bodies) {
+  const withBody = bodies && new Set(bodies);
   const containerOf = new Map(board.containers.flatMap((container) => container.nodes.map((id) => [id, container.id])));
   const typed = (element) => element.type === undefined ? {} : { type: element.type };
   return {
     start: board.start,
     ends: board.ends,
     nodes: board.nodes.map((node) => ({
-      id: node.id, title: node.title, ...typed(node), body: node.body, props: node.props,
+      id: node.id, title: node.title, ...typed(node),
+      ...(!withBody || withBody.has(node.id) ? { body: node.body } : { body_length: node.body.length }), props: node.props,
       image: node.image ?? null, container: containerOf.get(node.id) ?? null,
     })),
     containers: board.containers.map((container) => ({
@@ -73,6 +116,7 @@ export function applyChanges(original, changes) {
   let board = original;
   const refs = new Map();
   const created = {};
+  const edited = [];
 
   const define = (ref, id, path) => {
     if (ref === undefined) return;
@@ -109,7 +153,13 @@ export function applyChanges(original, changes) {
     board = addNode(board, defined({ id, title: change.title, body: change.body ?? "", ...contentFields(change, path, []) }));
   });
   each("update_nodes", (change, path) => {
-    board = updateContent(board, node(change.id, `${path}.id`), contentFields(change, path, ["title", "body"]));
+    const id = node(change.id, `${path}.id`);
+    const fields = contentFields(change, path, ["title", "body"]);
+    if (change.edits !== undefined) {
+      if (change.body !== undefined) fail(`${path}.edits`, "give body or edits, not both");
+      fields.body = editBody(board.nodes.find((item) => item.id === id).body, change.edits, `${path}.edits`, id, edited);
+    }
+    board = updateContent(board, id, fields);
   });
   each("add_containers", (change, path) => {
     const id = newId();
@@ -169,5 +219,43 @@ export function applyChanges(original, changes) {
   if (changes.start !== undefined) board = setStart(board, changes.start === null ? null : node(changes.start, "start"));
   (changes.ends?.add ?? []).forEach((value, index) => { board = setEnd(board, node(value, `ends.add[${index}]`), true); });
   (changes.ends?.remove ?? []).forEach((value, index) => { board = setEnd(board, node(value, `ends.remove[${index}]`), false); });
-  return { board, created };
+  return { board, created, edited };
+}
+
+// find_text (FCV-037): the exact text, letter case ignored, in node titles, bodies and props values and in
+// container and edge titles and props values. One match per line that holds it, with up to contextChars of
+// the line on each side, so an update_nodes edit can be written from it without reading the canvas.
+const lineLimit = 200;
+const literal = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+export function findText(board, query) {
+  const pattern = new RegExp(literal(query), "giu");
+  const matches = [];
+  let total = 0;
+  let lines = 0;
+  const search = (kind, element, field, value) => String(value ?? "").split(/\r?\n/).forEach((line, index) => {
+    const found = [...line.matchAll(pattern)];
+    if (!found.length) return;
+    total += found.length;
+    lines += 1;
+    if (matches.length >= lineLimit) return;
+    const first = found[0].index;
+    const last = found.at(-1).index + found.at(-1)[0].length;
+    const end = last - first > shownChars ? first + found[0][0].length : last;
+    const from = Math.max(0, first - contextChars);
+    const to = Math.min(line.length, end + contextChars);
+    matches.push({
+      kind, id: element.id, title: element.title, field, line: index + 1, count: found.length,
+      text: (from > 0 ? "…" : "") + line.slice(from, to) + (to < line.length ? "…" : ""),
+    });
+  });
+  const searchElement = (kind, element, body) => {
+    search(kind, element, "title", element.title);
+    if (body) search(kind, element, "body", element.body);
+    for (const prop of element.props ?? []) search(kind, element, `props.${prop.key}`, prop.value);
+  };
+  board.nodes.forEach((node) => searchElement("node", node, true));
+  board.containers.forEach((container) => searchElement("container", container, false));
+  board.edges.forEach((edge) => searchElement("edge", edge, false));
+  return { total, matches, ...(lines > matches.length && { truncated: true }) };
 }
