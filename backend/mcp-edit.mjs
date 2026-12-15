@@ -3,8 +3,8 @@
 // in a fixed order, and the first failing one throws `invalid_change` (or a body edit's own code) naming its
 // path, so nothing is written.
 import {
-  addContainer, addEdge, addNode, newId, outline, placeInContainer, propsError, releaseFromContainer,
-  removeElements, setEnd, setStart, updateContent,
+  addContainer, addEdge, addNode, containerOf, containerPadding, containerSize, elementFrame, newId, nodeSize, outline,
+  placeInContainer, propsError, releaseFromContainer, removeElements, setEnd, setGeometry, setStart, updateContent,
 } from "../shared/board-graph.js";
 
 export class ChangeError extends Error {
@@ -56,11 +56,25 @@ function editBody(body, edits, path, node, edited) {
   }, body);
 }
 
-// The board as the AI reads it: content only, no layout, viewport or decorations. With `bodies`, a list of node
-// ids, only those nodes carry their Markdown body and the rest show its length (FCV-037).
+// Where an element is drawn, in whole canvas pixels: x and y are null until it has a position (the app places
+// it when the canvas is opened), width and height are what it will be drawn at either way (FCV-039).
+function geometryView(board, id) {
+  const round = ({ x, y, width, height }) => ({ x: x === null ? null : Math.round(x), y: y === null ? null : Math.round(y), width: Math.round(width), height: Math.round(height) });
+  const frame = elementFrame(board, id);
+  if (frame) return round(frame);
+  const container = board.containers.find((item) => item.id === id);
+  if (container) return round({ x: null, y: null, ...containerSize(board, container) });
+  const parent = containerOf(board, id);
+  const width = parent ? containerSize(board, parent).width - containerPadding * 2 : board.layout[id]?.width ?? nodeSize[0];
+  return round({ x: null, y: null, width, height: board.layout[id]?.height ?? nodeSize[1] });
+}
+
+// The board as the AI reads it: content and each node's and container's drawn frame, no styling, viewport or
+// decorations. With `bodies`, a list of node ids, only those nodes carry their Markdown body and the rest show
+// its length (FCV-037).
 export function readView(board, bodies) {
   const withBody = bodies && new Set(bodies);
-  const containerOf = new Map(board.containers.flatMap((container) => container.nodes.map((id) => [id, container.id])));
+  const parentOf = new Map(board.containers.flatMap((container) => container.nodes.map((id) => [id, container.id])));
   const typed = (element) => element.type === undefined ? {} : { type: element.type };
   return {
     start: board.start,
@@ -68,10 +82,11 @@ export function readView(board, bodies) {
     nodes: board.nodes.map((node) => ({
       id: node.id, title: node.title, ...typed(node),
       ...(!withBody || withBody.has(node.id) ? { body: node.body } : { body_length: node.body.length }), props: node.props,
-      image: node.image ?? null, container: containerOf.get(node.id) ?? null,
+      image: node.image ?? null, container: parentOf.get(node.id) ?? null, ...geometryView(board, node.id),
     })),
     containers: board.containers.map((container) => ({
       id: container.id, title: container.title, ...typed(container), props: container.props, children: container.nodes,
+      ...geometryView(board, container.id),
     })),
     edges: board.edges.map((edge) => ({
       id: edge.id, from: edge.from, to: edge.to, title: edge.title, ...typed(edge), props: edge.props,
@@ -110,6 +125,40 @@ function contentFields(change, path, allowed) {
 
 const defined = (fields) => Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined));
 const has = (list, id) => list.some((element) => element.id === id);
+const pick = (change, keys) => defined(Object.fromEntries(keys.map((key) => [key, change[key]])));
+const nodeGeometry = ["x", "y", "width", "height"];
+const containerGeometry = ["x", "y", "width"];
+
+// Top-level units (free nodes and containers) whose frames overlap after the call but did not before, at least
+// one of them having moved, grown or appeared; units without a position are not checked. Contained nodes are
+// left out: they stack inside their container's frame (FCV-039).
+const overlapLimit = 50;
+function newOverlaps(before, after) {
+  const frames = (board) => {
+    const contained = new Set(board.containers.flatMap((container) => container.nodes));
+    return new Map([...board.nodes.filter((node) => !contained.has(node.id)), ...board.containers]
+      .map(({ id }) => [id, elementFrame(board, id)]).filter(([, frame]) => frame));
+  };
+  const hit = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+  const same = (a, b) => a && b && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+  const old = frames(before);
+  const now = frames(after);
+  const title = (id) => [...after.nodes, ...after.containers].find((element) => element.id === id).title;
+  const seen = new Set();
+  const found = [];
+  for (const [id, frame] of now) {
+    if (same(old.get(id), frame)) continue;
+    for (const [other, otherFrame] of now) {
+      const pair = [id, other].sort().join(" ");
+      if (other === id || seen.has(pair)) continue;
+      seen.add(pair);
+      if (!hit(frame, otherFrame) || (old.has(id) && old.has(other) && hit(old.get(id), old.get(other)))) continue;
+      found.push({ ids: [id, other], titles: [title(id), title(other)] });
+      if (found.length === overlapLimit) return found;
+    }
+  }
+  return found;
+}
 
 export function applyChanges(original, changes) {
   let board = original;
@@ -145,11 +194,19 @@ export function applyChanges(original, changes) {
     return id;
   };
   const each = (name, action) => (changes[name] ?? []).forEach((change, index) => action(change, `${name}[${index}]`));
+  // Positions and sizes apply once every other change has run, to the board as the call leaves it, so a node
+  // released or added in the same call can be placed (FCV-039).
+  const geometry = [];
+  const place = (id, change, path, keys) => {
+    const fields = pick(change, keys);
+    if (Object.keys(fields).length) geometry.push({ id, path, fields });
+  };
 
   each("add_nodes", (change, path) => {
     const id = newId();
     define(change.ref, id, path);
     board = addNode(board, defined({ id, title: change.title, body: change.body ?? "", ...contentFields(change, path, []) }));
+    place(id, change, path, nodeGeometry);
   });
   each("update_nodes", (change, path) => {
     const id = node(change.id, `${path}.id`);
@@ -159,6 +216,7 @@ export function applyChanges(original, changes) {
       fields.body = editBody(board.nodes.find((item) => item.id === id).body, change.edits, `${path}.edits`, id, edited);
     }
     board = updateContent(board, id, fields);
+    place(id, change, path, nodeGeometry);
   });
   each("add_containers", (change, path) => {
     const id = newId();
@@ -167,9 +225,12 @@ export function applyChanges(original, changes) {
     define(change.ref, id, path);
     board = addContainer(board, defined({ id, title: change.title, ...contentFields(change, path, []) }));
     children.forEach((child, index) => { board = placeInContainer(board, child, id, index); });
+    place(id, change, path, containerGeometry);
   });
   each("update_containers", (change, path) => {
-    board = updateContent(board, container(change.id, `${path}.id`), contentFields(change, path, ["title"]));
+    const id = container(change.id, `${path}.id`);
+    board = updateContent(board, id, contentFields(change, path, ["title"]));
+    place(id, change, path, containerGeometry);
   });
   each("place_nodes", (change, path) => {
     const id = node(change.node, `${path}.node`);
@@ -180,7 +241,7 @@ export function applyChanges(original, changes) {
   each("release_nodes", (value, path) => {
     const id = node(value, path);
     if (!board.containers.some((item) => item.nodes.includes(id))) return;
-    // No coordinates over MCP: the released node loses its position and the open tab places it.
+    // The released node loses its position, so the open tab places it, unless this call gives it x and y.
     board = releaseFromContainer(board, id, {});
     const { x, y, ...rest } = board.layout[id];
     const layout = { ...board.layout };
@@ -218,7 +279,20 @@ export function applyChanges(original, changes) {
   if (changes.start !== undefined) board = setStart(board, changes.start === null ? null : node(changes.start, "start"));
   (changes.ends?.add ?? []).forEach((value, index) => { board = setEnd(board, node(value, `ends.add[${index}]`), true); });
   (changes.ends?.remove ?? []).forEach((value, index) => { board = setEnd(board, node(value, `ends.remove[${index}]`), false); });
-  return { board, created, edited };
+  for (const { id, path, fields } of geometry) {
+    if (!isNode(id) && !isContainer(id)) continue;
+    const parent = isNode(id) && containerOf(board, id);
+    const fixed = parent && ["x", "y", "width"].find((key) => fields[key] !== undefined);
+    if (fixed) {
+      fail(`${path}.${fixed}`, `node "${id}" is in container "${parent.id}" when this call's changes have run, so it takes only height: its place and width come from the container. Move or widen the container, or release the node and place it`);
+    }
+    board = setGeometry(board, id, fields);
+    const at = board.layout[id];
+    if ((fields.x !== undefined || fields.y !== undefined) && (at.x === undefined || at.y === undefined)) {
+      fail(`${path}.${at.x === undefined ? "x" : "y"}`, `"${id}" has no position yet, so give x and y together`);
+    }
+  }
+  return { board, created, edited, overlaps: newOverlaps(original, board) };
 }
 
 // find_text (FCV-037): the exact text, letter case ignored, in node titles, bodies and props values and in
