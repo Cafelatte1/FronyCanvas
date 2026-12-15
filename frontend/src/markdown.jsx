@@ -4,6 +4,34 @@ import remarkGfm from "remark-gfm";
 
 const remarkPlugins = [[remarkGfm, { singleTilde: false }]];
 
+// A table cell can break its line only with <br>. Some AI chats copy such a cell as `<br>`, a blank line
+// and `<br>`, which ends the table in the middle of a row: join those rows back up before parsing (FCV-036).
+const splitRow = /^([ \t]*\|.*?)<br\s*\/?>[ \t]*\r?\n(?:[ \t]*\r?\n)*[ \t]*<br\s*\/?>(?=[^\n]*\|)/gm;
+export function joinSplitTableRows(markdown) {
+  let text = String(markdown ?? "");
+  for (let previous; previous !== text;) {
+    previous = text;
+    text = text.replace(splitRow, "$1<br>");
+  }
+  return text;
+}
+
+// Raw HTML shows as text, except <br>: it is how Markdown tables write a line break inside a cell.
+const breakTags = /^\s*(?:<br\s*\/?>\s*)+$/i;
+function rehypeLineBreaks() {
+  function visit(node) {
+    if (!node.children) return;
+    node.children = node.children.flatMap((child) => {
+      if (child.type === "raw" && breakTags.test(child.value)) {
+        return child.value.match(/<br/gi).map(() => ({ type: "element", tagName: "br", properties: {}, children: [] }));
+      }
+      visit(child);
+      return [child];
+    });
+  }
+  return visit;
+}
+
 function rehypePreserveBlankLines() {
   return (tree, file) => {
     const lines = String(file.value).split(/\r\n?|\n/);
@@ -57,7 +85,8 @@ function rehypeCanvasLists() {
   return visit;
 }
 
-const canvasRehypePlugins = [rehypePreserveBlankLines, rehypeCanvasLists];
+const rehypePlugins = [rehypeLineBreaks];
+const canvasRehypePlugins = [rehypeLineBreaks, rehypePreserveBlankLines, rehypeCanvasLists];
 
 const components = {
   img: ({ alt }) => alt ? <span>[{alt}]</span> : null,
@@ -69,8 +98,8 @@ const components = {
 export const MarkdownText = memo(function MarkdownText({ children, preserveBlankLines }) {
   return (
     <ReactMarkdown remarkPlugins={remarkPlugins}
-      rehypePlugins={preserveBlankLines ? canvasRehypePlugins : undefined} components={components}>
-      {children}
+      rehypePlugins={preserveBlankLines ? canvasRehypePlugins : rehypePlugins} components={components}>
+      {joinSplitTableRows(children)}
     </ReactMarkdown>
   );
 });
