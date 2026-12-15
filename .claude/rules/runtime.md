@@ -5,6 +5,8 @@ paths:
   - "start-mac.sh"
   - "start-windows.bat"
   - ".github/workflows/ci.yml"
+  - ".github/workflows/release.yml"
+  - "package.json"
   - "playwright.config.mjs"
   - "vite.config.mjs"
   - "backend/index.mjs"
@@ -16,6 +18,7 @@ paths:
 - Settings: `FRONYCANVAS_DATA_DIR`, `FRONYCANVAS_HOST`, `FRONYCANVAS_PORT` (Compose host port), `FRONYCANVAS_CHROMIUM_CHANNEL` (Playwright) and `PORT`, plus the MCP listener's `FRONYCANVAS_MCP_*` and `FRONY_AUTH_*`/`FRONY_SERVICE_KEY` (see `mcp.md`); each `MYCANVAS_*` name stays a fallback when the new one is unset (FCV-001).
 - The UI answers only to loopback `Host` values plus the exact `name:port` entries of `FRONYCANVAS_ALLOWED_HOSTS`, and the `Origin` check follows that `Host`; never add a public name, so the tunnel can never serve the UI (FCV-028).
 - The host port binds to `127.0.0.1` only and CI asserts it — the app has no authentication or TLS. `compose.prod.yaml` defaults both its ports to `127.0.0.1` too; only the server's own settings widen them, the UI to the private network only, and only `/mcp` goes public (FCV-022).
+- Release (FCV-030): `package.json` holds the one version (the header and the MCP server report it). Bump it with its lock via `npm version X.Y.Z --no-git-tag-version` in the PR that completes a release, merge, then push tag `vX.Y.Z`; `release.yml` refuses a tag that differs, reruns the tests and creates the GitHub release from the merged PRs. While 0.x: patch for fixes, minor for features or format changes.
 - Deploy (FCV-022): ssh to the home server (HomeServerInfo), whose remote shell is cmd, so pipe a script into `wsl.exe -d Ubuntu-24.04 -u root sh -s`; in its checkout of this repo fetch tags, check out the release tag, then run `docker compose --progress plain --env-file /srv/fronycanvas-prod/compose.env -f compose.prod.yaml -p fronycanvas-prod up -d --build --wait < /dev/null` and check the tailnet UI, a write, and the public `/mcp` (401) and `/` (404).
 - Never drop `--env-file …/compose.env`: it widens both binds to `[::]`, and without it they fall back to `127.0.0.1`, which WSL relays only to the host's IPv4 loopback while the tailnet portproxy and the tunnel reach `[::1]`, so the UI and MCP both go dark. The container's own settings (`FRONY_SERVICE_KEY`, `FRONYCANVAS_ALLOWED_HOSTS`, …) live in the server's `.env`: never print it.
 - Everything outside the container (tunnel path rule, portproxy and firewall, DNS, FronyAuth keys, the backup cron, HomeServerInfo) belongs to the FronyClaude session: send it those changes instead of making them.

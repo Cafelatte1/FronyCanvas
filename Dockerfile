@@ -12,6 +12,7 @@ WORKDIR /app
 ENV FRONYCANVAS_HOST=0.0.0.0 PORT=5001 FRONYCANVAS_DATA_DIR=/data NODE_ENV=production
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
+COPY package.json ./
 COPY backend ./backend
 COPY shared ./shared
 EXPOSE 5001

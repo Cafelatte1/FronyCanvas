@@ -494,6 +494,7 @@ function App() {
             <rect x="7" y="9" width="17" height="13" rx="3" strokeWidth="1.8" />
           </svg>
           <span className="brand-name">FronyCanvas</span>
+          <span className="brand-version" aria-label={`버전 ${__APP_VERSION__}`}>v{__APP_VERSION__}</span>
         </div>
         {project && (
           <nav className="crumbs" aria-label="위치">
