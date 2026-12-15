@@ -8,6 +8,7 @@ import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { readdir } from "node:fs/promises";
+import packageInfo from "../package.json" with { type: "json" };
 import { emptyBoard } from "../shared/board.mjs";
 import { updateContent } from "../shared/board-graph.js";
 import {
@@ -494,7 +495,7 @@ async function captionOf(store, projectDir, file) {
 
 // One MCP server for one request; `caller` is FronyAuth's label for the bearer, for the log only.
 export function buildServer(store, caller = "local") {
-  const server = new Server({ name: "fronycanvas", version: "1.0.0" }, { capabilities: { tools: {} }, instructions });
+  const server = new Server({ name: "fronycanvas", version: packageInfo.version }, { capabilities: { tools: {} }, instructions });
   const run = handlers(store);
   const byName = new Map(tools.map((tool) => [tool.name, tool]));
   server.setRequestHandler(ListToolsRequestSchema, () => ({ tools }));

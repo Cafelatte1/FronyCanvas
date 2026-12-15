@@ -296,3 +296,13 @@ test("create_canvas, image candidates, view_image and set_final_image", async ()
     await client.close();
   }
 });
+
+test("the server reports the release version from package.json", async () => {
+  const { version } = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
+  const client = await connect();
+  try {
+    assert.deepEqual(client.getServerVersion(), { name: "fronycanvas", version });
+  } finally {
+    await client.close();
+  }
+});
