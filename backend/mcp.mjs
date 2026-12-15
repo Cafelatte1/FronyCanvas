@@ -18,7 +18,7 @@ import { isSnapshotId, listHistory, readSnapshot } from "./board-history.mjs";
 import { isFileId, meta as fileMeta, read as readFileBytes } from "./file-store.mjs";
 import { readSet, updateSet } from "./image-sets.mjs";
 import { AuthUnavailable, createVerifier } from "./mcp-auth.mjs";
-import { applyChanges, counts, readView } from "./mcp-edit.mjs";
+import { applyChanges, counts, findText, readView } from "./mcp-edit.mjs";
 
 export const instructions = "FronyCanvas is the owner's story-planning canvas: projects hold canvases of nodes " +
   "(title, Markdown body, image), containers that order nodes, and edges between them, each with a type and " +
@@ -51,6 +51,9 @@ const errorTable = {
   invalid_set: [false, "list_image_candidates", "The node's stored candidate list is damaged and was not changed."],
   invalid_request: [false, "help", "The request was not valid for this tool."],
   invalid_change: [false, "read_canvas", null],
+  text_not_found: [false, "find_text", null],
+  text_ambiguous: [false, "find_text", null],
+  unknown_node: [false, "read_canvas", null],
   invalid_arguments: [false, "help", null],
   unknown_tool: [false, "help", null],
   bad_request: [false, "read_canvas", "The change was refused because the canvas would not be valid (a text may be too long). Call read_canvas and try a smaller change."],
@@ -136,9 +139,21 @@ const props = {
 };
 const title = (max) => ({ type: "string", maxLength: max });
 
+const bodyEdits = {
+  type: "array", maxItems: 200,
+  description: "Replace parts of the body instead of sending it whole; not together with body. Applied in order: each old_text must occur exactly once in the body as the earlier edits left it, so include enough surrounding words, a particle too (석궁을 → 총을).",
+  items: object({
+    old_text: { type: "string", minLength: 1, maxLength: 500_000, description: "Text now in the body, exactly as read_canvas or find_text shows it." },
+    new_text: { type: "string", maxLength: 500_000, description: "What replaces it; an empty string deletes it." },
+  }, ["old_text", "new_text"]),
+};
+
 const changesSchema = object({
   add_nodes: list(object({ ref, title: title(500), type: typeArg, body: { type: "string", maxLength: 500_000, description: "Markdown." }, props }, ["title"]), "1. New nodes."),
-  update_nodes: list(object({ id: elementRef("Node"), title: title(500), type: typeArg, body: { type: "string", maxLength: 500_000 }, props }, ["id"]), "2. Changed fields of nodes; leave a field out to keep it."),
+  update_nodes: list(object({
+    id: elementRef("Node"), title: title(500), type: typeArg,
+    body: { type: "string", maxLength: 500_000, description: "The whole new body." }, edits: bodyEdits, props,
+  }, ["id"]), "2. Changed fields of nodes; leave a field out to keep it."),
   add_containers: list(object({
     ref, title: title(500), type: typeArg, props,
     children: list(elementRef("Node"), "Nodes to hold, in order. A node sits in one container at most; it moves here."),
@@ -173,7 +188,8 @@ FronyCanvas is the owner's story-planning canvas. Everything belongs to one pers
 ## Tools
 - \`list_projects\`: every project and canvas with ids and counts. Start here; never ask the person for an id. A canvas marked \`legacy\` (an old drawing not yet opened in the app) or \`damaged\` has no counts and cannot be read here.
 - \`read_project\`: a project's description and canvases.
-- \`read_canvas\`: a canvas's content, its \`revision\`, the reading-order \`outline\` and a per-node summary of image candidates.
+- \`read_canvas\`: a canvas's content, its \`revision\`, the reading-order \`outline\` and a per-node summary of image candidates. \`bodies\` limits which node bodies come back; \`known_revision\` answers only \`unchanged\` when nothing changed.
+- \`find_text\`: where a word or phrase appears on a canvas, line by line, with the \`revision\`.
 - \`create_canvas\`: a new empty canvas.
 - \`edit_canvas\`: every content change to a canvas, in one call.
 - \`list_image_candidates\`, \`pick_image_candidate\`, \`set_final_image\`, \`view_image\`: a node's image candidates.
@@ -181,10 +197,15 @@ FronyCanvas is the owner's story-planning canvas. Everything belongs to one pers
 - \`help\`: this guide.
 
 ## Revisions
-\`read_canvas\` returns a \`revision\`. \`edit_canvas\` and \`set_final_image\` need it, and are refused with \`stale_revision\` when the canvas changed since (the owner may be editing it in the browser). Then call \`read_canvas\` again and redo the change on what it shows. Each successful write returns the new revision, so a follow-up edit can use it directly.
+\`read_canvas\` and \`find_text\` return a \`revision\`. \`edit_canvas\` and \`set_final_image\` need it, and are refused with \`stale_revision\` when the canvas changed since (the owner may be editing it in the browser). Then call \`read_canvas\` again and redo the change on what it shows. Each successful write returns the new revision, so a follow-up edit can use it directly.
 
 ## edit_canvas
 One call is one saved change, one version in the history and one reload of an open tab: put everything a request needs into a single call. Changes run in this fixed order: add_nodes, update_nodes, add_containers, update_containers, place_nodes, release_nodes, add_edges, update_edges, remove, start, ends. Give a new element a \`ref\` and use it in place of an id later in the same call; the answer maps each ref to its new id in \`created\`. If any change fails, nothing is saved and the error names the change, for example \`add_edges[2].to\`.
+
+To change a few words in a long body, send \`update_nodes: [{ id, edits: [{ old_text, new_text }] }]\` instead of the whole \`body\`. Edits apply in order, and each \`old_text\` must occur exactly once in the body as the earlier edits left it: \`text_not_found\` or \`text_ambiguous\` (with the count) otherwise, and nothing is saved. Include enough surrounding words, particles too, since 석궁을 becomes 총을 and 석궁과 becomes 총과; there is no replace-all, so a word kept in some places stays. The answer's \`edited\` lists each edit's text before and after with up to 40 characters of the line around it, enough to check the change without reading the canvas again.
+
+## Reading only what you need
+A long canvas need not be read whole. \`find_text\` shows where a phrase appears (titles, bodies, props), one entry per line with the words around it, plus the \`revision\`: enough to write \`edits\` and call \`edit_canvas\` directly. \`read_canvas\` with \`bodies: [ids]\` returns those node bodies only and \`body_length\` for the rest; \`bodies: []\` gives the structure alone. Pass \`known_revision\` to get just \`{ revision, unchanged: true }\` when nothing changed since.
 
 ## Image candidates
 Outside image generators add candidates to a node through the app's REST API; they cannot be added here.
@@ -221,8 +242,21 @@ const tools = [
   },
   {
     name: "read_canvas",
-    description: "Use when the person asks what is on a canvas, wants a plot or branch summarised, asks about a scene or character, or before any change to a canvas. Needs project_id and canvas_id from list_projects. Returns the revision (pass it to edit_canvas or set_final_image), start and ends, nodes with full Markdown bodies, containers with their ordered children, edges, the outline in reading order and, per node with image candidates, how many there are and the final one. Positions and styling are left out; edits never need them.",
-    inputSchema: object({ project_id: projectId, canvas_id: canvasId }, ["project_id", "canvas_id"]),
+    description: "Use when the person asks what is on a canvas, wants a plot or branch summarised, asks about a scene or character, or before changing a canvas. Needs project_id and canvas_id from list_projects. Returns the revision (pass it to edit_canvas or set_final_image), start and ends, nodes with their Markdown bodies, containers with their ordered children, edges, the outline in reading order and, per node with image candidates, how many there are and the final one. Read only what you need: bodies picks the nodes whose body comes back (the rest show body_length, [] gives the structure alone), and known_revision answers only { revision, unchanged: true } when nothing changed since. To find a word or name across the canvas use find_text instead. Positions and styling are left out; edits never need them.",
+    inputSchema: object({
+      project_id: projectId, canvas_id: canvasId,
+      bodies: list(nodeId, "Node ids whose Markdown body to include; the other nodes show body_length. Leave out for every body, [] for none."),
+      known_revision: string("A revision you already read; if the canvas still has it, the answer is only { revision, unchanged: true }.", { pattern: "^[0-9a-f]{64}$", maxLength: 64 }),
+    }, ["project_id", "canvas_id"]),
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "find_text",
+    description: "Use when the person asks where a word, name or phrase appears on a canvas (\"where do we mention the crossbow\", \"which scenes call her 서큐버스\"), wants a term or setting made consistent, or before changing a word across scenes. Needs project_id and canvas_id from list_projects. Finds the exact text, letter case ignored, in node titles, bodies and props and in container and edge titles and props. Returns the revision, total occurrences and one match per line that holds the text: kind, id, title, field (title, body or props.<key>), line number, count and the line around it. That is enough to write update_nodes edits and call edit_canvas with this revision, without read_canvas. At most 200 lines; truncated: true beyond.",
+    inputSchema: object({
+      project_id: projectId, canvas_id: canvasId,
+      query: { type: "string", minLength: 1, maxLength: 1000, description: "The text to find, as it is written; not a pattern." },
+    }, ["project_id", "canvas_id", "query"]),
     annotations: { readOnlyHint: true },
   },
   {
@@ -233,7 +267,7 @@ const tools = [
   },
   {
     name: "edit_canvas",
-    description: "Use when the person asks to add, write, change, connect, group, reorder or delete scenes, notes, containers or connections on a canvas, or to set where the story starts or ends. Call read_canvas first and pass its revision. One call is one saved change, so put every change the request needs into a single call. Changes run in this order: add_nodes, update_nodes, add_containers, update_containers, place_nodes, release_nodes, add_edges, update_edges, remove, start, ends. Give a new element a ref (any string) and use that ref in place of an id later in the same call. Never send coordinates; new elements are placed when the canvas is opened. If any change fails nothing is saved and the error names it (for example add_edges[2].to). On stale_revision call read_canvas and redo the change on what it shows. Returns the new revision and created, mapping each ref to its new id.",
+    description: "Use when the person asks to add, write, change, connect, group, reorder or delete scenes, notes, containers or connections on a canvas, or to set where the story starts or ends. Pass the revision from read_canvas or find_text. To change a few words in a long body send update_nodes edits ([{ old_text, new_text }]), not the whole body: each old_text must occur exactly once (text_not_found or text_ambiguous otherwise, and nothing is saved), and the answer's edited shows each change with the words around it, so no read_canvas is needed to check it. One call is one saved change, so put every change the request needs into a single call. Changes run in this order: add_nodes, update_nodes, add_containers, update_containers, place_nodes, release_nodes, add_edges, update_edges, remove, start, ends. Give a new element a ref (any string) and use that ref in place of an id later in the same call. Never send coordinates; new elements are placed when the canvas is opened. If any change fails nothing is saved and the error names it (for example add_edges[2].to). On stale_revision call read_canvas and redo the change on what it shows. Returns the new revision, created (each ref to its new id) and edited.",
     inputSchema: object({ project_id: projectId, canvas_id: canvasId, revision: revisionArg, changes: changesSchema }, ["project_id", "canvas_id", "revision", "changes"]),
     annotations: { readOnlyHint: false, destructiveHint: true },
   },
@@ -359,8 +393,13 @@ function handlers(store) {
       });
     },
 
-    async read_canvas({ project_id, canvas_id }) {
+    async read_canvas({ project_id, canvas_id, bodies, known_revision }) {
       const { path, canvas, board, etag } = await readBoard(project_id, canvas_id);
+      const revision = toRevision(etag);
+      if (known_revision === revision) return text({ revision, unchanged: true });
+      bodies?.forEach((id, index) => {
+        if (!board.nodes.some((node) => node.id === id)) failWith("unknown_node", `bodies[${index}]: no node "${id}" on this canvas; read_canvas with bodies: [] lists every node id.`);
+      });
       const images = {};
       for (const node of board.nodes) {
         if (!isNodeId(node.id)) continue;
@@ -372,7 +411,12 @@ function handlers(store) {
           final: node.image ? { file: node.image, code: locate(set, node.image)?.code ?? null } : null,
         };
       }
-      return text({ revision: toRevision(etag), name: canvas.name, ...readView(board), images });
+      return text({ revision, name: canvas.name, ...readView(board, bodies), images });
+    },
+
+    async find_text({ project_id, canvas_id, query }) {
+      const { board, etag } = await readBoard(project_id, canvas_id);
+      return text({ revision: toRevision(etag), query, ...findText(board, query) });
     },
 
     async create_canvas({ project_id, name }) {
@@ -385,13 +429,12 @@ function handlers(store) {
       if (!Object.values(changes).some((value) => Array.isArray(value) ? value.length : value !== undefined)) {
         failWith("invalid_change", "changes: nothing to change was given");
       }
-      let created;
+      let result;
       const saved = await write(project_id, canvas_id, (board) => {
-        const result = applyChanges(board, changes);
-        created = result.created;
+        result = applyChanges(board, changes);
         return result.board;
       }, toEtag(revision));
-      return text({ revision: toRevision(saved.etag), created });
+      return text({ revision: toRevision(saved.etag), created: result.created, ...(result.edited.length && { edited: result.edited }) });
     },
 
     async list_image_candidates({ project_id, canvas_id, node_id }) {

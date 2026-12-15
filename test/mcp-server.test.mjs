@@ -160,7 +160,7 @@ test("tools/list shows every tool with a description within 2 KB, and the instru
     assert.match(instructions, /Call help first\./);
     const { tools } = await client.listTools();
     assert.deepEqual(tools.map((tool) => tool.name), [
-      "help", "list_projects", "read_project", "read_canvas", "create_canvas", "edit_canvas", "list_image_candidates",
+      "help", "list_projects", "read_project", "read_canvas", "find_text", "create_canvas", "edit_canvas", "list_image_candidates",
       "pick_image_candidate", "set_final_image", "view_image", "list_canvas_versions", "restore_canvas_version",
     ]);
     for (const tool of tools) assert.ok(Buffer.byteLength(tool.description) <= 2048, `${tool.name}: ${tool.description.length}`);
@@ -244,6 +244,76 @@ test("a full flow: list, read, one edit with refs, read again, one history entry
     assert.deepEqual(rows.find((item) => item.id === broken.id), { id: broken.id, name: "망가진", damaged: true });
     const damaged = await call(client, "read_canvas", { project_id: project.id, canvas_id: broken.id });
     assert.deepEqual([damaged.value.code, damaged.value.next_tool], ["invalid_board", "list_canvas_versions"]);
+  } finally {
+    await client.close();
+  }
+});
+
+test("find a word, change it with body edits on that revision, and read only what changed", async () => {
+  const project = await rest("", "POST", { name: "설정 통일" });
+  const reference = "영화 용어 ".repeat(2000);
+  const canvas = await rest(`/${project.id}/canvases`, "POST", {
+    name: "시나리오",
+    board: {
+      ...emptyBoard(),
+      nodes: [
+        { id: "hall", title: "산장 내부1", body: "사냥꾼은 가지고 있는 석궁을 겨눈다.\n사냥꾼의 석궁과 칼.", props: [{ key: "무기", value: "석궁" }] },
+        { id: "terms", title: "영화 용어 정리", body: reference, props: [] },
+      ],
+    },
+  });
+  const ids = { project_id: project.id, canvas_id: canvas.id };
+  const client = await connect();
+  try {
+    const found = await call(client, "find_text", { ...ids, query: "석궁" });
+    assert.equal(found.isError, false, JSON.stringify(found.value));
+    assert.match(found.value.revision, /^[0-9a-f]{64}$/);
+    assert.equal(found.value.total, 3);
+    assert.deepEqual(found.value.matches.map((match) => [match.id, match.field, match.line, match.text]), [
+      ["hall", "body", 1, "사냥꾼은 가지고 있는 석궁을 겨눈다."], ["hall", "body", 2, "사냥꾼의 석궁과 칼."], ["hall", "props.무기", 1, "석궁"],
+    ]);
+
+    // An ambiguous edit writes nothing and points at find_text.
+    const ambiguous = await call(client, "edit_canvas", {
+      ...ids, revision: found.value.revision, changes: { update_nodes: [{ id: "hall", edits: [{ old_text: "석궁", new_text: "총" }] }] },
+    });
+    assert.deepEqual([ambiguous.isError, ambiguous.value.code, ambiguous.value.retryable, ambiguous.value.next_tool], [true, "text_ambiguous", false, "find_text"]);
+    assert.match(ambiguous.value.message, /^update_nodes\[0\]\.edits\[0\]\.old_text: found 2 times/);
+    const missing = await call(client, "edit_canvas", {
+      ...ids, revision: found.value.revision, changes: { update_nodes: [{ id: "hall", edits: [{ old_text: "석궁을", new_text: "총을" }, { old_text: "활", new_text: "총" }] }] },
+    });
+    assert.deepEqual([missing.value.code, missing.value.next_tool], ["text_not_found", "find_text"]);
+    assert.match(missing.value.message, /^update_nodes\[0\]\.edits\[1\]\.old_text: /);
+    const same = await call(client, "read_canvas", { ...ids, known_revision: found.value.revision });
+    assert.deepEqual(same.value, { revision: found.value.revision, unchanged: true });
+
+    // The revision from find_text is enough to edit, and the answer shows each change in its line.
+    const edited = await call(client, "edit_canvas", {
+      ...ids, revision: found.value.revision,
+      changes: { update_nodes: [{ id: "hall", edits: [{ old_text: "가지고 있는 석궁을", new_text: "가지고 있는 총을" }, { old_text: "석궁과", new_text: "총과" }], props: [{ key: "무기", value: "총" }] }] },
+    });
+    assert.equal(edited.isError, false, JSON.stringify(edited.value));
+    assert.deepEqual(edited.value.edited.map((item) => item.after), ["사냥꾼은 가지고 있는 총을 겨눈다.", "사냥꾼의 총과 칼."]);
+    assert.equal((await call(client, "find_text", { ...ids, query: "석궁" })).value.total, 0);
+
+    // Only the asked body comes back; the long reference node shows its length.
+    const partial = await call(client, "read_canvas", { ...ids, bodies: ["hall"], known_revision: found.value.revision });
+    assert.equal(partial.value.revision, edited.value.revision);
+    assert.deepEqual(partial.value.nodes.map((item) => [item.id, item.body, item.body_length]), [
+      ["hall", "사냥꾼은 가지고 있는 총을 겨눈다.\n사냥꾼의 총과 칼.", undefined], ["terms", undefined, reference.length],
+    ]);
+    assert.deepEqual((await call(client, "read_canvas", { ...ids, bodies: [] })).value.nodes.map((item) => item.body), [undefined, undefined]);
+    const unknown = await call(client, "read_canvas", { ...ids, bodies: ["hall", "ghost"] });
+    assert.deepEqual([unknown.value.code, unknown.value.next_tool], ["unknown_node", "read_canvas"]);
+    assert.match(unknown.value.message, /^bodies\[1\]: no node "ghost"/);
+    const both = await call(client, "edit_canvas", {
+      ...ids, revision: edited.value.revision, changes: { update_nodes: [{ id: "hall", body: "x", edits: [{ old_text: "총을", new_text: "활을" }] }] },
+    });
+    assert.deepEqual([both.value.code, both.value.message], ["invalid_change", "update_nodes[0].edits: give body or edits, not both"]);
+    const empty = await call(client, "edit_canvas", {
+      ...ids, revision: edited.value.revision, changes: { update_nodes: [{ id: "hall", edits: [{ old_text: "", new_text: "x" }] }] },
+    });
+    assert.deepEqual([empty.value.code, empty.value.message], ["invalid_arguments", "changes.update_nodes[0].edits[0].old_text must not be empty. See the tool's inputSchema."]);
   } finally {
     await client.close();
   }
