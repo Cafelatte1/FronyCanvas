@@ -1,4 +1,5 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+import { newId } from "../../shared/board-graph.js";
 
 // One event stream per open canvas (FCV-025), none while `path` is null: `onBoard({ etag, source })` after
 // any write to the board, `onImages({ node })` after a change to a node's image candidates, and `onOpen()`
@@ -28,4 +29,41 @@ export function isIdleFor(root, { saving, editing, curating }) {
   if (saving || editing || curating) return false;
   const focused = document.activeElement;
   return !(focused && root?.contains(focused) && focused.matches("input, textarea, select, [contenteditable]"));
+}
+
+// Locks the elements this tab is editing (FCV-042) while the page is visible, so an AI's write leaves them
+// alone: the set goes to the server at once and every 10 s while it lasts, and an empty set when editing
+// stops, the tab hides or the page goes away. The server drops a set 30 s after its last renewal, so a crashed
+// tab frees its elements by itself; `seq` lets it ignore a release that arrives after the next lock.
+export function useEditLocks(path, ids) {
+  const holder = useRef(null);
+  holder.current ??= newId();
+  const seq = useRef(0);
+  const [visible, setVisible] = useState(() => document.visibilityState === "visible");
+  useEffect(() => {
+    const update = () => setVisible(document.visibilityState === "visible");
+    document.addEventListener("visibilitychange", update);
+    return () => document.removeEventListener("visibilitychange", update);
+  }, []);
+  const key = visible ? ids.join(" ") : "";
+  useEffect(() => {
+    const list = key ? key.split(" ") : [];
+    if (!path || !list.length) return undefined;
+    const send = (locked, keepalive = false) => {
+      seq.current += 1;
+      fetch(`/api/projects${path}/locks/${holder.current}`, {
+        method: "PUT", keepalive, headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids: locked, seq: seq.current }),
+      }).catch(() => {});
+    };
+    const release = () => send([], true);
+    send(list);
+    const timer = setInterval(() => send(list), 10_000);
+    window.addEventListener("pagehide", release);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("pagehide", release);
+      release();
+    };
+  }, [path, key]);
 }

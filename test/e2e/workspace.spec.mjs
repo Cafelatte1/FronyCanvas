@@ -2051,6 +2051,56 @@ test("an edit_canvas call over MCP shows its new nodes in the open tab without a
   for (const fresh of added) for (const old of existing) expect(overlaps(fresh, old)).toBe(false);
 });
 
+// lodge's acceptance test (FCV-041, FCV-042): the owner types in one node while an AI adds a long, placed node
+// on the revision it read before; the node being typed in stays locked until editing stops.
+test("while the owner types in a node, an MCP edit adds a long node beside it and cannot touch the typed one", async ({ page, request }, info) => {
+  const name = `MCP while typing ${info.project.name}`;
+  const { project, canvas, path } = await liveCanvas(request, name, [node("idea", "아이디어"), node("b", "다음 장면")]);
+  await open(page, name, "Board");
+  const client = new Client({ name: "e2e", version: "1.0.0" });
+  await client.connect(new StreamableHTTPClientTransport(new URL("http://127.0.0.1:5512/mcp"), {
+    requestInit: { headers: { Authorization: `Bearer ${mockTokens.key}` } },
+  }));
+  const tool = async (toolName, args) => JSON.parse((await client.callTool({ name: toolName, arguments: { project_id: project.id, canvas_id: canvas.id, ...args } })).content[0].text);
+  try {
+    const read = await tool("read_canvas", {});
+    await page.locator('[data-item-id="idea"]').dblclick();
+    const body = page.getByRole("textbox", { name: "노드 설명 (Markdown)" });
+    await body.click();
+    await body.pressSequentially("산장에 불이 꺼진다");
+    await savedPill(page);
+    await expect.poll(async () => (await tool("read_canvas", { bodies: [] })).nodes.find((item) => item.id === "idea").locked_by).toBe("owner");
+
+    const long = "눈보라가 산장을 덮었다. ".repeat(400);
+    const added = await tool("edit_canvas", {
+      revision: read.revision, changes: { add_nodes: [{ ref: "n", title: "LLM 대화 연출", body: long, x: 700, y: 80, width: 860, height: 600 }] },
+    });
+    expect(added.created?.n, JSON.stringify(added)).toBeTruthy();
+    expect(added.changed_since_read).toEqual([{ id: "idea", parts: ["body"] }]);
+    await expect(page.locator(`[data-item-id="${added.created.n}"]`)).toContainText("LLM 대화 연출");
+    await body.pressSequentially(", 누군가 계단을 오른다");
+    await expect(body).toBeFocused();
+
+    const refused = await tool("edit_canvas", { revision: added.revision, changes: { update_nodes: [{ id: "idea", title: "AI 제목" }] } });
+    expect([refused.code, refused.locked?.[0]?.id]).toEqual(["node_locked", "idea"]);
+
+    await savedPill(page);
+    const stored = await (await request.get(path)).json();
+    expect(stored.nodes.find((item) => item.id === "idea").body).toBe("산장에 불이 꺼진다, 누군가 계단을 오른다");
+    expect(stored.nodes.find((item) => item.id === added.created.n).body).toBe(long);
+    expect(stored.layout[added.created.n]).toEqual({ x: 700, y: 80, width: 860, height: 600 });
+
+    // Editing stops: the lock goes, and the same change now saves.
+    await page.keyboard.press("Escape");
+    await expect.poll(async () => (await tool("read_canvas", { bodies: [] })).nodes.find((item) => item.id === "idea").locked_by).toBeUndefined();
+    const renamed = await tool("edit_canvas", { revision: added.revision, changes: { update_nodes: [{ id: "idea", title: "AI 제목" }] } });
+    expect(renamed.code, JSON.stringify(renamed)).toBeUndefined();
+    await expect(page.locator('[data-item-id="idea"]')).toContainText("AI 제목");
+  } finally {
+    await client.close();
+  }
+});
+
 test("변경 이력 lists the version before an outside write and restores it", async ({ page, request }, info) => {
   const name = `History ${info.project.name}`;
   const { write } = await liveCanvas(request, name, [node("a", "원래 제목")]);

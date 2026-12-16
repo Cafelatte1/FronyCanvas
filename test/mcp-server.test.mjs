@@ -333,6 +333,44 @@ test("an edit on an older revision applies to the canvas as it is now unless it 
   }
 });
 
+test("an element the owner is editing is locked against MCP writes, shown in reads, and free once released (FCV-042)", async () => {
+  const { project, canvas } = await seededCanvas();
+  const client = await connect();
+  const ids = { project_id: project.id, canvas_id: canvas.id };
+  const lock = (locked, seq) => fetch(`${api}/${project.id}/canvases/${canvas.id}/locks/tab-holder-1`, {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: locked, seq }),
+  });
+  try {
+    const read = await call(client, "read_canvas", ids);
+    assert.equal((await lock(["intro"], 1)).status, 204);
+    assert.equal((await lock(["intro"], "x")).status, 400);
+    const shown = await call(client, "read_canvas", { ...ids, bodies: [] });
+    assert.equal(shown.value.nodes[0].locked_by, "owner");
+    assert.equal((await call(client, "find_text", { ...ids, query: "비 오는" })).value.matches[0].locked_by, "owner");
+
+    // Anything that would change it is refused whole: its fields, its place, its removal.
+    for (const changes of [{ update_nodes: [{ id: "intro", title: "새 제목" }] }, { update_nodes: [{ id: "intro", x: 0, y: 0 }] }, { remove: ["intro"], add_nodes: [{ title: "곁" }] }]) {
+      const refused = await call(client, "edit_canvas", { ...ids, revision: read.value.revision, changes });
+      assert.deepEqual([refused.value.code, refused.value.retryable, refused.value.next_tool], ["node_locked", true, "edit_canvas"]);
+      assert.deepEqual(refused.value.locked.map(({ id, locked_by }) => [id, locked_by]), [["intro", "owner"]]);
+      assert.ok(refused.value.retry_after > 0 && refused.value.retry_after <= 30);
+    }
+    // A new node beside it and an edge to it go ahead.
+    const beside = await call(client, "edit_canvas", { ...ids, revision: read.value.revision, changes: { add_nodes: [{ ref: "n", title: "곁가지" }], add_edges: [{ from: "intro", to: "n" }] } });
+    assert.equal(beside.isError, false, JSON.stringify(beside.value));
+    const versions = await call(client, "list_canvas_versions", ids);
+    const restore = await call(client, "restore_canvas_version", { ...ids, version_id: versions.value.versions[0].version_id });
+    assert.equal(restore.value.code, undefined, "restoring the board before the edge leaves intro as it is");
+
+    assert.equal((await lock([], 2)).status, 204);
+    const free = await call(client, "edit_canvas", { ...ids, revision: read.value.revision, changes: { update_nodes: [{ id: "intro", title: "새 제목" }] } });
+    assert.equal(free.isError, false, JSON.stringify(free.value));
+    assert.equal((await call(client, "read_canvas", { ...ids, bodies: [] })).value.nodes[0].locked_by, undefined);
+  } finally {
+    await client.close();
+  }
+});
+
 test("edit_canvas places and sizes a node in the same call that adds it, and answers what now overlaps (FCV-039)", async () => {
   const { project, canvas } = await seededCanvas();
   const client = await connect();
