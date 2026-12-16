@@ -1,6 +1,6 @@
 # FronyCanvas
 
-A story-planning canvas that you and an AI edit together. Write each scene as a node with a title, a Markdown body and an image, gather nodes in containers, connect them into branches, and let Claude read and change the same canvas while you work on it.
+A story-planning canvas that you and an AI edit together. Every story is built from just three pieces, on purpose: **nodes**, each a scene with a title, a Markdown body and an image; **containers** that group nodes; and **connections** (edges) that branch them. That is few enough to arrange by hand and simple enough for Claude to read and change the same canvas while you work on it.
 
 ![Connecting scenes, grouping two of them in a container, then Claude adding the next three scenes over MCP while the canvas is open](docs/demo.gif)
 
