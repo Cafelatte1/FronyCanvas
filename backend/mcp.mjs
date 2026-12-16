@@ -11,6 +11,7 @@ import { readdir } from "node:fs/promises";
 import packageInfo from "../package.json" with { type: "json" };
 import { emptyBoard } from "../shared/board.mjs";
 import { updateContent } from "../shared/board-graph.js";
+import { boardUnits, changedUnits, describeUnit, unitElement } from "../shared/board-merge.js";
 import {
   finalCandidates, isNodeId, locate, retrievalCode, setFiles, setPicked, summary,
 } from "../shared/image-set.mjs";
@@ -19,11 +20,12 @@ import { isFileId, meta as fileMeta, read as readFileBytes } from "./file-store.
 import { readSet, updateSet } from "./image-sets.mjs";
 import { AuthUnavailable, createVerifier } from "./mcp-auth.mjs";
 import { applyChanges, counts, findText, readView } from "./mcp-edit.mjs";
+import { fingerprint, recall, remember } from "./read-revisions.mjs";
 
 export const instructions = "FronyCanvas is the owner's story-planning canvas: projects hold canvases of nodes " +
   "(title, Markdown body, image), containers that order nodes, and edges between them, each with a type and " +
   "key-value properties. Ids come from list_projects and read_canvas, never from the person. Every edit carries " +
-  "the revision you read and is refused if the canvas changed since. Call help first.";
+  "the revision you read and is refused only if someone changed the same thing since. Call help first.";
 
 const descriptionLimit = 20_000;
 
@@ -33,7 +35,8 @@ const descriptionLimit = 20_000;
 const statusCodes = { 400: "bad_request", 404: "not_found", 409: "conflict", 412: "stale_revision", 413: "too_large" };
 // code -> [retryable, next tool, English message]; a null message keeps the error's own (built in English here).
 const errorTable = {
-  stale_revision: [true, "read_canvas", "The canvas changed since you read it. Call read_canvas for the new revision, redo the change on what it shows, then call again."],
+  stale_revision: [true, "read_canvas", "This revision is too old to compare with the canvas now (read over an hour ago, or before the server restarted). Call read_canvas (bodies: [] is enough for the structure) for the current revision, redo the change on what it shows, then call again."],
+  edit_conflict: [true, "read_canvas", null],
   not_found: [false, "list_projects", "There is no such project or canvas. Call list_projects for the current ids."],
   conflict: [false, "list_projects", "This project or canvas is in the trash; it can only be restored in the FronyCanvas app. Pick another one from list_projects."],
   invalid_board: [false, "list_canvas_versions", "This canvas's stored board is damaged and cannot be read. An earlier version may be restored with restore_canvas_version."],
@@ -71,12 +74,28 @@ export function toolError(error, tool) {
     return { code: "internal", message: "The server could not read or write its files. Try the same call again.", retryable: true, next_tool: tool ?? "help" };
   }
   const [retryable, next, message] = errorTable[code];
-  return { code, message: message ?? String(error.message), retryable, next_tool: next };
+  return { code, message: message ?? String(error.message), retryable, next_tool: next, ...error.details };
 }
 
 const text = (value) => ({ content: [{ type: "text", text: JSON.stringify(value) }] });
 const errorResult = (error, tool) => ({ ...text(toolError(error, tool)), isError: true });
-const failWith = (code, message) => { throw Object.assign(new Error(message ?? code), { code }); };
+const failWith = (code, message, details) => { throw Object.assign(new Error(message ?? code), { code, details }); };
+
+// Unit keys (shared/board-merge.js) as [{ id, parts }] per element, the start under id null; at most 100.
+function byElement(keys) {
+  const grouped = new Map();
+  for (const key of keys) {
+    const { id, part } = describeUnit(key);
+    if (!grouped.has(id)) grouped.set(id, new Set());
+    grouped.get(id).add(part);
+  }
+  return [...grouped].slice(0, 100).map(([id, parts]) => ({ id, parts: [...parts] }));
+}
+
+function conflictWith(conflicts) {
+  const list = conflicts.map(({ id, parts }) => `${id ?? "start"} (${parts.join(", ")})`).join("; ");
+  failWith("edit_conflict", `Since your revision someone else (the owner in the app, or another AI) changed what this edit also changes: ${list}. Nothing was saved. Read those elements again (read_canvas with bodies: [their ids], or find_text), redo the change on what they hold now, then call again with the new revision.`, { conflicts });
+}
 
 // ---------------------------------------------------------------------------------------------------
 // Argument checks: the subset of JSON Schema the tool schemas below use. The first problem names its path.
@@ -130,7 +149,7 @@ const list = (items, description) => ({ type: "array", items, maxItems: 10_000, 
 const projectId = string("Project id from list_projects.");
 const canvasId = string("Canvas id from list_projects or read_project.");
 const nodeId = string("Node id from read_canvas.");
-const revisionArg = string("The revision read_canvas (or the last edit) returned for this canvas.");
+const revisionArg = string("The revision read_canvas, find_text or your last edit returned for this canvas; the edit applies to the canvas as it is now, refused only where it changed since.");
 const fileArg = string("Image file id (64 hex characters) from list_image_candidates or read_canvas.", { pattern: "^[0-9a-f]{64}$", maxLength: 64 });
 const ref = { type: "string", minLength: 1, maxLength: 200, description: "Your own name for the new element; later changes in this call may use it in place of an id." };
 const elementRef = (what) => string(`${what}: an id from read_canvas, or a ref given earlier in this call.`);
@@ -218,7 +237,13 @@ FronyCanvas is the owner's story-planning canvas. Everything belongs to one pers
 - \`help\`: this guide.
 
 ## Revisions
-\`read_canvas\` and \`find_text\` return a \`revision\`. \`edit_canvas\` and \`set_final_image\` need it, and are refused with \`stale_revision\` when the canvas changed since (the owner may be editing it in the browser). Then call \`read_canvas\` again and redo the change on what it shows. Each successful write returns the new revision, so a follow-up edit can use it directly.
+\`read_canvas\` and \`find_text\` return a \`revision\`; \`edit_canvas\` and \`set_final_image\` need it. The owner may be editing the same canvas in the browser meanwhile, or another AI through these tools, so a write applies to the canvas as it is now, not as you read it:
+- It goes ahead when nothing it changes was changed since your revision. The answer's \`changed_since_read\` (\`[{ id, parts }]\`) then lists what did change since, which you have not seen.
+- It is refused with \`edit_conflict\` and \`conflicts: [{ id, parts }]\` only when someone changed the same part of the same element since. Read those elements again (\`read_canvas\` with \`bodies: [ids]\`, or \`find_text\`) and redo the change on what they hold now. An element removed since is the part \`exists\`.
+- Parts are an element's own fields (\`title\`, \`body\`, \`type\`, \`props\`, \`image\`, an edge's \`from\`, \`to\`, \`directed\`), \`geometry\` (x, y, width, height), \`style\`, \`nodes\` (a container's nodes and their order), \`container\` (which container holds a node), \`exists\`, \`start\` and \`end\`.
+- A body changed through \`edits\` never conflicts on \`body\`: each \`old_text\` is looked up in the body as it is now.
+- A revision read over an hour ago, or before the server restarted, can no longer be compared: \`stale_revision\`, so read again.
+Each successful write returns the new revision, so a follow-up edit can use it directly.
 
 ## edit_canvas
 One call is one saved change, one version in the history and one reload of an open tab: put everything a request needs into a single call. Changes run in this fixed order: add_nodes, update_nodes, add_containers, update_containers, place_nodes, release_nodes, add_edges, update_edges, remove, start, ends. Give a new element a \`ref\` and use it in place of an id later in the same call; the answer maps each ref to its new id in \`created\`. If any change fails, nothing is saved and the error names the change, for example \`add_edges[2].to\`.
@@ -234,7 +259,7 @@ The owner arranges the canvas on purpose (the flow's direction, notes set aside)
 - \`add_nodes\`, \`update_nodes\`, \`add_containers\` and \`update_containers\` take \`x\`, \`y\`, \`width\` (and \`height\` for nodes). They apply after every other change of the call, so one call can add, release or group an element and place it. Leave \`x\`, \`y\` out to let the app place a new element. Keep about 80 px between elements.
 - The \`edit_canvas\` answer lists in \`overlaps\` (at most 50) each pair of free nodes or containers that overlap after the call but did not before; move one of them unless the owner wants them stacked.
 - Moving free elements also reorders the unconnected part of \`outline\`, which follows x then y.
-- Every write changes the \`revision\`, so a drag in the app makes your next edit \`stale_revision\`: read again (\`known_revision\`, or \`bodies: []\`) and redo it.
+- A drag in the app changes only the \`geometry\` of what was dragged, so it stops your edit only when you place the same element (see **Revisions**).
 
 ## Reading only what you need
 A long canvas need not be read whole. \`find_text\` shows where a phrase appears (titles, bodies, props), one entry per line with up to 40 characters around it, cut without a marker so any piece of it can be an \`old_text\`, plus the \`revision\`: enough to write \`edits\` and call \`edit_canvas\` directly. \`read_canvas\` with \`bodies: [ids]\` returns those node bodies only and \`body_length\` for the rest; \`bodies: []\` gives the structure alone. Pass \`known_revision\` to get just \`{ revision, unchanged: true }\` when nothing changed since.
@@ -299,7 +324,7 @@ const tools = [
   },
   {
     name: "edit_canvas",
-    description: "Use when the person asks to add, write, change, connect, group, reorder or delete scenes, notes, containers or connections on a canvas, or to set where the story starts or ends. Pass the revision from read_canvas or find_text. To change a few words in a long body send update_nodes edits ([{ old_text, new_text }]), not the whole body: each old_text must occur exactly once (text_not_found or text_ambiguous otherwise, and nothing is saved), and the answer's edited shows each change with the words around it, so no read_canvas is needed to check it. One call is one saved change, so put every change the request needs into a single call. Changes run in this order: add_nodes, update_nodes, add_containers, update_containers, place_nodes, release_nodes, add_edges, update_edges, remove, start, ends. Give a new element a ref (any string) and use that ref in place of an id later in the same call. Nodes and containers take x, y and width (nodes height too) in the pixels read_canvas shows; positions apply after every other change, and without x and y the app places a new element. If any change fails nothing is saved and the error names it (for example add_edges[2].to). On stale_revision call read_canvas and redo the change on what it shows. Returns the new revision, created (each ref to its new id), edited, and overlaps: pairs of elements that newly overlap.",
+    description: "Use when the person asks to add, write, change, connect, group, reorder or delete scenes, notes, containers or connections on a canvas, or to set where the story starts or ends. Pass the revision from read_canvas or find_text. To change a few words in a long body send update_nodes edits ([{ old_text, new_text }]), not the whole body: each old_text must occur exactly once (text_not_found or text_ambiguous otherwise, and nothing is saved), and the answer's edited shows each change with the words around it, so no read_canvas is needed to check it. One call is one saved change, so put every change the request needs into a single call. Changes run in this order: add_nodes, update_nodes, add_containers, update_containers, place_nodes, release_nodes, add_edges, update_edges, remove, start, ends. Give a new element a ref (any string) and use that ref in place of an id later in the same call. Nodes and containers take x, y and width (nodes height too) in the pixels read_canvas shows; positions apply after every other change, and without x and y the app places a new element. If any change fails nothing is saved and the error names it (for example add_edges[2].to). The edit applies to the canvas as it is now: it is refused with edit_conflict, naming each element and part, only where someone changed the same part since your revision; on edit_conflict or stale_revision read again and redo the change. Returns the new revision, created (each ref to its new id), edited, overlaps (pairs of elements that newly overlap) and changed_since_read (what others changed since your revision).",
     inputSchema: object({ project_id: projectId, canvas_id: canvasId, revision: revisionArg, changes: changesSchema }, ["project_id", "canvas_id", "revision", "changes"]),
     annotations: { readOnlyHint: false, destructiveHint: true },
   },
@@ -320,7 +345,7 @@ const tools = [
   },
   {
     name: "set_final_image",
-    description: "Use when the person chooses which image a scene shows (\"use R1-2 for this scene\"). Needs node_id and revision from read_canvas and a file from list_image_candidates; the file must be one of that node's candidates. Saves it as the node's image in one canvas change and returns the new revision. On stale_revision call read_canvas again.",
+    description: "Use when the person chooses which image a scene shows (\"use R1-2 for this scene\"). Needs node_id and revision from read_canvas and a file from list_image_candidates; the file must be one of that node's candidates. Saves it as the node's image in one canvas change and returns the new revision. On edit_conflict or stale_revision call read_canvas again.",
     inputSchema: object({ project_id: projectId, canvas_id: canvasId, node_id: nodeId, file: fileArg, revision: revisionArg }, ["project_id", "canvas_id", "node_id", "file", "revision"]),
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
   },
@@ -349,7 +374,7 @@ export const toolList = tools;
 // Tool handlers over the backend's store.
 
 const toRevision = (etag) => etag.slice(1, -1);
-const toEtag = (value) => `"${value.replace(/^"|"$/g, "")}"`;
+const bare = (value) => value.replace(/^"|"$/g, "");
 
 function handlers(store) {
   const projectPath = (projectId) => store.folder(store.projects, projectId);
@@ -389,8 +414,46 @@ function handlers(store) {
         if (error.status === 400 && !error.code) failWith("invalid_board");
         throw error;
       }
-      return { path, canvas, board, etag: store.revision(document) };
+      const etag = store.revision(document);
+      remember(`${projectId}/${canvasId}`, toRevision(etag), () => boardUnits(board));
+      return { path, canvas, board, etag };
     });
+  }
+
+  // One MCP write, applied to the board as it is now (FCV-041). `apply(board)` answers { board, anchored? }.
+  // When the canvas moved on since `revision`, the write still goes ahead unless it changes a unit (an element
+  // and field group, shared/board-merge.js) that changed since too; a body changed only through `edits`
+  // (`anchored`) finds its place by content and never counts. A revision no longer kept is stale.
+  async function writeOnLatest(projectId, canvasId, revision, apply) {
+    const canvas = `${projectId}/${canvasId}`;
+    revision = bare(revision);
+    let outcome;
+    const saved = await store.writeBoard(projectId, canvasId, (board, { etag }) => {
+      const base = toRevision(etag) === revision ? null : recall(canvas, revision);
+      if (toRevision(etag) !== revision && !base) failWith("stale_revision");
+      const before = boardUnits(board);
+      const since = base ? changedUnits(base, fingerprint(before)) : [];
+      let result;
+      try {
+        result = apply(board);
+      } catch (error) {
+        const removed = error.missing && ["node", "container", "edge"].some((kind) => base?.has(`${kind}:${error.missing}`));
+        if (removed) conflictWith([{ id: error.missing, parts: ["exists"] }]);
+        throw error;
+      }
+      const after = boardUnits(result.board);
+      if (base) {
+        const changed = new Set(since);
+        const clashes = changedUnits(before, after).filter((key) =>
+          changed.has(key) && !(describeUnit(key).part === "body" && result.anchored?.has(unitElement(key))));
+        if (clashes.length) conflictWith(byElement(clashes));
+      }
+      outcome = { result, after, since };
+      return result.board;
+    }, { source: "mcp" });
+    remember(canvas, toRevision(saved.etag), () => outcome.after);
+    const changedSince = byElement(outcome.since);
+    return { revision: toRevision(saved.etag), result: outcome.result, ...(changedSince.length && { changed_since_read: changedSince }) };
   }
 
   async function imageInfo(projectId, file) {
@@ -400,8 +463,6 @@ function handlers(store) {
       generation: info?.generation ?? {}, extra: info?.extra ?? {},
     };
   }
-
-  const write = (projectId, canvasId, change, ifMatch) => store.writeBoard(projectId, canvasId, change, { source: "mcp", ifMatch });
 
   return {
     help: () => ({ content: [{ type: "text", text: guide }] }),
@@ -461,14 +522,11 @@ function handlers(store) {
       if (!Object.values(changes).some((value) => Array.isArray(value) ? value.length : value !== undefined)) {
         failWith("invalid_change", "changes: nothing to change was given");
       }
-      let result;
-      const saved = await write(project_id, canvas_id, (board) => {
-        result = applyChanges(board, changes);
-        return result.board;
-      }, toEtag(revision));
+      const { result, ...written } = await writeOnLatest(project_id, canvas_id, revision, (board) => applyChanges(board, changes));
       return text({
-        revision: toRevision(saved.etag), created: result.created,
+        revision: written.revision, created: result.created,
         ...(result.edited.length && { edited: result.edited }), ...(result.overlaps.length && { overlaps: result.overlaps }),
+        ...(written.changed_since_read && { changed_since_read: written.changed_since_read }),
       });
     },
 
@@ -505,11 +563,14 @@ function handlers(store) {
       const { canvasPath } = await store.storedNode({ projectId: project_id, canvasId: canvas_id, nodeId: node_id });
       const set = await readSet(canvasPath, node_id);
       if (!setFiles(set).includes(file)) failWith("unknown_file");
-      const saved = await write(project_id, canvas_id, (board) => {
-        if (!board.nodes.some((node) => node.id === node_id)) failWith("node_not_found");
-        return updateContent(board, node_id, { image: file });
-      }, toEtag(revision));
-      return text({ revision: toRevision(saved.etag), node: node_id, image: { file, code: locate(set, file)?.code ?? null } });
+      const written = await writeOnLatest(project_id, canvas_id, revision, (board) => {
+        if (!board.nodes.some((node) => node.id === node_id)) throw Object.assign(new Error("node_not_found"), { code: "node_not_found", missing: node_id });
+        return { board: updateContent(board, node_id, { image: file }) };
+      });
+      return text({
+        revision: written.revision, node: node_id, image: { file, code: locate(set, file)?.code ?? null },
+        ...(written.changed_since_read && { changed_since_read: written.changed_since_read }),
+      });
     },
 
     async view_image({ project_id, file }) {

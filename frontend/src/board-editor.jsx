@@ -21,6 +21,7 @@ import { colorsFor } from "./palette.js";
 import { BoardInspector, SelectionTitle, StoryPreview } from "./board-inspector.jsx";
 import { FlowOutline } from "./flow-outline.jsx";
 import { request, useCanvasSave } from "./storage.js";
+import { boardUnits, changedUnits, mergeOnto } from "../../shared/board-merge.js";
 import { isIdleFor } from "./live-board.js";
 import { ImageCuration, imageStatus } from "./image-curation.jsx";
 import { ContainerCard, NodeCard } from "./board-item.jsx";
@@ -113,7 +114,32 @@ function useBoardDocument(initial, save) {
     setBoard(current.current);
   }, []);
 
-  return { board, current, edit, history, replace, canUndo: past.current.length > 0, canRedo: future.current.length > 0 };
+  // Takes in `theirs`, stored elsewhere, under what this tab changed since `base` (FCV-041), and answers
+  // { board, changed } or null on a conflict. Undo and redo steps are merged the same way, so an undo never
+  // drops what came in; the steps furthest back that no longer merge are dropped.
+  const rebase = useCallback((base, theirs) => {
+    const merge = mergeOnto(base, theirs);
+    const result = merge(current.current);
+    if (!result.board) return null;
+    const carry = (steps) => {
+      const kept = [];
+      for (let index = steps.length - 1; index >= 0; index -= 1) {
+        const step = merge(steps[index]).board;
+        if (!step) break;
+        kept.unshift(step);
+      }
+      return kept;
+    };
+    past.current = carry(past.current);
+    future.current = carry(future.current);
+    current.current = result.board;
+    setBoard(result.board);
+    return { board: result.board, changed: changedUnits(boardUnits(theirs), boardUnits(result.board)).length > 0 };
+  }, []);
+
+  return {
+    board, current, edit, history, replace, rebase, canUndo: past.current.length > 0, canRedo: future.current.length > 0,
+  };
 }
 
 export function BoardEditor(props) {
@@ -201,9 +227,10 @@ function BoardWorkspace({
   // A save that stored inline images answers with their ids; the editor then drops the inline copies.
   const stored = useRef(null);
   const checkRemote = useRef(() => {});
+  const rebaseRemote = useRef(null);
   const save = useCanvasSave(path, active.board, active.etag, useCallback((files) => stored.current?.(files), []),
-    useCallback(() => checkRemote.current(), []));
-  const { board, current, edit, history, replace, canUndo, canRedo } = useBoardDocument(active.board, save.onChange);
+    useCallback(() => checkRemote.current(), []), useCallback((base, theirs) => rebaseRemote.current(base, theirs), []));
+  const { board, current, edit, history, replace, rebase, canUndo, canRedo } = useBoardDocument(active.board, save.onChange);
   stored.current = (files) => replace((document) => withFileRefs(document, files));
   const flow = useReactFlow();
   // A reload keeps what was selected, where it still exists.
@@ -285,9 +312,24 @@ function BoardWorkspace({
   const selectionRef = useRef(selection);
   selectionRef.current = selection;
   const idle = useCallback(() => isIdleFor(workspace.current, { saving: !save.isIdle(), ...idleState.current }), [save.isIdle]);
+  // While a card is being edited or a field has focus, the stored board is merged in instead (FCV-041).
+  rebaseRemote.current = (base, theirs) => {
+    const merged = rebase(base, theirs);
+    if (!merged) return null;
+    const exists = (id) => kindOf(merged.board, id);
+    setSelection((kept) => kept.items.every(exists) && kept.links.every(exists)
+      ? kept : { items: kept.items.filter(exists), links: kept.links.filter(exists) });
+    setEditingId((id) => id && exists(id) ? id : null);
+    setNotice(reloadedNotice);
+    return merged;
+  };
   checkRemote.current = async () => {
     const seen = remote.current;
-    if (reloading.current || !mounted.current || !seen || seen === save.currentRevision() || !idle()) return;
+    if (reloading.current || !mounted.current || !seen || seen === save.currentRevision()) return;
+    if (!idle()) {
+      if (save.isIdle()) save.takeRemote();
+      return;
+    }
     reloading.current = true;
     try {
       const { data, etag } = await request(path, "GET", undefined, { details: true });

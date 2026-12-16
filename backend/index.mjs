@@ -191,8 +191,8 @@ async function boardDocument(path) {
 // `ifMatch` when given, validates and externalizes, keeps the previous board in the edit history when
 // the policy (or `force`) says so, writes atomically and tells the canvas's open streams. PUT, restore
 // and any later writer (MCP) go through it. Returns { etag, files }.
-// `document` may instead be a transform `(current) => next`: it gets the stored board as validated v2
-// and runs under the same lock hold as the read and the write (MCP edits, FCV-021).
+// `document` may instead be a transform `(current, { etag }) => next`: it gets the stored board as validated
+// v2 and its revision, and runs under the same lock hold as the read and the write (MCP edits, FCV-021, FCV-041).
 async function writeBoard(projectId, canvasId, document, { source, ifMatch, force = false }) {
   const transform = typeof document === "function" ? document : null;
   const given = transform ? null : validateBoard(document);
@@ -200,7 +200,7 @@ async function writeBoard(projectId, canvasId, document, { source, ifMatch, forc
     const { path } = await canvasMetadata(projectId, canvasId);
     const current = await boardDocument(path);
     if (ifMatch !== undefined && ifMatch !== revision(current)) fail(412, "다른 곳에서 캔버스가 변경되었습니다.");
-    const board = transform ? validateBoard(await transform(storedBoard(current))) : given;
+    const board = transform ? validateBoard(await transform(storedBoard(current), { etag: revision(current) })) : given;
     const { board: stored, files } = await externalize(folder(projects, projectId), board);
     const updated = json(stored);
     // Only a board.json is kept: a legacy drawing.excalidraw is not a board a restore could take.
