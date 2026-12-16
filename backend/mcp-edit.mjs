@@ -7,6 +7,7 @@ import {
   outline, placeInContainer, propsError, releaseFromContainer, removeElements, setEnd, setFrame, setGeometry, setStart, textLimits,
   updateContent,
 } from "../shared/board-graph.js";
+import { validateBoard } from "../shared/board.mjs";
 
 export class ChangeError extends Error {
   constructor(path, message, code = "invalid_change") {
@@ -216,6 +217,64 @@ function placedFrames(before, after, created) {
       || before.layout[id]?.fit !== after.layout[id]?.fit)
     .slice(0, frameLimit)
     .map(({ id }) => ({ id, ...geometryView(after, id) }));
+}
+
+// Copies of `ids` (nodes, and containers with their nodes) from `source` into `target` (FCV-065): content,
+// image, type, props and layout as they are, under new ids, with the edges among them. A node whose container
+// stays behind comes out free where it was drawn. `place` is { offset: { x, y } } or { at: { x, y } } for the
+// copies' top-left, else they keep their coordinates. Returns { board, ids (old → new), removable (what a move
+// takes out of the source), left (edges to what stays behind), overlaps, frames }.
+export function copyElements(source, ids, target, place = {}) {
+  ids.forEach((id, index) => {
+    if (!source.nodes.some((node) => node.id === id) && !source.containers.some((item) => item.id === id)) {
+      fail(`ids[${index}]`, `no node or container "${id}" on the source canvas; read_canvas lists its ids`);
+    }
+  });
+  const selected = new Set(ids);
+  const containers = source.containers.filter(({ id }) => selected.has(id));
+  const nodeIds = new Set([...source.nodes.filter(({ id }) => selected.has(id)).map(({ id }) => id), ...containers.flatMap((item) => item.nodes)]);
+  const included = new Set([...nodeIds, ...containers.map(({ id }) => id)]);
+  const edges = source.edges.filter(({ from, to }) => included.has(from) && included.has(to));
+  const left = source.edges.filter(({ from, to }) => included.has(from) !== included.has(to))
+    .map(({ id, from, to, title }) => ({ id, from, to, title }));
+  const renamed = new Map([...included, ...edges.map(({ id }) => id)].map((id) => [id, newId()]));
+  const inCopied = new Set(containers.flatMap((item) => item.nodes));
+  const layout = {};
+  for (const id of renamed.keys()) {
+    let entry = source.layout[id];
+    if (nodeIds.has(id) && !inCopied.has(id) && containerOf(source, id)) {
+      // Out of a container that stays: free, where it was drawn.
+      const frame = elementFrame(source, id);
+      const { dx, dy, ...own } = entry ?? {};
+      entry = frame ? { ...own, x: frame.x, y: frame.y, width: frame.width } : own;
+    }
+    if (entry && Object.keys(entry).length) layout[id] = entry;
+  }
+  // Top-level copies with a place move together.
+  const top = [...included].filter((id) => !inCopied.has(id) && layout[id]?.x !== undefined && layout[id]?.y !== undefined);
+  let shift = place.offset ?? { x: 0, y: 0 };
+  if (place.at && top.length) {
+    const frames = top.map((id) => elementFrame(source, id) ?? layout[id]);
+    shift = { x: place.at.x - Math.min(...frames.map(({ x }) => x)), y: place.at.y - Math.min(...frames.map(({ y }) => y)) };
+  }
+  const nextLayout = { ...target.layout };
+  for (const [id, entry] of Object.entries(layout)) {
+    nextLayout[renamed.get(id)] = top.includes(id) ? { ...entry, x: entry.x + shift.x, y: entry.y + shift.y } : entry;
+  }
+  const board = validateBoard({
+    ...target,
+    nodes: [...target.nodes, ...source.nodes.filter(({ id }) => nodeIds.has(id)).map((node) => ({ ...node, id: renamed.get(node.id) }))],
+    containers: [...target.containers, ...containers.map((item) => ({ ...item, id: renamed.get(item.id), nodes: item.nodes.map((id) => renamed.get(id)) }))],
+    edges: [...target.edges, ...edges.map((edge) => ({ ...edge, id: renamed.get(edge.id), from: renamed.get(edge.from), to: renamed.get(edge.to) }))],
+    layout: nextLayout,
+    start: target.start ?? (target.nodes.length || !nodeIds.has(source.start) ? null : renamed.get(source.start)),
+    ends: [...target.ends, ...source.ends.filter((id) => nodeIds.has(id)).map((id) => renamed.get(id))],
+  });
+  const made = [...renamed].filter(([id]) => included.has(id)).map(([, id]) => id);
+  return {
+    board, ids: Object.fromEntries(renamed), removable: [...included], left,
+    overlaps: newOverlaps(target, board), frames: placedFrames(target, board, made),
+  };
 }
 
 export function applyChanges(original, changes) {

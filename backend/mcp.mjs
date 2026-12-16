@@ -10,7 +10,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprot
 import { readdir } from "node:fs/promises";
 import packageInfo from "../package.json" with { type: "json" };
 import { emptyBoard, validateBoard } from "../shared/board.mjs";
-import { textLimits, updateContent } from "../shared/board-graph.js";
+import { removeElements, textLimits, updateContent } from "../shared/board-graph.js";
 import { boardUnits, changedUnits, describeUnit, unitElement } from "../shared/board-merge.js";
 import {
   finalCandidates, isNodeId, locate, retrievalCode, setFiles, setPicked, summary,
@@ -19,7 +19,7 @@ import { isSnapshotId, listHistory, readSnapshot } from "./board-history.mjs";
 import { isFileId, meta as fileMeta, read as readFileBytes } from "./file-store.mjs";
 import { readSet, updateSet } from "./image-sets.mjs";
 import { AuthUnavailable, createVerifier } from "./mcp-auth.mjs";
-import { applyChanges, counts, editDescription, findText, readView } from "./mcp-edit.mjs";
+import { applyChanges, copyElements, counts, editDescription, findText, readView } from "./mcp-edit.mjs";
 import { fingerprint, recall, remember } from "./read-revisions.mjs";
 import { lockedElements } from "./element-locks.mjs";
 import { ownerView } from "./owner-views.mjs";
@@ -185,6 +185,18 @@ const revisionArg = string("The revision read_canvas, find_text or your last edi
 const fileArg = string("Image file id (64 hex characters) from list_image_candidates or read_canvas.", { pattern: "^[0-9a-f]{64}$", maxLength: 64 });
 const ref = { type: "string", minLength: 1, maxLength: 200, description: "Your own name for the new element; later changes in this call may use it in place of an id." };
 const elementRef = (what) => string(`${what}: an id from read_canvas, or a ref given earlier in this call.`);
+// copy_nodes and move_nodes (FCV-065).
+const revisionOf = (side) => string(`The revision read_canvas gave for the ${side} canvas.`);
+const point = (description) => ({ ...object({ x: { type: "number", minimum: -1_000_000, maximum: 1_000_000 }, y: { type: "number", minimum: -1_000_000, maximum: 1_000_000 } }, ["x", "y"]), description });
+const copyArgs = {
+  project_id: string("Project id from list_projects; both canvases are in it."),
+  from_canvas_id: string("The source canvas id."),
+  to_canvas_id: string("The target canvas id."),
+  to_revision: revisionOf("target"),
+  ids: { type: "array", minItems: 1, maxItems: 500, items: string("A node or container id on the source canvas; a container brings all its nodes."), description: "What to copy or move." },
+  offset: point("Move the copies by this much from their coordinates; not with at."),
+  at: point("Put the copies' top-left here, keeping their arrangement; not with offset."),
+};
 const typeArg = { type: "string", maxLength: textLimits.type, description: "Free-form kind, such as 장면 or 인물; an empty string clears it." };
 const props = {
   type: "array", maxItems: 200,
@@ -275,6 +287,7 @@ FronyCanvas is the owner's story-planning canvas. Everything belongs to one pers
 - \`find_text\`: where a word or phrase appears on a canvas, line by line, with the \`revision\`.
 - \`create_canvas\`: a new empty canvas.
 - \`edit_canvas\`: every content change to a canvas, in one call.
+- \`copy_nodes\`, \`move_nodes\`: nodes and containers to another canvas of the project, with their bodies, images and the edges among them; the answer maps each old id to its new one.
 - \`list_image_candidates\`, \`pick_image_candidate\`, \`set_final_image\`, \`view_image\`: a node's image candidates.
 - \`list_canvas_versions\`, \`restore_canvas_version\`: the canvas's edit history.
 - \`help\`: this guide.
@@ -374,6 +387,18 @@ const tools = [
       description: { type: "string", maxLength: descriptionLimit, description: "The whole new description in Markdown, at most 20,000 characters; not together with edits." },
       edits: { ...bodyEdits, description: "Replace parts of the description instead of sending it whole; not together with description. Applied in order: each old_text must occur exactly once as the earlier edits left it." },
     }, ["project_id", "revision"]),
+    annotations: { readOnlyHint: false, destructiveHint: true },
+  },
+  {
+    name: "copy_nodes",
+    description: "Use when the person asks to copy or duplicate scenes, a storyline, a branch or a container from one canvas to another canvas of the same project (for example to start a new draft canvas from the old one). Needs the canvas ids from list_projects, the element ids from read_canvas of the source, and to_revision from read_canvas of the target. Copies each node's title, body, type, props, image and image candidates, each container with all its nodes, and every edge between the copied elements, under new ids; a node whose container is not copied comes out free where it was drawn. Edges to elements not copied are not copied and come back in edges_left_behind. The copies keep their coordinates unless offset or at moves them. One call writes the target once. Returns ids (each source id to its copy's id, ready for edit_canvas), to_revision, frames and overlaps with what was on the target. To take them out of the source too use move_nodes; within one canvas use edit_canvas.",
+    inputSchema: object({ ...copyArgs }, ["project_id", "from_canvas_id", "to_canvas_id", "to_revision", "ids"]),
+    annotations: { readOnlyHint: false, destructiveHint: false },
+  },
+  {
+    name: "move_nodes",
+    description: "Use when the person asks to move scenes, a storyline, a branch or a container from one canvas to another canvas of the same project. Needs the canvas ids from list_projects, the element ids and from_revision from read_canvas of the source, and to_revision from read_canvas of the target. Works as copy_nodes (same ids, offset, at and answer) and then removes the moved elements from the source, with every edge that touched them; edges to elements left behind come back in edges_left_behind. Nothing changes if either side is refused: stale_revision, edit_conflict when a moved element changed in the source since from_revision, or node_locked while the owner edits one of them. Returns ids, to_revision, from_revision, frames and overlaps. Within one canvas use edit_canvas.",
+    inputSchema: object({ ...copyArgs, from_revision: revisionOf("source") }, ["project_id", "from_canvas_id", "from_revision", "to_canvas_id", "to_revision", "ids"]),
     annotations: { readOnlyHint: false, destructiveHint: true },
   },
   {
@@ -520,6 +545,59 @@ function handlers(store) {
     return { revision: toRevision(saved.etag), result: outcome.result, ...(changedSince.length && { changed_since_read: changedSince }) };
   }
 
+  // Whether a move may take `ids` out of the source canvas now (FCV-065): the revision is one this server
+  // handed out, none of them changed since, and the owner is editing none of them. Writes nothing, so a move
+  // refused here leaves both canvases as they were.
+  function checkRemovable(projectId, canvasId, revision, board, etag, ids) {
+    const canvas = `${projectId}/${canvasId}`;
+    revision = bare(revision);
+    const base = toRevision(etag) === revision ? null : recall(canvas, revision);
+    if (toRevision(etag) !== revision && !base) failWith("stale_revision");
+    const now = boardUnits(board);
+    const touched = changedUnits(now, boardUnits(removeElements(board, ids)));
+    refuseLocked(canvas, touched);
+    if (base) {
+      const changed = new Set(changedUnits(base, fingerprint(now)));
+      const clashes = touched.filter((key) => changed.has(key));
+      if (clashes.length) conflictWith(byElement(clashes));
+    }
+  }
+
+  // copy_nodes and move_nodes (FCV-065): the target gets the copies in one write, their image candidates
+  // follow, and a move then takes the originals out of the source. Should that last write still be refused,
+  // the target takes its copies back, so the call changes neither canvas.
+  async function copyNodes({ project_id, from_canvas_id, from_revision, to_canvas_id, to_revision, ids, offset, at }, move) {
+    if (from_canvas_id === to_canvas_id) failWith("invalid_arguments", "The source and target are the same canvas; edit_canvas moves elements within a canvas.");
+    if (offset && at) failWith("invalid_arguments", "Give offset or at, not both.");
+    const { path: fromPath, board: source, etag } = await readBoard(project_id, from_canvas_id);
+    const preview = copyElements(source, ids, validateBoard(emptyBoard()));
+    if (move) checkRemovable(project_id, from_canvas_id, from_revision, source, etag, preview.removable);
+    const written = await writeOnLatest(project_id, to_canvas_id, to_revision, (board) => copyElements(source, ids, board, { offset, at }));
+    const copied = written.result;
+    const { path: toPath } = await store.withProjectLock(project_id, () => store.canvasMetadata(project_id, to_canvas_id));
+    for (const node of source.nodes) {
+      const copy = copied.ids[node.id];
+      if (!copy || !isNodeId(node.id)) continue;
+      const set = await readSet(fromPath, node.id);
+      if (set.retrieval.length) await updateSet(toPath, copy, () => ({ ...set, node: copy }));
+    }
+    let moved = null;
+    if (move) {
+      try {
+        moved = await writeOnLatest(project_id, from_canvas_id, from_revision, (board) => ({ board: removeElements(board, copied.removable) }));
+      } catch (error) {
+        await writeOnLatest(project_id, to_canvas_id, written.revision, (board) => ({ board: removeElements(board, Object.values(copied.ids)) }))
+          .catch((undo) => log("mcp", "move_undo_failed", errorFields(undo), "error"));
+        throw error;
+      }
+    }
+    return text({
+      ids: copied.ids, to_revision: written.revision, ...(moved && { from_revision: moved.revision }),
+      ...(copied.left.length && { edges_left_behind: copied.left }),
+      ...(copied.frames.length && { frames: copied.frames }), ...(copied.overlaps.length && { overlaps: copied.overlaps }),
+    });
+  }
+
   async function imageInfo(projectId, file) {
     const info = await fileMeta(projectPath(projectId), file);
     return {
@@ -606,6 +684,9 @@ function handlers(store) {
       const { board, etag } = await readBoard(project_id, canvas_id);
       return text({ revision: toRevision(etag), query, ...lockedView(`${project_id}/${canvas_id}`, findText(board, query)) });
     },
+
+    copy_nodes: (args) => copyNodes(args, false),
+    move_nodes: (args) => copyNodes(args, true),
 
     async create_canvas({ project_id, name }) {
       const canvas = await store.createCanvas(project_id, { name, board: emptyBoard() });
