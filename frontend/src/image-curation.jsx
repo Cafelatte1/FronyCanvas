@@ -179,9 +179,13 @@ export function ImageCuration({ path, projectPath, node, choose, onSet, close, r
     if (draft) rail.current?.querySelector(`[data-file="${draft.file}"]`)?.scrollIntoView?.({ block: "nearest" });
   }, [draft?.file]);
 
+  // Keys keep working after a click: the view takes focus back when it left it, or when it sits on a button
+  // the change disabled, which WebKit leaves focused (removing a refined image shows its draft, whose remove
+  // button is off).
   function keepFocus() {
     requestAnimationFrame(() => {
-      if (root.current && !root.current.contains(document.activeElement)) root.current.focus({ preventScroll: true });
+      const active = document.activeElement;
+      if (root.current && (!root.current.contains(active) || active.disabled)) root.current.focus({ preventScroll: true });
     });
   }
 
