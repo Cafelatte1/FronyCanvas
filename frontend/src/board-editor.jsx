@@ -9,11 +9,11 @@ import {
 } from "./board-clipboard.js";
 import { downloadBoard } from "./board-export.js";
 import {
-  addEdge, childOffsets, containerPadding, defaultNodeHeight, groupNodes, imageRefs, moveEdge, placeInContainer,
+  addEdge, childFrames, containerBox, groupNodes, imageRefs, moveEdge, placeInContainer,
   outline, releaseFromContainer, removeElements, setEnd, setStart, withFileRefs,
 } from "../../shared/board-graph.js";
 import {
-  containerOf, containerSize, containerWidth, defaultLinkColor, elementFrame, insertNode, makeContainer, makeNode,
+  containerOf, containerWidth, defaultLinkColor, elementFrame, insertNode, makeContainer, makeNode,
   nodeKind, nodeSize, safeColor, updateElement, withUsedFiles,
 } from "./board-model.js";
 import { imageSrc, inlineCached, inlineImages, uploadImage, warmImages } from "./image-files.js";
@@ -58,25 +58,15 @@ function containerAt(board, point) {
   }) ?? null;
 }
 
-// The index a node dropped at `y` takes among the container's other children, measured as they are drawn,
-// so a child dropped near its own slot keeps it.
-function dropIndex(board, container, nodeId, y) {
-  const frame = elementFrame(board, container.id);
-  const offsets = childOffsets(board, container);
-  return container.nodes.filter((id, index) =>
-    id !== nodeId && frame.y + offsets[index].y + (board.layout[id]?.height ?? defaultNodeHeight) / 2 < y).length;
-}
-
-// Puts a node where it was dropped: into the container under `point`, out of its old one, or just moved.
+// Puts a node where it was dropped, its top-left at `at` (FCV-053). A node in a container stays in it wherever
+// it lands, and the container grows around it; it leaves only through 컨테이너에서 빼기. A free node dropped
+// with the pointer over a container joins it there.
 function dropNode(board, nodeId, at, point) {
   const parent = containerOf(board, nodeId);
+  if (parent) return placeInContainer(board, nodeId, parent.id, parent.nodes.indexOf(nodeId), at);
   const target = containerAt(board, point);
-  if (target) {
-    const index = dropIndex(board, target, nodeId, point.y);
-    if (target === parent && index === parent.nodes.indexOf(nodeId)) return board;
-    return placeInContainer(board, nodeId, target.id, index);
-  }
-  return parent ? releaseFromContainer(board, nodeId, at) : updateElement(board, nodeId, at);
+  if (target) return placeInContainer(board, nodeId, target.id, target.nodes.length, at);
+  return updateElement(board, nodeId, at);
 }
 
 // Where a double-click on a node card landed (FCV-051): a place in its title or in its body's Markdown, or null.
@@ -286,6 +276,16 @@ function BoardWorkspace({
   const update = useCallback((id, patch) => {
     edit((document) => updateElement(document, id, patch));
   }, [edit]);
+  // Releases a node beside its container, level with where it was drawn.
+  const releaseNode = useCallback((id) => {
+    edit((document) => {
+      const parent = containerOf(document, id);
+      const frame = elementFrame(document, id);
+      const box = parent && elementFrame(document, parent.id);
+      if (!frame || !box) return document;
+      return releaseFromContainer(document, id, { x: box.x + box.width + 40, y: frame.y });
+    });
+  }, [edit]);
   // The view reads the stored board, so a node made a moment ago is saved first.
   const openImages = useCallback((id) => {
     setEditingId(null);
@@ -407,13 +407,15 @@ function BoardWorkspace({
   const nodes = useMemo(() => {
     const dark = colorMode === "dark";
     const view = (id, base) => ({ ...base, ...live[id] });
+    // A container is drawn as the frame around its nodes, and each node from that frame's top-left (FCV-053).
+    // While a node is dragged or resized its container keeps its frame; the drop sizes it again.
     const containers = board.containers.map((container) => {
       const layout = board.layout[container.id] ?? {};
-      const size = containerSize(board, container);
-      const at = view(container.id, { x: layout.x ?? 0, y: layout.y ?? 0, width: size.width });
+      const box = containerBox(board, container);
+      const at = view(container.id, { x: (layout.x ?? 0) + box.x, y: (layout.y ?? 0) + box.y, width: box.width });
       return {
         id: container.id, type: "container",
-        position: { x: at.x, y: at.y }, width: at.width, height: size.height,
+        position: { x: at.x, y: at.y }, width: at.width, height: box.height,
         selected: selection.items.includes(container.id),
         ariaLabel: container.title || t("컨테이너"),
         data: { kind: "container", container, look: layout, dark },
@@ -425,14 +427,13 @@ function BoardWorkspace({
       const editing = node.id === editingId;
       let base;
       if (parent) {
-        const offset = childOffsets(board, parent)[parent.nodes.indexOf(node.id)];
-        const width = (board.layout[parent.id]?.width ?? containerWidth) - containerPadding * 2;
-        base = { x: offset.x, y: offset.y, width, height: layout.height ?? nodeSize[1] };
+        const frame = childFrames(board, parent)[parent.nodes.indexOf(node.id)];
+        const box = containerBox(board, parent);
+        base = { ...frame, x: frame.x - box.x, y: frame.y - box.y };
       } else {
         base = { x: layout.x ?? 0, y: layout.y ?? 0, width: layout.width ?? nodeSize[0], height: layout.height ?? nodeSize[1] };
       }
       const at = view(node.id, base);
-      if (parent) at.width = base.width;
       return {
         id: node.id, type: "node", ...(parent && { parentId: parent.id }),
         position: { x: at.x, y: at.y }, width: at.width, height: at.height,
@@ -442,12 +443,12 @@ function BoardWorkspace({
           kind: "node", node, look: { ...layout, width: at.width, height: at.height },
           src: imageSrc(board, projectPath, node.image, { thumb: true }),
           role: nodeKind(board, node.id), dark, editing, editAt: editing ? editStart.current : null, update, finish: finishEditing, pickImage, openImages,
-          imageStatus: imageStatus(imageSets[node.id]), fixedWidth: parent ? base.width : undefined,
+          imageStatus: imageStatus(imageSets[node.id]), release: parent ? releaseNode : undefined,
         },
       };
     });
     return [...containers, ...cards];
-  }, [board, live, selection.items, colorMode, editingId, update, finishEditing, pickImage, openImages, imageSets, projectPath]);
+  }, [board, live, selection.items, colorMode, editingId, update, finishEditing, pickImage, openImages, releaseNode, imageSets, projectPath]);
 
   // Fetch the selection's stored images ahead, so a copy can put them inline at once.
   useEffect(() => {
@@ -491,7 +492,7 @@ function BoardWorkspace({
     edit((document) => {
       let next = insertNode(transform(document), node, { x: at.x, y: at.y });
       const target = containerAt(document, at);
-      if (target) next = placeInContainer(next, node.id, target.id, dropIndex(document, target, node.id, at.y));
+      if (target) next = placeInContainer(next, node.id, target.id, target.nodes.length, at);
       return next;
     });
     editContent(node.id);
@@ -562,16 +563,6 @@ function BoardWorkspace({
     setSelection({ items: [container.id], links: [] });
   }
 
-  // Releases a node beside its container, level with where it was drawn.
-  function releaseNode(id) {
-    edit((document) => {
-      const parent = containerOf(document, id);
-      const frame = elementFrame(document, id);
-      const box = parent && elementFrame(document, parent.id);
-      if (!frame || !box) return document;
-      return releaseFromContainer(document, id, { x: box.x + box.width + 40, y: frame.y });
-    });
-  }
 
   function openPasteMenu(event) {
     event.preventDefault();
@@ -691,8 +682,12 @@ function BoardWorkspace({
         return next;
       });
     }
-    if (Object.keys(committed).length) edit((document) => Object.entries(committed).reduce(
-      (next, [id, patch]) => updateElement(next, id, patch), document));
+    // A resized node in a container reports its place from the container's frame; the board takes canvas pixels.
+    if (Object.keys(committed).length) edit((document) => Object.entries(committed).reduce((next, [id, patch]) => {
+      const parent = patch.x !== undefined && containerOf(document, id);
+      const box = parent && elementFrame(document, parent.id);
+      return updateElement(next, id, box ? { ...patch, x: box.x + patch.x, y: box.y + patch.y } : patch);
+    }, document));
   }, [edit]);
 
   function startDrag() {

@@ -146,7 +146,7 @@ export const en = {
   "붙여넣기": "Paste",
   "복제": "Duplicate",
   "컨테이너로 묶기": "Group into container",
-  "컨테이너에서 빼기": "Remove from container",
+  "컨테이너에서 빼기": "Take out of container",
   "삭제": "Delete",
   "노드 만들기": "Create node",
   "컨테이너 만들기": "Create container",

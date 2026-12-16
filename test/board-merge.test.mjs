@@ -1,18 +1,19 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { emptyBoard } from "../shared/board.mjs";
+import { emptyBoard, validateBoard } from "../shared/board.mjs";
 import { addEdge, addNode, moveEdge, placeInContainer, removeElements, setGeometry, updateContent } from "../shared/board-graph.js";
 import { boardUnits, changedUnits, describeUnit, mergeOnto } from "../shared/board-merge.js";
 
 const node = (id, fields = {}) => ({ id, title: id, body: "", props: [], ...fields });
-const base = {
+// Validated, as every board the app and the server hold: the contained node's place is written down (FCV-053).
+const base = validateBoard({
   ...emptyBoard(),
   nodes: [node("a", { body: "첫 줄" }), node("b"), node("c")],
   containers: [{ id: "box", title: "묶음", props: [], nodes: ["b"] }],
   edges: [{ id: "e", from: "a", to: "b", title: "", props: [] }],
   start: "a",
   layout: { a: { x: 0, y: 0, color: "#fff" }, box: { x: 400, y: 0 } },
-};
+});
 
 test("units split an element by field group, and a change shows only where it was made (FCV-041)", () => {
   const moved = setGeometry(base, "a", { x: 50 });
@@ -20,7 +21,7 @@ test("units split an element by field group, and a change shows only where it wa
   const typed = updateContent(base, "a", { body: "첫 줄\n둘째 줄" });
   assert.deepEqual(changedUnits(boardUnits(base), boardUnits(typed)), ["node:a:body"]);
   const grouped = placeInContainer(base, "c", "box", 0);
-  assert.deepEqual(changedUnits(boardUnits(base), boardUnits(grouped)).sort(), ["container:box:nodes", "parent:c"]);
+  assert.deepEqual(changedUnits(boardUnits(base), boardUnits(grouped)).sort(), ["container:box:nodes", "layout:c:geometry", "parent:c"]);
   assert.deepEqual(describeUnit("container:box:nodes"), { id: "box", part: "nodes" });
   assert.deepEqual(describeUnit("parent:c"), { id: "c", part: "container" });
   assert.deepEqual(describeUnit("node:c"), { id: "c", part: "exists" });

@@ -167,7 +167,7 @@ function CardContent({ node, role, src, imageStatus, editing, update, firstEdit,
 
 // A story node: an index card with its type chip, first props and Markdown body.
 export const NodeCard = memo(function NodeCard({ data, selected, isConnectable }) {
-  const { node, look, src, role, dark, editing, update, finish, pickImage, openImages, imageStatus, fixedWidth } = data;
+  const { node, look, src, role, dark, editing, update, finish, pickImage, openImages, imageStatus, release } = data;
   const { id } = node;
   const { width, height, roughness, strokeWidth } = look;
   const connectable = isConnectable && !editing;
@@ -206,7 +206,7 @@ export const NodeCard = memo(function NodeCard({ data, selected, isConnectable }
   return (
     <div className={`flow-item type-node${selected ? " is-selected" : ""}${editing ? " is-editing" : ""}`}
       data-kind="node" data-item-id={id}>
-      <NodeResizer isVisible={selected && !editing} minWidth={fixedWidth ?? 24} maxWidth={fixedWidth} minHeight={20}
+      <NodeResizer isVisible={selected && !editing} minWidth={24} minHeight={20}
         handleClassName="board-resize-handle" lineClassName="board-resize-edge" />
       <FlowHandles connectable={connectable}>
         <article className={`scene-card kind-${role}${handwritten ? " hand" : ""}`} style={{
@@ -248,6 +248,11 @@ export const NodeCard = memo(function NodeCard({ data, selected, isConnectable }
               onClick={() => openImages(id)}><BoardIcon icon="images" size={16} /></button>
             <button type="button" className="board-tool icon-tool" aria-label={t("높이 맞춤")} title={t("높이 맞춤")}
               onClick={fitHeight}><BoardIcon icon="fitHeight" size={16} /></button>
+            {release && (
+              // Dragging a node to its container's edge grows the container, so leaving it is a button (FCV-053).
+              <button type="button" className="board-tool icon-tool" aria-label={t("컨테이너에서 빼기")} title={t("컨테이너에서 빼기")}
+                onClick={() => release(id)}><BoardIcon icon="release" size={16} /></button>
+            )}
           </InlineActions>
         )}
       </FlowHandles>
@@ -266,7 +271,8 @@ export const ContainerCard = memo(function ContainerCard({ data, selected, isCon
   return (
     <div className={`flow-item type-container${selected ? " is-selected" : ""}`} data-kind="container"
       data-item-id={container.id} style={style}>
-      <NodeResizer isVisible={selected} minWidth={160} minHeight={height} maxHeight={height}
+      {/* A container holding nodes sizes itself to them (FCV-053); only an empty one takes a width. */}
+      <NodeResizer isVisible={selected && !container.nodes.length} minWidth={160} minHeight={height} maxHeight={height}
         handleClassName="board-resize-handle" lineClassName="board-resize-edge" />
       <FlowHandles connectable={isConnectable}>
         <section className="container-folder">

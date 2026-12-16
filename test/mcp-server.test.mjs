@@ -220,9 +220,10 @@ test("a full flow: list, read, one edit with refs, read again, one history entry
     assert.equal(versions.value.versions[0].nodes, 1);
     const index = JSON.parse(await readFile(join(dataDir, "projects", project.id, "canvases", canvas.id, "history", "index.json"), "utf8"));
     assert.equal(index.current.source, "mcp");
-    // New elements given no coordinates are stored without any.
+    // New elements given no coordinates are stored without any; nodes put in a container only stack there (FCV-053).
     const stored = await rest(`/${project.id}/canvases/${canvas.id}`);
-    for (const id of Object.values(created)) assert.equal(stored.layout[id], undefined);
+    for (const id of [created.c, created.box]) assert.equal(stored.layout[id], undefined);
+    assert.deepEqual([stored.layout[created.a], stored.layout[created.b]], [{ dx: 0, dy: 0 }, { dx: 0, dy: 165 + 12 }]);
 
     // On the first revision, removing a node added since conflicts with that addition and writes nothing;
     // a revision the server never handed out is stale.
