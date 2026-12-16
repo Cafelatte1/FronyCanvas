@@ -366,7 +366,19 @@ export function applyChanges(original, changes) {
     if (!at) fail(`${path}.near`, `no free place found ${near.side} of "${near.of}"`, "no_free_space");
     return { id, path, fields: { ...fields, ...at } };
   };
-  const placing = [...containersFirst, ...geometry.filter(({ near }) => near)];
+  // An element beside one that is itself placed with near waits for it, whatever their order in the call.
+  const besides = geometry.filter(({ near }) => near);
+  const ordered = [];
+  while (besides.length) {
+    const waiting = new Set(besides.map(({ id }) => id));
+    const next = besides.findIndex(({ id, near }) => {
+      const target = resolve(near.of);
+      return target === id || !waiting.has(target);
+    });
+    if (next < 0) fail(`${besides[0].path}.near.of`, "these elements are each placed beside another of them in a loop: give one of them x and y");
+    ordered.push(...besides.splice(next, 1));
+  }
+  const placing = [...containersFirst, ...ordered];
   for (const entry of placing) {
     const { id, path, fields } = entry.near ? beside(entry) : entry;
     const parent = isNode(id) && containerOf(board, id);

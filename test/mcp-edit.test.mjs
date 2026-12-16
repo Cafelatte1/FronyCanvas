@@ -214,6 +214,20 @@ test("edit_canvas: near places an element beside another, a chain in call order,
   assert.deepEqual(chain.overlaps, []);
 });
 
+test("edit_canvas: an element beside a new one placed with near waits for it, whatever their order; a loop is refused (FCV-058)", () => {
+  // add_nodes run before add_containers, yet the node lands beside the container once that has its place.
+  const { board: next, created } = applyChanges(seeded(), {
+    add_nodes: [{ ref: "n", title: "옆", near: { of: "g", side: "below" } }],
+    add_containers: [{ ref: "g", title: "새 묶음", near: { of: "a", side: "below" } }],
+  });
+  const group = elementFrame(next, created.g);
+  assert.deepEqual([group.x, group.y], [10, 20 + 165 + 80]);
+  assert.deepEqual([elementFrame(next, created.n).x, elementFrame(next, created.n).y], [10, group.y + group.height + 80]);
+  changeError(() => applyChanges(seeded(), {
+    add_nodes: [{ ref: "p", title: "p", near: { of: "q", side: "right" } }, { ref: "q", title: "q", near: { of: "p", side: "left" } }],
+  }), "add_nodes[0].near.of");
+});
+
 test("edit_canvas: near moves on past whatever stands in the way, an element added since the read too (FCV-058)", () => {
   // b (x 300) and the container (x 600) stand where a node right of a would go, so it lands past both.
   const { board: next, created, overlaps, frames } = applyChanges(seeded(), { add_nodes: [{ ref: "n", title: "새", near: { of: "a", side: "right" } }] });
