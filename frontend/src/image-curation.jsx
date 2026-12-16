@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "re
 import { generationFields } from "../../shared/image-meta.mjs";
 import { finalCandidates, lineage, locate, maxRefine, maxRetrieval, summary } from "../../shared/image-set.mjs";
 import { fileUrl, uploadBody } from "./image-files.js";
+import { MarkdownText } from "./markdown.jsx";
 import { request } from "./storage.js";
 import { t } from "./i18n.js";
 import "./image-curation.css";
@@ -91,7 +92,7 @@ function MetaPanel({ item, info, set }) {
   );
 }
 
-// The node the images are for, to judge them against: title, type, props and body as written.
+// The node the images are for, to judge them against: title, type, props and the body rendered as on the card.
 function NodePanel({ node }) {
   return (
     <section className="curation-meta curation-node" aria-label={t("노드 정보")}>
@@ -101,7 +102,9 @@ function NodePanel({ node }) {
       {node.props.length > 0 && (
         <dl>{node.props.map(({ key, value }) => <div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}</dl>
       )}
-      {node.body ? <p className="curation-node-body">{node.body}</p> : <p className="curation-muted">{t("본문이 없어요.")}</p>}
+      {node.body
+        ? <div className="canvas-markdown curation-node-body"><MarkdownText preserveBlankLines>{node.body}</MarkdownText></div>
+        : <p className="curation-muted">{t("본문이 없어요.")}</p>}
     </section>
   );
 }

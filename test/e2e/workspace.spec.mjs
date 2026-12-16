@@ -1636,7 +1636,7 @@ test("a directed connection shows an arrow and a relation none", async ({ page, 
 
 test("image candidates: a click only shows an image, refined images line up under their draft, any image is the final, and it all persists (FCV-072)", async ({ page, request }, info) => {
   const fixture = await canvasWith(request, `Image candidates ${info.project.name}`, boardV2({
-    nodes: [node("cabin", "산장 발견")], layout: { cabin: { x: 80, y: 60, width: 260, height: 320 } },
+    nodes: [node("cabin", "산장 발견", { body: "**불빛**이 보인다\n\n- 문은 열려 있다" })], layout: { cabin: { x: 80, y: 60, width: 260, height: 320 } },
   }));
   await open(page, fixture.project, fixture.canvas);
   await page.locator('[data-item-id="cabin"]').click({ button: "right" });
@@ -1689,7 +1689,14 @@ test("image candidates: a click only shows an image, refined images line up unde
   await expect(family).toHaveCount(0);
   await page.keyboard.press("ArrowLeft");
   await expect(shown).toHaveText("R-01-2");
-  await expect(view.getByRole("region", { name: "노드 정보" })).toContainText("산장 발견");
+  // The node's body shows as Markdown, on the same white box as the prompt (FCV-073).
+  const nodePanel = view.getByRole("region", { name: "노드 정보" });
+  await expect(nodePanel).toContainText("산장 발견");
+  await expect(nodePanel.locator(".curation-node-body strong")).toHaveText("불빛");
+  await expect(nodePanel.locator(".curation-node-body li")).toHaveText("문은 열려 있다");
+  const boxColor = (locator) => locator.evaluate((element) => getComputedStyle(element).backgroundColor);
+  // The prompt box and the tiles share the card colour; these images carry no prompt, so compare with a tile.
+  expect(await boxColor(nodePanel.locator(".curation-node-body"))).toBe(await boxColor(rail.locator(".curation-tile").first()));
   // Any image can be the final one; here a refined one.
   await page.keyboard.press("f");
   await expect(view.locator(".curation-final-status")).toContainText("R-01-2");

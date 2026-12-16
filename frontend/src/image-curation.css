@@ -88,8 +88,9 @@
 .curation-meta { display: flex; flex-direction: column; gap: 8px; }
 .curation-meta + .curation-meta { padding-top: 16px; border-top: 1px solid var(--line); }
 .curation-node .type-chip { align-self: flex-start; }
-.curation-node-body {
-  max-height: 220px; overflow: auto; margin: 0; line-height: 1.55; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere;
+/* The body in Markdown, on the same white box as the prompt. */
+.curation .curation-node-body {
+  max-height: 260px; padding: 8px 10px; border-radius: 8px; background: var(--card); line-height: 1.55; font-size: 13px;
 }
 .curation-meta h3 { margin: 0; font-weight: 700; font-size: 17px; line-height: 1.25; }
 .curation-meta p { margin: 0; font-size: 13px; }
