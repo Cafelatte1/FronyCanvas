@@ -11,6 +11,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { emptyBoard } from "../shared/board.mjs";
 import { removeElements } from "../shared/board-graph.js";
 import { mockServiceKey, mockTokens, startMockIntrospect } from "./mock-introspect.mjs";
+import packageInfo from "../package.json" with { type: "json" };
 
 const resource = "https://canvas.frony.app/mcp";
 const metadataPath = "/.well-known/oauth-protected-resource/mcp";
@@ -168,6 +169,9 @@ test("tools/list shows every tool with a description within 2 KB, and the instru
     for (const tool of tools) assert.ok(Buffer.byteLength(tool.description) <= 2048, `${tool.name}: ${tool.description.length}`);
     const guide = (await client.callTool({ name: "help", arguments: {} })).content[0].text;
     for (const tool of tools) assert.ok(guide.includes(`\`${tool.name}\``), tool.name);
+    assert.ok(guide.includes(`FronyCanvas ${packageInfo.version}.`) && guide.includes("Reconnect"));
+    const descriptionEdit = tools.find((tool) => tool.name === "edit_project_description").inputSchema.properties.edits.items.properties.old_text;
+    assert.match(descriptionEdit.description, /read_project/);
     const unknown = await call(client, "delete_everything", {});
     assert.deepEqual([unknown.isError, unknown.value.code, unknown.value.next_tool], [true, "unknown_tool", "help"]);
     const bad = await call(client, "read_canvas", { project_id: "x" });
