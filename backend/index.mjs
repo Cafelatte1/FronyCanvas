@@ -424,19 +424,40 @@ app.post("/api/projects/import", async (req, res) => {
   res.status(201).json(await withProjectLock(project.id, () => projectDetail(project.id)));
 });
 
-app.post("/api/projects", async (req, res) => {
-  const note = description(req.body?.description ?? "");
-  const project = {
-    id: randomUUID(),
-    name: title(req.body?.name),
-    createdAt: new Date().toISOString(),
-  };
+// The app and MCP (FCV-061) create and rename projects and canvases through these.
+async function createProject({ name, description: text = "" }) {
+  const note = description(text);
+  const project = { id: randomUUID(), name: title(name), createdAt: new Date().toISOString() };
   await createFolder(projects, project.id, async (path) => {
     await writeFile(join(path, "project.json"), json(project));
     await writeFile(join(path, "description.md"), note);
     await mkdir(join(path, "canvases"));
   });
-  res.status(201).json({ ...project, description: note, canvases: [], archivedCanvases: [] });
+  return { ...project, description: note, canvases: [], archivedCanvases: [] };
+}
+
+async function renameProject(projectId, name) {
+  const valid = title(name);
+  return withProjectLock(projectId, async () => {
+    const { path, project } = await projectMetadata(projectId);
+    project.name = valid;
+    await writeAtomic(join(path, "project.json"), json(project));
+    return project;
+  });
+}
+
+async function renameCanvas(projectId, canvasId, name) {
+  const valid = title(name);
+  return withProjectLock(projectId, async () => {
+    const { path, parent, canvas } = await canvasMetadata(projectId, canvasId);
+    canvas.name = valid;
+    await writeAtomic(join(path, "canvas.json"), json(canvas));
+    return canvasWithOriginal(parent, canvas);
+  });
+}
+
+app.post("/api/projects", async (req, res) => {
+  res.status(201).json(await createProject({ name: req.body?.name, description: req.body?.description ?? "" }));
 });
 
 app.get("/api/projects/:projectId", async (req, res) => {
@@ -444,14 +465,7 @@ app.get("/api/projects/:projectId", async (req, res) => {
 });
 
 app.put("/api/projects/:projectId/name", async (req, res) => {
-  const name = title(req.body?.name);
-  const project = await withProjectLock(req.params.projectId, async () => {
-    const { path, project } = await projectMetadata(req.params.projectId);
-    project.name = name;
-    await writeAtomic(join(path, "project.json"), json(project));
-    return project;
-  });
-  res.json(project);
+  res.json(await renameProject(req.params.projectId, req.body?.name));
 });
 
 app.put("/api/projects/:projectId/archive", async (req, res) => {
@@ -502,14 +516,7 @@ app.post("/api/projects/:projectId/canvases", async (req, res) => {
 });
 
 app.put("/api/projects/:projectId/canvases/:canvasId/name", async (req, res) => {
-  const name = title(req.body?.name);
-  const updated = await withProjectLock(req.params.projectId, async () => {
-    const { path, parent, canvas } = await canvasMetadata(req.params.projectId, req.params.canvasId);
-    canvas.name = name;
-    await writeAtomic(join(path, "canvas.json"), json(canvas));
-    return canvasWithOriginal(parent, canvas);
-  });
-  res.json(updated);
+  res.json(await renameCanvas(req.params.projectId, req.params.canvasId, req.body?.name));
 });
 
 app.put("/api/projects/:projectId/canvases/:canvasId/archive", async (req, res) => {
@@ -865,6 +872,7 @@ const mcpServer = mcpPort && await startMcp({
   store: {
     projects, folder, withProjectLock, projectMetadata, canvasMetadata, projectDetail, listFolders, isArchived,
     boardDocument, storedBoard, revision, writeBoard, createCanvas, storedNode, writeDescription, descriptionRevision,
+    createProject, renameProject, renameCanvas,
   },
 });
 
