@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useState } from "react";
-import { nextChoices, propsError, textLimits } from "../../shared/board-graph.js";
+import { nextChoices, nodeTextSizes, propsError, textLimits } from "../../shared/board-graph.js";
 import { defaultLinkColor } from "./board-model.js";
 import { imageSrc } from "./image-files.js";
 import { colorsFor } from "./palette.js";
@@ -94,7 +94,22 @@ function ColorField({ label, value, fallback, onChange }) {
 }
 
 // A node card's text and outline controls.
-function StyleFields({ look, update, ink, fill, defaultFontSize, defaultAlignment }) {
+// A font size in pixels, 8 to 120, saved only while the number typed is one.
+function SizeField({ label, value, onChange }) {
+  return (
+    <label className="board-field">
+      <span>{label}</span>
+      <input type="number" min="8" max="120" value={value}
+        onChange={(event) => {
+          const size = Number(event.target.value);
+          if (Number.isFinite(size) && size >= 8 && size <= 120) onChange(size);
+        }} />
+    </label>
+  );
+}
+
+function StyleFields({ look, update, ink, fill, defaultAlignment }) {
+  const sizes = nodeTextSizes(look);
   return (
     <>
       <label className="board-field">
@@ -105,14 +120,8 @@ function StyleFields({ look, update, ink, fill, defaultFontSize, defaultAlignmen
           <option value="mono">고정폭</option>
         </select>
       </label>
-      <label className="board-field">
-        <span>글자 크기</span>
-        <input type="number" min="8" max="120" value={look.fontSize ?? defaultFontSize}
-          onChange={(event) => {
-            const value = Number(event.target.value);
-            if (Number.isFinite(value) && value >= 8 && value <= 120) update({ fontSize: value });
-          }} />
-      </label>
+      <SizeField label="제목 크기" value={sizes.title} onChange={(titleSize) => update({ titleSize })} />
+      <SizeField label="본문 크기" value={sizes.body} onChange={(bodySize) => update({ bodySize })} />
       <ColorField label="글자 색상" value={look.color} fallback={ink} onChange={(color) => update({ color })} />
       <label className="board-field">
         <span>텍스트 정렬</span>
@@ -219,7 +228,7 @@ export function BoardInspector({ id, kind, board, update, setStart, setEnd, move
         <details className="inspector-details">
           <summary>모양</summary>
           <StyleFields look={look} update={set} ink={colors.ink} fill={colors.card}
-            defaultFontSize={18} defaultAlignment="left" />
+            defaultAlignment="left" />
         </details>
       </>
     );

@@ -34,6 +34,16 @@ export const nodeSize = [244, defaultNodeHeight];
 // What may be typed or written over MCP (FCV-044): short labels, and a body that still reads on a card;
 // a longer text goes over several nodes. validateBoard keeps its wider caps, so older boards still load.
 export const textLimits = { title: 50, type: 50, propKey: 50, body: 3000 };
+
+// A node's title and body font sizes in pixels (FCV-048): its own `titleSize` and `bodySize` when set, else
+// both scaled from its older single `fontSize` (default 18) exactly as before.
+export function nodeTextSizes(look = {}) {
+  const base = look.fontSize ?? 18;
+  return {
+    title: look.titleSize ?? Math.round(base * 25 / 18),
+    body: look.bodySize ?? Math.max(9, Math.round(base * 14 / 18)),
+  };
+}
 export const containerWidth = nodeSize[0] + containerPadding * 2;
 // Room for the "drop nodes here" hint in an empty container.
 export const emptyContainerBody = 72;
