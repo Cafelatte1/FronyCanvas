@@ -323,6 +323,7 @@ export const en = {
   "아직 이미지가 없어요. 이미지 추가를 누르거나 파일을 끌어다 놓으세요.": "No images yet. Click Add image or drop files here.",
   "{code} 미리보기": "{code} preview",
   "노드 정보": "Node details",
+  "본문": "Body",
   "본문이 없어요.": "No body yet.",
 
   // Files, images and export
