@@ -45,19 +45,32 @@ function surroundings(body, start, end) {
   return [body.slice(Math.max(lineStart, start - contextChars), start), body.slice(end, Math.min(lineEnd, end + contextChars))];
 }
 
-function editBody(body, edits, path, node, edited) {
+// Applies `edits` in order to `body`, each old_text exactly once in the text as the earlier ones left it, and
+// pushes what each changed, with the words around it, onto `edited`; `where` names the text in messages and
+// `entry` is what each edited entry carries besides (a node's id).
+function editText(body, edits, path, where, edited, entry, readTool) {
   return edits.reduce((text, { old_text: oldText, new_text: newText }, index) => {
     const at = `${path}[${index}].old_text`;
     const count = occurrences(text, oldText);
-    if (count === 0) fail(at, `not found in the body of node "${node}" as the earlier edits left it; copy the text exactly from read_canvas or find_text`, "text_not_found");
-    if (count > 1) fail(at, `found ${count} times in the body of node "${node}"; add surrounding words so it occurs once`, "text_ambiguous");
+    if (count === 0) fail(at, `not found in ${where} as the earlier edits left it; copy the text exactly from ${readTool}`, "text_not_found");
+    if (count > 1) fail(at, `found ${count} times in ${where}; add surrounding words so it occurs once`, "text_ambiguous");
     const start = text.indexOf(oldText);
     // Sliced, not String.replace, so "$&" or "$1" in new_text stays as written.
     const next = text.slice(0, start) + newText + text.slice(start + oldText.length);
     const [before, after] = surroundings(text, start, start + oldText.length);
-    edited.push({ node, edit: `${path}[${index}]`, before: before + shorten(oldText) + after, after: before + shorten(newText) + after });
+    edited.push({ ...entry, edit: `${path}[${index}]`, before: before + shorten(oldText) + after, after: before + shorten(newText) + after });
     return next;
   }, body);
+}
+
+function editBody(body, edits, path, node, edited) {
+  return editText(body, edits, path, `the body of node "${node}"`, edited, { node }, "read_canvas or find_text");
+}
+
+// A project description changed by `edits` (FCV-067): { text, edited }.
+export function editDescription(description, edits) {
+  const edited = [];
+  return { text: editText(description, edits, "edits", "the project description", edited, {}, "read_project"), edited };
 }
 
 // Where an element is drawn, in whole canvas pixels: x and y are null until it has a position (the app places

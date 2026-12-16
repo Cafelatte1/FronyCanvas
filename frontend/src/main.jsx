@@ -10,7 +10,7 @@ import { cardFontCss } from "./card-fonts.js";
 import { downloadProject, exampleProject, exampleProjectEnglish } from "./project-files.js";
 import { ActionMenu } from "./action-menu.jsx";
 import { HistoryDialog } from "./history-dialog.jsx";
-import { useLiveBoard } from "./live-board.js";
+import { useEditLocks, useLiveBoard } from "./live-board.js";
 import { installClientLog } from "./client-log.js";
 import { k, language, setLanguage, t } from "./i18n.js";
 import "./style.css";
@@ -101,7 +101,7 @@ function suffixed(key, name) {
 }
 const restoredName = (name) => suffixed(k("{name} (복원본)"), name);
 
-function Notes({ draft, setDraft, dirty, busy, onSave }) {
+function Notes({ draft, setDraft, dirty, busy, onSave, onFocusChange }) {
   const [preview, setPreview] = useState(false);
   return (
     <section className="notes">
@@ -128,6 +128,8 @@ function Notes({ draft, setDraft, dirty, busy, onSave }) {
           value={draft}
           disabled={busy}
           onChange={(event) => setDraft(event.target.value)}
+          onFocus={() => onFocusChange(true)}
+          onBlur={() => onFocusChange(false)}
         />
       )}
     </section>
@@ -186,6 +188,23 @@ function App() {
   const colorMode = theme === "system" ? (systemDark ? "dark" : "light") : theme;
   const base = project ? `/${project.id}` : "";
   const dirty = Boolean(project && draft !== project.description);
+  // While the owner writes the description, an AI's edit_project_description waits (FCV-067); focusing it
+  // with nothing unsaved first takes in what an AI may have written meanwhile.
+  const [notesFocus, setNotesFocus] = useState(false);
+  const notesPath = project && !active ? `${base}/description` : null;
+  useEditLocks(notesPath, notesFocus || dirty ? ["description"] : [], dirty);
+  function notesFocusChanged(focused) {
+    setNotesFocus(focused);
+    if (!focused || dirty || !project) return;
+    const id = project.id;
+    request(`/${id}`).then((fresh) => {
+      setProject((current) => {
+        if (current?.id !== id || current.descriptionRevision === fresh.descriptionRevision) return current;
+        setDraft((draftNow) => draftNow === current.description ? fresh.description : draftNow);
+        return { ...current, description: fresh.description, descriptionRevision: fresh.descriptionRevision };
+      });
+    }).catch(() => {});
+  }
   const activePath = active ? `${base}/canvases/${active.id}` : null;
   // The newest revision the open canvas's event stream reported; the editor compares it with its own.
   const remoteEtag = useRef(null);
@@ -286,8 +305,8 @@ function App() {
 
   async function saveNotes() {
     if (!dirty) return;
-    await request(base + "/description", "PUT", { description: draft });
-    setProject((current) => ({ ...current, description: draft }));
+    const { descriptionRevision } = await request(base + "/description", "PUT", { description: draft, revision: project.descriptionRevision });
+    setProject((current) => ({ ...current, description: draft, descriptionRevision }));
   }
 
   async function saveBeforeLeaving() {
@@ -751,7 +770,8 @@ function App() {
                   remote={remoteEtag} reload={(next) => reloadCanvas(active.id, next)} />
               </div>
             ) : (
-              <Notes key={project.id} draft={draft} setDraft={setDraft} dirty={dirty} busy={busy} onSave={() => run(saveNotes)} />
+              <Notes key={project.id} draft={draft} setDraft={setDraft} dirty={dirty} busy={busy} onSave={() => run(saveNotes)}
+                onFocusChange={notesFocusChanged} />
             )}
           </main>
         </div>

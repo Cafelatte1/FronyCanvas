@@ -167,6 +167,19 @@ async function canvasMetadata(projectId, canvasId, allowArchived = false) {
   return { path, parent, canvas };
 }
 
+// A description's revision (FCV-067): its sha256, so the app and an AI each write only over what they read.
+const descriptionRevision = (text) => createHash("sha256").update(text).digest("hex");
+
+// Rewrites a project's description under the project lock: `change(current)` returns the new text or throws.
+async function writeDescription(projectId, change) {
+  return withProjectLock(projectId, async () => {
+    const { path } = await projectMetadata(projectId);
+    const next = description(change(await readFile(join(path, "description.md"), "utf8")));
+    await writeAtomic(join(path, "description.md"), next);
+    return { text: next, revision: descriptionRevision(next) };
+  });
+}
+
 async function projectDetail(projectId) {
   const { path, project } = await projectMetadata(projectId);
   const parent = join(path, "canvases");
@@ -178,6 +191,7 @@ async function projectDetail(projectId) {
   return {
     ...project,
     description: note,
+    descriptionRevision: descriptionRevision(note),
     canvases: detailed.filter((canvas) => !isArchived(canvas)),
     archivedCanvases: detailed.filter(isArchived),
   };
@@ -466,13 +480,18 @@ app.get("/api/projects/:projectId/backup", async (req, res) => {
     .send(Buffer.from(archive.buffer, archive.byteOffset, archive.byteLength));
 });
 
+// `{ description, revision }`: with the revision the app read, a description changed since (by an AI, FCV-067)
+// is not overwritten; the answer carries the new revision.
 app.put("/api/projects/:projectId/description", async (req, res) => {
   const note = description(req.body?.description);
-  await withProjectLock(req.params.projectId, async () => {
-    const { path } = await projectMetadata(req.params.projectId);
-    await writeAtomic(join(path, "description.md"), note);
+  const base = req.body?.revision;
+  const written = await writeDescription(req.params.projectId, (current) => {
+    if (base !== undefined && base !== descriptionRevision(current)) {
+      fail(412, "다른 곳에서 프로젝트 설명이 바뀌었어요. 내 글을 복사해 두고 새로고침해 주세요.", "description_conflict");
+    }
+    return note;
   });
-  res.sendStatus(204);
+  res.json({ descriptionRevision: written.revision });
 });
 
 app.post("/api/projects/:projectId/canvases", async (req, res) => {
@@ -563,15 +582,28 @@ app.get("/api/projects/:projectId/canvases/:canvasId/events", async (req, res) =
 // What the open tab is editing (FCV-042): `{ ids, seq }` under the tab's own holder id, renewed while it
 // edits and `ids: []` when it stops; MCP writes leave those elements alone.
 const holderId = /^[A-Za-z0-9_-]{8,64}$/;
-app.put("/api/projects/:projectId/canvases/:canvasId/locks/:holder", async (req, res) => {
+function lockRequest(req) {
   const { ids, seq } = req.body ?? {};
   if (
     !holderId.test(req.params.holder) || !Array.isArray(ids) || ids.length > 50 ||
     ids.some((id) => typeof id !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(id)) ||
     !Number.isSafeInteger(seq) || seq < 0
   ) fail(400, "잠글 요소 목록이 올바르지 않습니다.");
+  return { ids, seq };
+}
+app.put("/api/projects/:projectId/canvases/:canvasId/locks/:holder", async (req, res) => {
+  const { ids, seq } = lockRequest(req);
   await withProjectLock(req.params.projectId, () => canvasMetadata(req.params.projectId, req.params.canvasId));
   holdElements(`${req.params.projectId}/${req.params.canvasId}`, req.params.holder, ids, seq);
+  res.sendStatus(204);
+});
+// The project description the owner is editing (FCV-067), held as the element "description" under
+// "<project>/description", so an AI's edit_project_description waits for them.
+app.put("/api/projects/:projectId/description/locks/:holder", async (req, res) => {
+  const { ids, seq } = lockRequest(req);
+  if (ids.some((id) => id !== "description")) fail(400, "잠글 요소 목록이 올바르지 않습니다.");
+  await withProjectLock(req.params.projectId, () => projectMetadata(req.params.projectId));
+  holdElements(`${req.params.projectId}/description`, req.params.holder, ids, seq);
   res.sendStatus(204);
 });
 
@@ -832,7 +864,7 @@ const mcpServer = mcpPort && await startMcp({
   port: Number(mcpPort), host: mcpHost, auth: mcpAuth,
   store: {
     projects, folder, withProjectLock, projectMetadata, canvasMetadata, projectDetail, listFolders, isArchived,
-    boardDocument, storedBoard, revision, writeBoard, createCanvas, storedNode,
+    boardDocument, storedBoard, revision, writeBoard, createCanvas, storedNode, writeDescription, descriptionRevision,
   },
 });
 

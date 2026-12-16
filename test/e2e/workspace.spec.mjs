@@ -2124,6 +2124,28 @@ test("a selected card's connections are drawn over the cards they pass, and only
   await expect(page.locator('[data-id="ab"]')).toHaveClass(/is-related/);
 });
 
+test("the description takes in an AI's change on focus, and a stale save is refused with the draft kept (FCV-067)", async ({ page, request }, info) => {
+  const name = `Description ${info.project.name}`;
+  const project = await (await request.post("/api/projects", { data: { name } })).json();
+  const outside = async (text) => {
+    const { descriptionRevision } = await (await request.get(`/api/projects/${project.id}`)).json();
+    expect((await request.put(`/api/projects/${project.id}/description`, { data: { description: text, revision: descriptionRevision } })).status()).toBe(200);
+  };
+  await page.goto("/");
+  await button(page, name).click();
+  const notes = page.getByRole("textbox", { name: "프로젝트 설명 (Markdown)" });
+  await outside("AI가 쓴 소개");
+  await notes.focus();
+  await expect(notes).toHaveValue("AI가 쓴 소개");
+  await notes.fill("내가 고친 소개");
+  await page.locator(".notes-head h2").click();
+  await outside("AI가 다시 쓴 소개");
+  await button(page, "설명 저장").click();
+  await expect(page.getByText("다른 곳에서 프로젝트 설명이 바뀌었어요")).toBeVisible();
+  await expect(notes).toHaveValue("내가 고친 소개");
+  expect((await (await request.get(`/api/projects/${project.id}`)).json()).description).toBe("AI가 다시 쓴 소개");
+});
+
 test("a pan alone saves nothing, so the stored revision stays", async ({ page, request }, info) => {
   const name = `Pan ${info.project.name}`;
   const { path } = await liveCanvas(request, name, [node("a", "한 장면")]);

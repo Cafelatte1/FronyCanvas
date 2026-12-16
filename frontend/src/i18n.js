@@ -370,6 +370,8 @@ export const en = {
   "프로젝트 백업 zip 파일이 비어 있습니다.": "The project backup zip is empty.",
   "캔버스를 다시 열고 저장해 주세요.": "Open the canvas again and save.",
   "잠글 요소 목록이 올바르지 않습니다.": "The list of elements to lock isn't valid.",
+  "다른 곳에서 프로젝트 설명이 바뀌었어요. 내 글을 복사해 두고 새로고침해 주세요.":
+    "The project description changed elsewhere. Copy your text, then reload.",
   "높이 목록이 올바르지 않습니다.": "The list of heights isn't valid.",
   "보이는 영역이 올바르지 않습니다.": "The visible area isn't valid.",
   "서버에 연결할 수 없어 곧 다시 저장해요": "Can't reach the server; saving again shortly",
