@@ -2,6 +2,7 @@ import { validateBoard } from "../../shared/board.mjs";
 import { containerOf, elementFrame, newId, usedFiles } from "../../shared/board-graph.js";
 import { convertExcalidraw } from "./board-import.js";
 import { colorsFor } from "./palette.js";
+import { k, t } from "./i18n.js";
 
 // The frame maths lives in shared/ so the MCP server reads the same frames the canvas draws (FCV-039).
 export {
@@ -26,7 +27,8 @@ export function nodeKind(board, id) {
   return start && end ? "both" : start ? "start" : end ? "end" : "node";
 }
 
-export const kindChips = { start: ["시작"], end: ["끝"], both: ["시작", "끝"], node: [] };
+// Korean keys, translated where a chip is drawn.
+export const kindChips = { start: [k("시작")], end: [k("끝")], both: [k("시작"), k("끝")], node: [] };
 
 export function plainMarkdown(markdown) {
   return String(markdown || "")
@@ -135,9 +137,9 @@ export function insertNode(board, node, layout) {
 }
 
 export function makeNode(fields = {}) {
-  return { id: newId(), title: "새 노드", body: "", props: [], ...fields };
+  return { id: newId(), title: t("새 노드"), body: "", props: [], ...fields };
 }
 
 export function makeContainer(fields = {}) {
-  return { id: newId(), title: "새 컨테이너", nodes: [], props: [], ...fields };
+  return { id: newId(), title: t("새 컨테이너"), nodes: [], props: [], ...fields };
 }

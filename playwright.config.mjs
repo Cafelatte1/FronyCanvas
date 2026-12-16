@@ -11,7 +11,12 @@ export default defineConfig({
   testDir: "./test/e2e",
   globalTeardown: "./test/e2e-teardown.mjs",
   timeout: 35_000,
-  use: { baseURL: url, trace: "retain-on-failure" },
+  use: {
+    baseURL: url, trace: "retain-on-failure",
+    // The suite finds controls by their Korean names, so it runs the interface in Korean (FCV-049); English is
+    // the default, which the language tests check from an empty storage state.
+    storageState: { cookies: [], origins: [{ origin: url, localStorage: [{ name: "fronycanvas-language", value: "ko" }] }] },
+  },
   projects: [
     { name: "chromium", use: { ...devices["Desktop Chrome"], channel: process.env.FRONYCANVAS_CHROMIUM_CHANNEL ?? process.env.MYCANVAS_CHROMIUM_CHANNEL } },
     { name: "webkit", use: { ...devices["Desktop Safari"] } },

@@ -1,3 +1,6 @@
+import { t } from "./i18n.js";
+
+// The onboarding example: kept in Korean for a Korean interface; e2e and unit tests read this one.
 export const exampleProject = {
   type: "fronycanvas-project",
   version: 1,
@@ -44,12 +47,59 @@ export const exampleProject = {
   }],
 };
 
+// The same example in English, for an English interface (FCV-049).
+export const exampleProjectEnglish = {
+  type: "fronycanvas-project",
+  version: 1,
+  project: {
+    name: "Example project",
+    description: "# Example project\n\nGroup nodes into containers, connect them and play the story.",
+  },
+  canvases: [{
+    name: "Story flow",
+    board: {
+      type: "fronycanvas-board", version: 2,
+      nodes: [
+        { id: "opening", title: "A strange letter", body: "You find an **old letter** at the front door.", type: "Scene", props: [{ key: "Place", value: "Front door" }] },
+        { id: "read", title: "Read the letter", body: "There is a map inside.", type: "Scene", props: [] },
+        { id: "map", title: "Unfold the map", body: "A cabin in the mountains is marked.", type: "Scene", props: [{ key: "Prop", value: "Worn map" }] },
+        { id: "decide", title: "Choose a path", body: "You have to decide whether to go or stay.", type: "Choice", props: [] },
+        { id: "cabin", title: "Cabin ending", body: "At the snowed-in cabin, you meet the person who wrote the letter.", type: "Ending", props: [] },
+        { id: "home", title: "Everyday ending", body: "The letter lies forgotten in a drawer.", type: "Ending", props: [] },
+      ],
+      containers: [
+        { id: "act1", title: "Act 1", type: "Sequence", nodes: ["read", "map", "decide"], props: [{ key: "Mood", value: "Curious" }] },
+      ],
+      edges: [
+        { id: "read-choice", from: "opening", to: "act1", title: "Open it", props: [] },
+        { id: "leave-choice", from: "opening", to: "home", title: "Leave it", props: [] },
+        { id: "go-cabin", from: "act1", to: "cabin", title: "Head for the mountains", type: "Choice", props: [] },
+        { id: "stay-home", from: "act1", to: "home", title: "Stay home", type: "Choice", props: [] },
+        { id: "hint", from: "map", to: "cabin", title: "", type: "Foreshadowing", directed: false, props: [] },
+      ],
+      start: "opening",
+      ends: ["cabin", "home"],
+      layout: {
+        opening: { x: 40, y: 470, width: 244, height: 165 },
+        act1: { x: 360, y: 40, width: 268 },
+        read: { height: 120 },
+        map: { height: 120 },
+        decide: { height: 120 },
+        cabin: { x: 720, y: 60, width: 244, height: 150 },
+        home: { x: 720, y: 560, width: 244, height: 150 },
+      },
+      decorations: [],
+      files: {}, viewport: { x: 30, y: 30, zoom: 0.85 },
+    },
+  }],
+};
+
 // Downloads the project's zip backup (FCV-026) from `GET /api/projects/:id/backup`.
 export async function downloadProject(projectId, name) {
   const response = await fetch(`/api/projects/${projectId}/backup`);
   if (!response.ok) {
     const body = await response.json().catch(() => null);
-    throw new Error(body?.error || `프로젝트 백업을 만들지 못했습니다. (${response.status})`);
+    throw new Error(body?.error || t("프로젝트 백업을 만들지 못했습니다. ({status})", { status: response.status }));
   }
   const filename = (name || "project").replace(/[\\/:*?"<>|\x00-\x1f]/g, "_");
   const url = URL.createObjectURL(await response.blob());

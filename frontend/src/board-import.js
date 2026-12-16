@@ -1,3 +1,4 @@
+import { t } from "./i18n.js";
 import { newId } from "../../shared/board-graph.js";
 
 const shapeTypes = {
@@ -70,7 +71,7 @@ export function convertExcalidraw(drawing) {
     new Set(drawing.elements.map((element) => element.id)).size !== drawing.elements.length ||
     (drawing.files != null && (typeof drawing.files !== "object" || Array.isArray(drawing.files)))
   ) {
-    throw new Error("올바른 Excalidraw 파일이 아닙니다.");
+    throw new Error(t("올바른 Excalidraw 파일이 아닙니다."));
   }
 
   const visible = drawing.elements.filter((element) => !element.isDeleted);
