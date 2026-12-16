@@ -1474,6 +1474,27 @@ test("a height an AI asked to fit is measured by the open tab and saved, pushing
   await expect(page.getByText("저장 충돌")).toHaveCount(0);
 });
 
+test("the open tab reports the canvas area it shows, and again after a wheel pan (FCV-060)", async ({ page, request }, info) => {
+  const board = await canvasWith(request, "Owner view " + info.project.name, boardV2({
+    nodes: [node("a", "가")], layout: { a: { x: 0, y: 0 } },
+  }));
+  const reported = [];
+  page.on("request", (sent) => {
+    if (sent.method() === "PUT" && sent.url().includes("/view/")) reported.push(JSON.parse(sent.postData()).view);
+  });
+  await open(page, board.project, board.canvas);
+  await expect.poll(() => reported.length).toBeGreaterThan(0);
+  const first = reported.at(-1);
+  expect(first.width).toBeGreaterThan(100);
+  expect(first.height).toBeGreaterThan(100);
+  const pane = page.locator(".react-flow__pane");
+  const box = await pane.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.wheel(0, 300);
+  await expect.poll(() => reported.at(-1)?.y).toBeGreaterThan(first.y + 100);
+  expect(reported.at(-1).height).toBeCloseTo(first.height, 0);
+});
+
 test("deleting a container keeps its nodes, and undo restores both", async ({ page, request }, info) => {
   const board = await canvasWith(request, "Container delete " + info.project.name, boardV2({
     nodes: [node("a", "가"), node("b", "나")],

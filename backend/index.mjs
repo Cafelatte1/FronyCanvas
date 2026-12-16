@@ -7,6 +7,7 @@ import { applyMeasuredHeights } from "../shared/board-graph.js";
 import { isSnapshotId, listHistory, readSnapshot, recordWrite, sourceOf } from "./board-history.mjs";
 import { emit, endAll, subscribe } from "./events.mjs";
 import { holdElements } from "./element-locks.mjs";
+import { showView } from "./owner-views.mjs";
 import { errorFields, log, newLogId, shortRevision, withLogContext } from "./log.mjs";
 import { externalize } from "./externalize.mjs";
 import { fileId, has as hasFile, isFileId, meta as fileMeta, patchMeta, put, read as readFileBytes } from "./file-store.mjs";
@@ -316,7 +317,8 @@ app.use((req, res, next) => {
   const [, project, canvas] = req.path.match(pathIds) ?? [];
   const id = newLogId();
   res.on("close", () => {
-    if ((req.route?.path?.endsWith("/locks/:holder") || req.get("X-FronyCanvas-Probe")) && res.statusCode < 400) return;
+    const renewal = /\/(?:locks|view)\/:holder$/.test(req.route?.path ?? "");
+    if ((renewal || req.get("X-FronyCanvas-Probe")) && res.statusCode < 400) return;
     const status = res.statusCode;
     log("http", "request", {
       req: id, method: req.method,
@@ -570,6 +572,20 @@ app.put("/api/projects/:projectId/canvases/:canvasId/locks/:holder", async (req,
   ) fail(400, "잠글 요소 목록이 올바르지 않습니다.");
   await withProjectLock(req.params.projectId, () => canvasMetadata(req.params.projectId, req.params.canvasId));
   holdElements(`${req.params.projectId}/${req.params.canvasId}`, req.params.holder, ids, seq);
+  res.sendStatus(204);
+});
+
+// The canvas area the tab shows (FCV-060): `{ view: { x, y, width, height } }` in canvas pixels while the
+// page is visible, renewed every 10 s, and `{ view: null }` when it hides; read_canvas hands the latest to an AI.
+app.put("/api/projects/:projectId/canvases/:canvasId/view/:holder", async (req, res) => {
+  const view = req.body?.view;
+  const coordinate = (value, min) => Number.isFinite(value) && value >= min && value <= 100_000_000;
+  if (
+    !holderId.test(req.params.holder) || view === undefined ||
+    (view !== null && !(coordinate(view?.x, -100_000_000) && coordinate(view?.y, -100_000_000) && coordinate(view?.width, 1) && coordinate(view?.height, 1)))
+  ) fail(400, "보이는 영역이 올바르지 않습니다.");
+  await withProjectLock(req.params.projectId, () => canvasMetadata(req.params.projectId, req.params.canvasId));
+  showView(`${req.params.projectId}/${req.params.canvasId}`, req.params.holder, view && { x: view.x, y: view.y, width: view.width, height: view.height });
   res.sendStatus(204);
 });
 
