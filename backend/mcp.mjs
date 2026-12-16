@@ -19,7 +19,7 @@ import { isSnapshotId, listHistory, readSnapshot } from "./board-history.mjs";
 import { isFileId, meta as fileMeta, read as readFileBytes } from "./file-store.mjs";
 import { readSet, updateSet } from "./image-sets.mjs";
 import { AuthUnavailable, createVerifier } from "./mcp-auth.mjs";
-import { applyChanges, counts, findText, readView } from "./mcp-edit.mjs";
+import { applyChanges, counts, editDescription, findText, readView } from "./mcp-edit.mjs";
 import { fingerprint, recall, remember } from "./read-revisions.mjs";
 import { lockedElements } from "./element-locks.mjs";
 import { ownerView } from "./owner-views.mjs";
@@ -58,6 +58,8 @@ const errorTable = {
   invalid_set: [false, "list_image_candidates", "The node's stored candidate list is damaged and was not changed."],
   invalid_request: [false, "help", "The request was not valid for this tool."],
   invalid_change: [false, "read_canvas", null],
+  description_changed: [true, "read_project", "The project description changed since your revision, so the whole-text replacement was not saved. Call read_project for the current text and revision, redo the change on it (or send edits, which apply to the text as it is now), then call again."],
+  description_locked: [true, "edit_project_description", null],
   no_free_space: [false, "read_canvas", null],
   text_not_found: [false, "find_text", null],
   text_ambiguous: [false, "find_text", null],
@@ -259,7 +261,7 @@ const guide = `# FronyCanvas guide
 FronyCanvas is the owner's story-planning canvas. Everything belongs to one person; there are no accounts.
 
 ## What it holds
-- **Projects** hold a Markdown description and **canvases**.
+- **Projects** hold a Markdown description and **canvases**. \`read_project\` gives the description with its \`revision\`; \`edit_project_description\` changes it, with \`edits\` like a node body's or as a whole \`description\` (refused with \`description_changed\` if it changed since that revision, and \`description_locked\` while the owner edits it in the app).
 - A canvas holds **nodes** (a title, a Markdown body, an optional image), **containers** (a frame around nodes placed freely inside it; a node sits in at most one) and **edges** between nodes or containers.
 - Nodes, containers and edges each have an optional free-form \`type\` (장면, 인물, 복선, ...) and \`props\`, a list of \`{ key, value }\`.
 - A canvas has a \`start\` node and \`ends\` nodes. A **directed** edge leads the story from one element to the next; an undirected edge (\`directed: false\`) is a relation, such as a friendship or a foreshadowing.
@@ -267,7 +269,8 @@ FronyCanvas is the owner's story-planning canvas. Everything belongs to one pers
 
 ## Tools
 - \`list_projects\`: every project and canvas with ids and counts. Start here; never ask the person for an id. A canvas marked \`legacy\` (an old drawing not yet opened in the app) or \`damaged\` has no counts and cannot be read here.
-- \`read_project\`: a project's description and canvases.
+- \`read_project\`: a project's description, its \`revision\`, and canvases.
+- \`edit_project_description\`: change a project's description, by edits or whole.
 - \`read_canvas\`: a canvas's content, its \`revision\`, the reading-order \`outline\` and a per-node summary of image candidates. \`bodies\` limits which node bodies come back; \`known_revision\` answers only \`unchanged\` when nothing changed.
 - \`find_text\`: where a word or phrase appears on a canvas, line by line, with the \`revision\`.
 - \`create_canvas\`: a new empty canvas.
@@ -321,7 +324,7 @@ Outside image generators add candidates to a node through the app's REST API; th
 Earlier versions of a canvas are kept on this machine: on the first write, after 10 minutes, whenever the writer changes (browser, api, mcp) and before a restore. \`restore_canvas_version\` keeps the current state as a version first, so a restore can be undone.
 
 ## Errors
-A failed call answers \`{ code, message, retryable, next_tool }\`. Call \`next_tool\`; when \`retryable\` is true, the same call may succeed after that (or at once for \`internal\`). Not available here: uploading images, editing a project's description, deleting projects or canvases.
+A failed call answers \`{ code, message, retryable, next_tool }\`. Call \`next_tool\`; when \`retryable\` is true, the same call may succeed after that (or at once for \`internal\`). Not available here: uploading images, renaming or deleting projects and canvases.
 `;
 
 const tools = [
@@ -339,7 +342,7 @@ const tools = [
   },
   {
     name: "read_project",
-    description: "Use when the person asks what a project is about, wants its notes or description, or asks which canvases it has. Needs project_id from list_projects. Returns the project's name, its Markdown description (cut at 20,000 characters with truncated: true) and its canvases with counts. The description cannot be edited here. For a canvas's content use read_canvas.",
+    description: "Use when the person asks what a project is about, wants its notes or description, or asks which canvases it has. Needs project_id from list_projects. Returns the project's name, its Markdown description (cut at 20,000 characters with truncated: true) with its revision for edit_project_description, and its canvases with counts. For a canvas's content use read_canvas.",
     inputSchema: object({ project_id: projectId }, ["project_id"]),
     annotations: { readOnlyHint: true },
   },
@@ -361,6 +364,17 @@ const tools = [
       query: { type: "string", minLength: 1, maxLength: 1000, description: "The text to find, as it is written; not a pattern." },
     }, ["project_id", "canvas_id", "query"]),
     annotations: { readOnlyHint: true },
+  },
+  {
+    name: "edit_project_description",
+    description: "Use when the person asks to write, add to or change a project's description, overview or notes (its Markdown text, not a canvas): genre, play time, platforms, goals, references. Needs project_id from list_projects and the revision from read_project. To change a few words send edits ([{ old_text, new_text }]): each old_text must occur exactly once in the description as the earlier edits left it (text_not_found or text_ambiguous otherwise, and nothing is saved); they apply to the description as it is now. description replaces the whole text: it is refused with description_changed if the description changed since your revision, and while read_project shows only part of a longer description. Refused with description_locked while the owner is editing the description in the app. Returns the new revision and, for edits, edited: each change with the words around it, so no read is needed to check it. For a canvas use edit_canvas.",
+    inputSchema: object({
+      project_id: projectId,
+      revision: string("The revision read_project or your last edit_project_description returned.", { pattern: "^[0-9a-f]{64}$", maxLength: 64 }),
+      description: { type: "string", maxLength: descriptionLimit, description: "The whole new description in Markdown, at most 20,000 characters; not together with edits." },
+      edits: { ...bodyEdits, description: "Replace parts of the description instead of sending it whole; not together with description. Applied in order: each old_text must occur exactly once as the earlier edits left it." },
+    }, ["project_id", "revision"]),
+    annotations: { readOnlyHint: false, destructiveHint: true },
   },
   {
     name: "create_canvas",
@@ -532,8 +546,38 @@ function handlers(store) {
       const truncated = detail.description.length > descriptionLimit;
       return text({
         id: detail.id, name: detail.name, description: detail.description.slice(0, descriptionLimit),
-        ...(truncated && { truncated: true }), canvases,
+        ...(truncated && { truncated: true }), revision: detail.descriptionRevision, canvases,
       });
+    },
+
+    // FCV-067: whole text only over the revision the AI read, edits on the text as it is now, never while the
+    // owner edits it in the app.
+    async edit_project_description({ project_id, revision, description, edits }) {
+      if ((description === undefined) === (edits === undefined)) {
+        failWith("invalid_arguments", "Give either description (the whole new text) or edits, not both and not neither.");
+      }
+      const locked = lockedElements(`${project_id}/description`).get("description");
+      if (locked) {
+        log("mcp", "refused_locked", { elements: ["description"], retry_after: Math.min(5, locked) }, "warn");
+        failWith("description_locked", `The owner is editing this project's description in the app right now, so nothing was saved. Call again in about ${Math.min(5, locked)} seconds.`, { retry_after: Math.min(5, locked) });
+      }
+      let edited = [];
+      const written = await store.writeDescription(project_id, (current) => {
+        if (description !== undefined) {
+          if (current.length > descriptionLimit) failWith("invalid_arguments", "This description is longer than read_project shows (truncated: true), so it cannot be replaced whole; change it with edits.");
+          if (revision !== store.descriptionRevision(current)) failWith("description_changed");
+          return description;
+        }
+        try {
+          ({ text: current, edited } = editDescription(current, edits));
+        } catch (error) {
+          if (error.code === "text_not_found" || error.code === "text_ambiguous") error.details = { next_tool: "read_project" };
+          throw error;
+        }
+        if (current.length > 500_000) failWith("invalid_arguments", "The description would be longer than 500,000 characters.");
+        return current;
+      });
+      return text({ revision: written.revision, ...(edited.length && { edited }) });
     },
 
     async read_canvas({ project_id, canvas_id, bodies, known_revision }) {

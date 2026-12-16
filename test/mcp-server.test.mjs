@@ -162,7 +162,7 @@ test("tools/list shows every tool with a description within 2 KB, and the instru
     assert.match(instructions, /Call help first\./);
     const { tools } = await client.listTools();
     assert.deepEqual(tools.map((tool) => tool.name), [
-      "help", "list_projects", "read_project", "read_canvas", "find_text", "create_canvas", "edit_canvas", "list_image_candidates",
+      "help", "list_projects", "read_project", "read_canvas", "find_text", "edit_project_description", "create_canvas", "edit_canvas", "list_image_candidates",
       "pick_image_candidate", "set_final_image", "view_image", "list_canvas_versions", "restore_canvas_version",
     ]);
     for (const tool of tools) assert.ok(Buffer.byteLength(tool.description) <= 2048, `${tool.name}: ${tool.description.length}`);
@@ -392,6 +392,48 @@ test("read_canvas gives the area the owner's visible tab reports, and null once 
     assert.equal((await show({ x: 0, y: 0, width: 10, height: 10 }, "short")).status, 400);
     // Renewals are not logged as requests, like lock renewals.
     assert.doesNotMatch(output, /"method":"PUT","path":"[^"]*\/view\//);
+  } finally {
+    await client.close();
+  }
+});
+
+test("edit_project_description changes the description by edits or whole over its revision, and waits while the owner edits it (FCV-067)", async () => {
+  const project = await rest("", "POST", { name: "설명 이야기" });
+  const client = await connect();
+  const ids = { project_id: project.id };
+  const lock = (locked, seq) => fetch(`${api}/${project.id}/description/locks/tab-holder-desc`, {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: locked, seq }),
+  });
+  try {
+    const empty = await call(client, "read_project", ids);
+    assert.match(empty.value.revision, /^[0-9a-f]{64}$/);
+    const whole = await call(client, "edit_project_description", { ...ids, revision: empty.value.revision, description: "# 산장\n장르: 추리\n플레이 타임: 2시간" });
+    assert.equal(whole.isError, false, JSON.stringify(whole.value));
+    const read = await call(client, "read_project", ids);
+    assert.equal(read.value.description, "# 산장\n장르: 추리\n플레이 타임: 2시간");
+    assert.equal(read.value.revision, whole.value.revision);
+    // The whole text over an old revision is refused; edits apply to the text as it is now.
+    const stale = await call(client, "edit_project_description", { ...ids, revision: empty.value.revision, description: "덮어쓰기" });
+    assert.deepEqual([stale.value.code, stale.value.next_tool], ["description_changed", "read_project"]);
+    const edited = await call(client, "edit_project_description", { ...ids, revision: empty.value.revision, edits: [{ old_text: "2시간", new_text: "3시간" }] });
+    assert.equal(edited.value.edited[0].after, "플레이 타임: 3시간");
+    const missing = await call(client, "edit_project_description", { ...ids, revision: edited.value.revision, edits: [{ old_text: "없는 말", new_text: "x" }] });
+    assert.deepEqual([missing.value.code, missing.value.next_tool], ["text_not_found", "read_project"]);
+    assert.equal((await call(client, "edit_project_description", { ...ids, revision: edited.value.revision })).value.code, "invalid_arguments");
+    // The app's save over an older revision is refused and keeps the stored text.
+    const appSave = await fetch(`${api}/${project.id}/description`, {
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ description: "앱의 글", revision: empty.value.revision }),
+    });
+    assert.equal(appSave.status, 412);
+    assert.equal((await rest(`/${project.id}`)).description, "# 산장\n장르: 추리\n플레이 타임: 3시간");
+    // While the owner edits it in the app, an AI waits.
+    assert.equal((await lock(["description"], 1)).status, 204);
+    assert.equal((await lock(["intro"], 2)).status, 400);
+    const waiting = await call(client, "edit_project_description", { ...ids, revision: edited.value.revision, edits: [{ old_text: "추리", new_text: "미스터리" }] });
+    assert.deepEqual([waiting.value.code, waiting.value.retryable], ["description_locked", true]);
+    assert.equal((await lock([], 3)).status, 204);
+    assert.equal((await call(client, "edit_project_description", { ...ids, revision: edited.value.revision, edits: [{ old_text: "추리", new_text: "미스터리" }] })).isError, false);
+    assert.equal((await rest(`/${project.id}`)).descriptionRevision, (await call(client, "read_project", ids)).value.revision);
   } finally {
     await client.close();
   }
