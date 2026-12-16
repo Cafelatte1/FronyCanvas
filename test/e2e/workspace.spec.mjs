@@ -1150,8 +1150,6 @@ for (const theme of ["light", "dark"]) {
       ["step link open", ".curation-step:not(.is-done):not([aria-current])"],
       ["step link open detail", ".curation-step:not(.is-done):not([aria-current]) .curation-step-detail"],
       ["close button", ".curation-close"],
-      ["pill on", ".curation-bar .curation-pill.is-on"],
-      ["pill off", ".curation-bar .curation-pill:not(.is-on)"],
       ["pick button", ".curation-figure .curation-pill"],
       ["remove button", ".curation-ghost"],
       ["final button", ".curation-figure .curation-final"],
@@ -1167,11 +1165,9 @@ for (const theme of ["light", "dark"]) {
       ["metadata value", ".curation-meta dd"],
       ["metadata prompt", ".curation-meta .is-wide dd"],
       ["metadata lineage", ".curation-lineage-line"],
-      ["view label", ".curation-bar > .curation-muted"],
-      ["key hint", ".curation-keys"],
-      ["key cap", ".curation-keys kbd"],
+      ["node heading", ".curation-node h3"],
+      ["node section", ".curation-node .curation-meta-label"],
     ]);
-    await page.keyboard.press("Space");
     await page.keyboard.press("f");
     await page.keyboard.press("2");
     await expect(view.locator(".curation-tag.tag-final")).toBeVisible();
@@ -1179,8 +1175,6 @@ for (const theme of ["light", "dark"]) {
       ["step link done", ".curation-step.is-done:not([aria-current])"],
       ["step link done detail", ".curation-step.is-done:not([aria-current]) .curation-step-detail"],
       ["final tag", ".curation-tag.tag-final"],
-      ["compare tag", ".curation-tag.tag-compare"],
-      ["compare chip", ".curation-chip"],
       ["chosen final button", ".curation-final.is-final"],
       ["refine group heading", ".curation-group h4"],
       ["final mark", ".curation-final-status"],
@@ -1702,12 +1696,17 @@ test("image candidates: add, focus with a click or P, refine any draft, choose a
   await page.keyboard.press("2");
   await expect(row).toContainText("R-01에서 다듬은 2/4 · 포커스 밖");
 
-  // Any image can be the final one; here a refined one.
+  // A refined image shows large beside the draft it came from, with the node's details on the right.
   await button(view, "R-01-2 보기").click();
+  await expect(view.locator(".curation-figure")).toHaveCount(2);
+  await expect(view.locator(".curation-figure").first()).toContainText("R-01다듬기 전 시안");
+  await expect(view.getByRole("region", { name: "노드 정보" })).toContainText("산장 발견");
+  await expect(view.locator(".curation-keys, .curation-bar")).toHaveCount(0);
+  // Any image can be the final one; here a refined one.
   await page.keyboard.press("f");
   await expect(view.locator(".curation-final-status")).toContainText("R-01-2");
   await expect(view.locator(".curation-lineage-line")).toHaveText("R-01 → R-01-2");
-  await expect(view.locator(".curation-figure figcaption")).toContainText("R-01 → R-01-2");
+  await expect(view.locator(".curation-figure.is-current figcaption")).toContainText("R-01 → R-01-2");
   await button(view, "닫기").click();
   await expect(view).toHaveCount(0);
 
