@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { validateBoardV2 } from "../shared/board.mjs";
+import { validateBoard, validateBoardV2 } from "../shared/board.mjs";
 import {
   addEdge, childOffsets, containerHeader, containerPadding, containerPropRow, defaultNodeHeight, groupNodes, moveEdge,
-  newId, nextChoices, outline, placeInContainer, propsError, releaseFromContainer, removeElements, setEnd, setStart, stackGap,
+  newId, nextChoices, nodeTextSizes, outline, placeInContainer, propsError, releaseFromContainer, removeElements, setEnd, setStart, stackGap,
 } from "../shared/board-graph.js";
 
 const png = { mimeType: "image/png", name: "p.png", dataURL: "data:image/png;base64,iVBORw0KGgo=" };
@@ -307,4 +307,16 @@ test("newId makes v4 UUIDs without randomUUID, as on a plain-HTTP private-networ
     delete crypto.randomUUID;
   }
   assert.equal(typeof crypto.randomUUID, "function");
+});
+
+test("a node's title and body sizes default to the old single size's scale, and either can be set alone (FCV-048)", () => {
+  assert.deepEqual(nodeTextSizes({}), { title: 25, body: 14 });
+  assert.deepEqual(nodeTextSizes({ fontSize: 36 }), { title: 50, body: 28 });
+  assert.deepEqual(nodeTextSizes({ fontSize: 36, bodySize: 12 }), { title: 50, body: 12 });
+  const board = validateBoard({
+    type: "fronycanvas-board", version: 2, nodes: [{ id: "a", title: "가", body: "", props: [] }], containers: [], edges: [],
+    start: null, ends: [], layout: { a: { titleSize: 30, bodySize: 16 } }, decorations: [], files: {}, viewport: { x: 0, y: 0, zoom: 1 },
+  });
+  assert.deepEqual(board.layout.a, { titleSize: 30, bodySize: 16 });
+  assert.throws(() => validateBoard({ ...board, layout: { a: { titleSize: "big" } } }));
 });

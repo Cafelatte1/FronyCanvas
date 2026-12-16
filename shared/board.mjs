@@ -180,8 +180,10 @@ export function validateBoardV1(board) {
 }
 
 // Board format v2 (FCV-017).
+// Positional: everything after the first four is a scene's style (`sceneStyleFields`), so new fields go last.
 const nodeLayoutFields = new Set([
   "x", "y", "width", "height", "fill", "stroke", "color", "fontSize", "fontFamily", "textAlign", "roughness", "strokeWidth", "angle",
+  "titleSize", "bodySize",
 ]);
 const containerLayoutFields = new Set(["x", "y", "width", "fill", "stroke", "color"]);
 const edgeLayoutFields = new Set(["color"]);
@@ -221,6 +223,8 @@ function validateLayoutEntry(entry, fields) {
       height: () => number(value, 0, 10_000_000),
       angle: () => number(value, -360_000, 360_000),
       fontSize: () => number(value, 1, 10_000),
+      titleSize: () => number(value, 1, 10_000),
+      bodySize: () => number(value, 1, 10_000),
       strokeWidth: () => number(value, 0, 1000),
       roughness: () => number(value, 0, 2),
       fontFamily: () => ["handwritten", "sans", "mono"].includes(value),

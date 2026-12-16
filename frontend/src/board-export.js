@@ -1,5 +1,5 @@
 import { boardType } from "../../shared/board.mjs";
-import { containerHeader, containerPadding, containerPropRow } from "../../shared/board-graph.js";
+import { containerHeader, containerPadding, containerPropRow, nodeTextSizes } from "../../shared/board-graph.js";
 import { defaultLinkColor, elementFrame, kindChips, nodeKind, plainMarkdown, safeColor } from "./board-model.js";
 import { bodyFontFamily, embeddedCardFontCss } from "./card-fonts.js";
 import { palette } from "./palette.js";
@@ -254,8 +254,7 @@ function renderNode(item, board, index) {
   const handwritten = !item.fontFamily || item.fontFamily === "handwritten";
   const inset = Math.min(15, width / 8);
   const innerWidth = Math.max(1, width - inset * 2);
-  const titleSize = Math.round(fontSize * 25 / 18);
-  const bodySize = Math.max(9, Math.round(fontSize * 14 / 18));
+  const { title: titleSize, body: bodySize } = nodeTextSizes({ ...item, fontSize });
   const ink = safeColor(item.color, colors.ink);
   const kind = nodeKind(board, item.id);
   const band = { start: colors.start, end: colors.end, both: colors.start }[kind] ?? colors.accent;

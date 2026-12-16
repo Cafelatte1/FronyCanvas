@@ -1,7 +1,7 @@
 import React, { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Handle, NodeResizer, Position } from "@xyflow/react";
 import { kindChips, safeColor } from "./board-model.js";
-import { textLimits } from "../../shared/board-graph.js";
+import { nodeTextSizes, textLimits } from "../../shared/board-graph.js";
 import { BoardIcon } from "./board-icons.jsx";
 import { MarkdownText } from "./markdown.jsx";
 import { sketchFontFamily } from "./sketch-fonts.js";
@@ -166,6 +166,7 @@ export const NodeCard = memo(function NodeCard({ data, selected, isConnectable }
   const connectable = isConnectable && !editing;
   const handwritten = !fonts[look.fontFamily] || look.fontFamily === "handwritten";
   const fontSize = look.fontSize ?? 18;
+  const textSizes = nodeTextSizes(look);
   const color = look.color ? canvasInk(look.color, dark) : undefined;
   const stroke = canvasInk(look.stroke, dark);
   const outline = useMemo(() => sketchShape("rect", width, height, {
@@ -206,8 +207,8 @@ export const NodeCard = memo(function NodeCard({ data, selected, isConnectable }
           color, fontSize,
           fontFamily: handwritten ? sceneBodyFont : fonts[look.fontFamily],
           textAlign: look.textAlign ?? "left",
-          "--scene-title-size": `${Math.round(fontSize * 25 / 18)}px`,
-          "--scene-body-size": `${Math.max(9, Math.round(fontSize * 14 / 18))}px`,
+          "--scene-title-size": `${textSizes.title}px`,
+          "--scene-body-size": `${textSizes.body}px`,
           "--scene-stroke": look.stroke ? stroke : undefined,
           "--scene-heading": look.color ? color : undefined,
         }} {...inlineProps}>

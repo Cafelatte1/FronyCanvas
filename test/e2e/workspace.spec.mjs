@@ -374,10 +374,15 @@ test("scene text edits in place and its separate settings persist", async ({ pag
   await settings.getByText("모양", { exact: true }).click();
   await settings.getByLabel("서체").selectOption("mono");
   await settings.getByLabel("텍스트 정렬").selectOption("right");
-  await settings.getByLabel("글자 크기").fill("24");
+  // Title and body sizes are set apart (FCV-048); the panel shows what a node without them draws at.
+  await expect(settings.getByLabel("제목 크기")).toHaveValue("25");
+  await expect(settings.getByLabel("본문 크기")).toHaveValue("14");
+  await settings.getByLabel("제목 크기").fill("33");
+  await settings.getByLabel("본문 크기").fill("19");
   await expect(scene.locator(".scene-card")).toHaveCSS("text-align", "right");
   await expect(scene.locator(".scene-card")).toHaveCSS("font-family", /monospace/);
-  await expect(scene.locator(".scene-card")).toHaveCSS("font-size", "24px");
+  await expect(scene.locator(".scene-title")).toHaveCSS("font-size", "33px");
+  await expect(scene.locator(".canvas-markdown")).toHaveCSS("font-size", "19px");
 
   await scene.dblclick();
   await expect(scene.getByRole("textbox", { name: "노드 제목" })).toHaveValue("지하철역");
@@ -390,7 +395,7 @@ test("scene text edits in place and its separate settings persist", async ({ pag
     return { ...board.nodes[0], ...board.layout[board.nodes[0]?.id] };
   };
   await expect.poll(stored).toMatchObject({
-    title: "막차", body: markdown, fontFamily: "mono", fontSize: 24, textAlign: "right",
+    title: "막차", body: markdown, fontFamily: "mono", titleSize: 33, bodySize: 19, textAlign: "right",
   });
   await open(page, name, canvas.name);
   await expect(scene.getByText("막차")).toBeVisible();
@@ -761,7 +766,7 @@ test("connection settings persist and control choice order on a narrow screen", 
   await expect(settings.getByLabel("연결 경로")).toContainText("일상 엔딩");
   await expect(settings.getByText("재생할 때 선택지 문구")).toBeVisible();
   for (const removed of ["연결선 이름", "조건·전환 메모", "선택지 순서"]) await expect(settings.getByLabel(removed)).toHaveCount(0);
-  await settings.getByLabel("제목").fill("지금은 읽지 않는다");
+  await settings.getByLabel("제목", { exact: true }).fill("지금은 읽지 않는다");
   await settings.getByLabel("유형").fill("선택");
   await button(settings, "속성 추가").click();
   await settings.getByLabel("키").fill("메모");
@@ -1299,10 +1304,10 @@ test("the panel header renames in place, and 높이 맞춤 fits a card to its co
   // The header's title is the one 제목 field, and it renames the element in place.
   await page.locator('[data-item-id="box"] .container-title').click();
   await expect(panel.locator(".selection-kind")).toHaveText("컨테이너");
-  await expect(panel.getByLabel("제목")).toHaveCount(1);
-  await panel.getByLabel("제목").fill("새 상자");
+  await expect(panel.getByLabel("제목", { exact: true })).toHaveCount(1);
+  await panel.getByLabel("제목", { exact: true }).fill("새 상자");
   await page.keyboard.press("Enter");
-  await expect(panel.getByLabel("제목")).not.toBeFocused();
+  await expect(panel.getByLabel("제목", { exact: true })).not.toBeFocused();
   await expect(page.locator('[data-item-id="box"] .container-title')).toHaveText("새 상자");
   await expect.poll(async () => (await board.stored()).containers[0].title).toBe("새 상자");
 
@@ -1818,7 +1823,7 @@ test("흐름 lists a container with its children in order; a row selects and cen
   await expect(page.locator('[data-item-id="far"].is-selected')).toHaveCount(1);
   const panel = panelOf(page);
   await expect(panel.locator(".selection-kind")).toHaveText("노드");
-  await expect(panel.getByLabel("제목")).toHaveValue("멀리");
+  await expect(panel.getByLabel("제목", { exact: true })).toHaveValue("멀리");
   await expect.poll(async () => {
     const card = await page.locator('[data-item-id="far"]').boundingBox();
     const area = await page.locator(".board-surface").boundingBox();
@@ -1833,7 +1838,7 @@ test("흐름 lists a container with its children in order; a row selects and cen
   await button(flow, "끝점 끝").click();
   await expect(button(flow, "끝점 끝")).toHaveAttribute("aria-current", "true");
   await expect(row).not.toHaveAttribute("aria-current", "true");
-  await panel.getByLabel("제목").fill("마지막");
+  await panel.getByLabel("제목", { exact: true }).fill("마지막");
   await expect(button(flow, "마지막 끝")).toBeVisible();
 
   // Esc in a text field stays in the field; elsewhere it closes the panel and clears the selection.
