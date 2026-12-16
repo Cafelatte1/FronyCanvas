@@ -1977,7 +1977,8 @@ test("a pan alone saves nothing, so the stored revision stays", async ({ page, r
   await open(page, name, "Board");
   const before = (await request.get(path)).headers().etag;
   const puts = [];
-  page.on("request", (sent) => { if (sent.method() === "PUT") puts.push(sent.url()); });
+  // The visible-area report (FCV-060) is no write to the board.
+  page.on("request", (sent) => { if (sent.method() === "PUT" && !sent.url().includes("/view/")) puts.push(sent.url()); });
   const start = await viewportOf(page);
   await panBy(page, 80, -40);
   await expect.poll(() => viewportOf(page)).not.toBe(start);
