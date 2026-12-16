@@ -868,7 +868,7 @@ function BoardWorkspace({
           nodes={nodes} edges={edges} nodeTypes={nodeTypes}
           onNodesChange={onNodesChange} onEdgesChange={onEdgesChange}
           onNodeDragStart={startDrag} onNodeDragStop={finishDrag}
-          onConnect={connect} onConnectEnd={connectEnd}
+          onConnect={connect} onConnectEnd={connectEnd} connectionRadius={40}
           isValidConnection={({ source, target }) => addEdge(current.current, { from: source, to: target }) !== current.current}
           onNodeDoubleClick={(event, node) => {
             if (node.data.kind === "node" && event.target.closest?.(".scene-card img, .scene-image-status")) openImages(node.id);
