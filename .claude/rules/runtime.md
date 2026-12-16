@@ -13,6 +13,8 @@ paths:
   - "compose.prod.yaml"
   - "test/browser-server.mjs"
   - "test/server.test.mjs"
+  - "backend/log.mjs"
+  - "frontend/src/client-log.js"
 ---
 # Configuration, containers and CI
 - Settings: `FRONYCANVAS_DATA_DIR`, `FRONYCANVAS_HOST`, `FRONYCANVAS_PORT` (Compose host port), `FRONYCANVAS_CHROMIUM_CHANNEL` (Playwright) and `PORT`, plus the MCP listener's `FRONYCANVAS_MCP_*` and `FRONY_AUTH_*`/`FRONY_SERVICE_KEY` (see `mcp.md`); each `MYCANVAS_*` name stays a fallback when the new one is unset (FCV-001).
@@ -25,3 +27,5 @@ paths:
 - The Compose service `fronycanvas` is named in both start scripts and in CI's `config.services.fronycanvas`; rename them together.
 - `frontend/` imports `shared/`, which the Dockerfile build stage copies beside `frontend/` (and the runtime stage beside `backend/`); code the frontend imports from anywhere else needs its own COPY in the build stage.
 - `start-windows.bat` must stay CRLF (`.gitattributes`) and has not been run on a Windows machine yet.
+- Logs (FCV-043): the server writes only through `log(module, event, fields)` in `backend/log.mjs`, one JSON line each on stdout (errors on stderr): `http` per /api request (lock renewals only when refused), `board` per write or refusal, `mcp` per tool call and refusal, `auth`, `lock`, `server`, and `browser` for what the tab reports to `POST /api/client-log` (`frontend/src/client-log.js`). Fields are ids, counts, codes, unit keys, short revisions and durations, never a title, body, prop, token or key. Tests that spawn the server must keep reading its stdout.
+- Logs live only in the container's Docker log (20 MB × 3): a redeploy recreates the container and starts its log empty, so read or save what matters before deploying.

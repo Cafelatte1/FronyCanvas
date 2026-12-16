@@ -6,6 +6,7 @@ import { emptyBoard, validateBoard } from "../shared/board.mjs";
 import { isSnapshotId, listHistory, readSnapshot, recordWrite, sourceOf } from "./board-history.mjs";
 import { emit, endAll, subscribe } from "./events.mjs";
 import { holdElements } from "./element-locks.mjs";
+import { errorFields, log, newLogId, shortRevision, withLogContext } from "./log.mjs";
 import { externalize } from "./externalize.mjs";
 import { fileId, has as hasFile, isFileId, meta as fileMeta, patchMeta, put, read as readFileBytes } from "./file-store.mjs";
 import { readSet, updateSet } from "./image-sets.mjs";
@@ -35,7 +36,7 @@ const mcpPort = setting("MCP_PORT");
 const mcpHost = setting("MCP_HOST") || "127.0.0.1";
 const mcpAuth = mcpPort ? authConfig(process.env) : null;
 if (mcpAuth?.missing) {
-  console.error(`FronyCanvas MCP: FRONYCANVAS_MCP_PORT is set but the auth settings are not usable: ${mcpAuth.missing.join(", ")}.`);
+  log("server", "auth_settings_missing", { message: `FronyCanvas MCP: FRONYCANVAS_MCP_PORT is set but the auth settings are not usable: ${mcpAuth.missing.join(", ")}.` }, "error");
   process.exit(1);
 }
 
@@ -50,7 +51,8 @@ const statusCodes = {
 };
 const apiCode = /^[a-z][a-z_]*$/;
 function sendError(res, status, message, code) {
-  res.status(status).json({ error: message, message, code: apiCode.test(code ?? "") ? code : statusCodes[status] ?? "error" });
+  res.locals.code = apiCode.test(code ?? "") ? code : statusCodes[status] ?? "error";
+  res.status(status).json({ error: message, message, code: res.locals.code });
 }
 
 function folder(parent, id) {
@@ -194,7 +196,26 @@ async function boardDocument(path) {
 // and any later writer (MCP) go through it. Returns { etag, files }.
 // `document` may instead be a transform `(current, { etag }) => next`: it gets the stored board as validated
 // v2 and its revision, and runs under the same lock hold as the read and the write (MCP edits, FCV-021, FCV-041).
+// Every write, and every refusal, is one `board` log line (FCV-043).
 async function writeBoard(projectId, canvasId, document, { source, ifMatch, force = false }) {
+  const started = performance.now();
+  const fields = { project: projectId, canvas: canvasId, source };
+  const ms = () => Math.round(performance.now() - started);
+  try {
+    const written = await writeBoardOnce(projectId, canvasId, document, { source, ifMatch, force });
+    log("board", "write", { ...fields, ...written.logged, ms: ms() });
+    return { etag: written.etag, files: written.files };
+  } catch (error) {
+    // A refusal carries a code (stale, conflict, locked, invalid change) or a 4xx; anything else is a fault.
+    const refused = typeof error.code === "string" && !error.code.startsWith("E") || (error.status >= 400 && error.status < 500);
+    log("board", "write_refused", {
+      ...fields, status: error.status, code: error.code ?? null, ...(!refused && errorFields(error)), ms: ms(),
+    }, refused ? "warn" : "error");
+    throw error;
+  }
+}
+
+async function writeBoardOnce(projectId, canvasId, document, { source, ifMatch, force }) {
   const transform = typeof document === "function" ? document : null;
   const given = transform ? null : validateBoard(document);
   return withProjectLock(projectId, async () => {
@@ -209,12 +230,19 @@ async function writeBoard(projectId, canvasId, document, { source, ifMatch, forc
       if (error.code === "ENOENT") return null;
       throw error;
     });
-    await recordWrite(path, {
+    const snapshot = await recordWrite(path, {
       previous, next: updated, source, force, write: () => writeAtomic(join(path, "board.json"), updated),
     });
     const etag = revision(updated);
     emit(path, "board", { etag, source });
-    return { etag, files };
+    return {
+      etag, files,
+      logged: {
+        from: shortRevision(revision(current)), to: shortRevision(etag), bytes: Buffer.byteLength(updated, "utf8"),
+        nodes: stored.nodes.length, containers: stored.containers.length, edges: stored.edges.length,
+        snapshot: Boolean(snapshot), stored_images: Object.keys(files).length,
+      },
+    };
   });
 }
 
@@ -277,6 +305,26 @@ function parseBackup(value) {
 }
 
 app.disable("x-powered-by");
+// One `http` line per /api request once it is answered (FCV-043), the ids taken from its path; the request's
+// id rides along on every line it causes. A tab renews its edit lock every 10 s, so only refusals of that are logged.
+const pathIds = /^\/api\/projects\/([0-9a-f-]{36})(?:\/canvases\/([0-9a-f-]{36}))?/;
+app.use((req, res, next) => {
+  if (!req.path.startsWith("/api/")) return next();
+  const started = performance.now();
+  const [, project, canvas] = req.path.match(pathIds) ?? [];
+  const id = newLogId();
+  res.on("close", () => {
+    if (req.route?.path?.endsWith("/locks/:holder") && res.statusCode < 400) return;
+    const status = res.statusCode;
+    log("http", "request", {
+      req: id, method: req.method,
+      route: req.route?.path ?? req.path.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, ":id").replace(/[0-9a-f]{64}/g, ":file"),
+      status, ms: Math.round(performance.now() - started), project, canvas,
+      source: req.get("X-FronyCanvas-Source"), code: res.locals.code, aborted: res.writableFinished ? undefined : true,
+    }, status >= 500 ? "error" : status >= 400 ? "warn" : "info");
+  });
+  withLogContext({ req: id }, next);
+});
 app.use((req, res, next) => {
   const authority = req.get("host") || "";
   if (!loopback.test(authority) && !allowedHosts.has(authority.toLowerCase())) return sendError(res, 403, "이 주소로는 열 수 없습니다.");
@@ -688,6 +736,27 @@ app.post(`${imageSets}/:nodeId/refine/:parent`, (req, res) =>
 app.delete(`${imageSets}/:nodeId/refine/:parent/:file`, (req, res) =>
   changeSet(req, res, (set) => removeRefine(set, req.params.parent, req.params.file)));
 
+// What only the open tab sees (FCV-043): merges of outside writes, save conflicts and failures, its own errors.
+// Logged as module `browser`, with plain fields only: the tab sends ids, counts, codes and unit keys, no content.
+const clientEvents = new Set(["merge", "merge_conflict", "save_failed", "error"]);
+const reservedFields = new Set(["at", "level", "module", "event", "req", "call"]);
+app.post("/api/client-log", (req, res) => {
+  const events = req.body?.events;
+  if (!Array.isArray(events) || events.length > 50) fail(400, "로그 형식이 올바르지 않습니다.");
+  for (const item of events) {
+    if (!clientEvents.has(item?.event)) continue;
+    const fields = {};
+    for (const [key, value] of Object.entries(item).slice(0, 16)) {
+      if (reservedFields.has(key) || !/^[a-z][A-Za-z_]{0,30}$/.test(key)) continue;
+      if ((typeof value === "number" && Number.isFinite(value)) || typeof value === "boolean") fields[key] = value;
+      else if (typeof value === "string") fields[key] = value.slice(0, 300);
+      else if (Array.isArray(value)) fields[key] = value.filter((part) => typeof part === "string").slice(0, 20).map((part) => part.slice(0, 200));
+    }
+    log("browser", item.event, fields, item.event === "error" ? "warn" : "info");
+  }
+  res.sendStatus(204);
+});
+
 app.use("/api", (_req, res) => sendError(res, 404, "요청을 찾을 수 없습니다."));
 
 // Replace the old Excalidraw worker at its original URL so its offline page
@@ -712,13 +781,13 @@ app.use((error, _req, res, _next) => {
     // Only codes we set ourselves; Node's own (ENOENT, ERR_…) never reach the answer.
     return sendError(res, error.status, error.message, typeof error.code === "string" && apiCode.test(error.code) ? error.code : undefined);
   }
-  console.error(error);
+  log("http", "error", errorFields(error), "error");
   sendError(res, 500, "작업 파일을 읽거나 저장하지 못했습니다.");
 });
 
 await mkdir(projects, { recursive: true });
 const server = app.listen(port, host, function () {
-  console.log(`FronyCanvas is listening on ${host}:${this.address().port}`);
+  log("server", "listening", { message: `FronyCanvas is listening on ${host}:${this.address().port}`, host, port: this.address().port });
 });
 const mcpServer = mcpPort && await startMcp({
   port: Number(mcpPort), host: mcpHost, auth: mcpAuth,

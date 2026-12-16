@@ -34,13 +34,17 @@ async function startServer(env) {
     stdio: ["ignore", "pipe", "pipe"],
   });
   child.stderr.on("data", (chunk) => process.stderr.write(chunk));
+  // Keep reading stdout after start-up: the server logs every request there (FCV-043).
   let output = "";
-  for await (const chunk of child.stdout) {
-    output += chunk.toString();
-    const match = output.match(/listening on 127\.0\.0\.1:(\d+)/);
-    if (match) return { child, base: `http://127.0.0.1:${match[1]}/api/projects` };
-  }
-  assert.fail("test server did not start");
+  const port = await new Promise((resolve, reject) => {
+    child.once("exit", () => reject(new Error("test server did not start")));
+    child.stdout.on("data", (chunk) => {
+      output += chunk;
+      const match = output.match(/listening on 127\.0\.0\.1:(\d+)/);
+      if (match) resolve(match[1]);
+    });
+  });
+  return { child, base: `http://127.0.0.1:${port}/api/projects` };
 }
 
 async function stopServer(child) {
@@ -690,4 +694,13 @@ test("only loopback and the configured private-network hosts can open the UI", a
     await stopServer(server?.child);
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("the tab's reports are taken as a small, plain batch, and anything else is refused (FCV-043)", async () => {
+  const post = (body) => fetch(base.replace(/\/projects$/, "/client-log"), {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  });
+  assert.equal((await post({ events: [{ event: "merge", project: "p", local_changes: true }, { event: "unknown" }] })).status, 204);
+  assert.equal((await post({ events: Array.from({ length: 51 }, () => ({ event: "error" })) })).status, 400);
+  assert.equal((await post({ events: "merge" })).status, 400);
 });

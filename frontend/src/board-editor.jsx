@@ -115,12 +115,12 @@ function useBoardDocument(initial, save) {
   }, []);
 
   // Takes in `theirs`, stored elsewhere, under what this tab changed since `base` (FCV-041), and answers
-  // { board, changed } or null on a conflict. Undo and redo steps are merged the same way, so an undo never
+  // { board, changed } or { board: null, conflicts } with the unit keys both sides changed. Undo and redo steps are merged the same way, so an undo never
   // drops what came in; the steps furthest back that no longer merge are dropped.
   const rebase = useCallback((base, theirs) => {
     const merge = mergeOnto(base, theirs);
     const result = merge(current.current);
-    if (!result.board) return null;
+    if (!result.board) return result;
     const carry = (steps) => {
       const kept = [];
       for (let index = steps.length - 1; index >= 0; index -= 1) {
@@ -317,7 +317,7 @@ function BoardWorkspace({
   // While a card is being edited or a field has focus, the stored board is merged in instead (FCV-041).
   rebaseRemote.current = (base, theirs) => {
     const merged = rebase(base, theirs);
-    if (!merged) return null;
+    if (!merged.board) return merged;
     const exists = (id) => kindOf(merged.board, id);
     setSelection((kept) => kept.items.every(exists) && kept.links.every(exists)
       ? kept : { items: kept.items.filter(exists), links: kept.links.filter(exists) });
