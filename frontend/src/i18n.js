@@ -372,6 +372,7 @@ export const en = {
   "잠글 요소 목록이 올바르지 않습니다.": "The list of elements to lock isn't valid.",
   "높이 목록이 올바르지 않습니다.": "The list of heights isn't valid.",
   "보이는 영역이 올바르지 않습니다.": "The visible area isn't valid.",
+  "서버에 연결할 수 없어 곧 다시 저장해요": "Can't reach the server; saving again shortly",
   "이 캔버스의 변경 이력에 없는 버전입니다. GET …/history로 목록을 다시 보세요.":
     "That version isn't in this canvas's history. Check the list again with GET …/history.",
   "이미지 id는 64자리 16진수(sha256)여야 합니다.": "An image id must be 64 hex digits (sha256).",

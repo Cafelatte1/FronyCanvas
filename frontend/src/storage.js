@@ -41,6 +41,18 @@ export function useCanvasSave(path, initialBoard, initialEtag, onStored, onSettl
   const [status, setStatus] = useState(k("저장됨"));
   const [error, setError] = useState("");
   const [conflict, setConflict] = useState(false);
+  // A save that failed because the server could not be reached (a deploy restarts it for a few seconds) is
+  // tried again by itself after 1, 2, 4 … up to 15 s, until it goes through or the next edit saves it (FCV-066).
+  const retryTimer = useRef(null);
+  const retryDelay = useRef(1000);
+  const flushLater = useRef(null);
+  const retryLater = useCallback((failure) => {
+    if (failure.status !== undefined && ![502, 503, 504].includes(failure.status)) return false;
+    clearTimeout(retryTimer.current);
+    retryTimer.current = setTimeout(() => flushLater.current?.().catch(() => {}), retryDelay.current);
+    retryDelay.current = Math.min(15_000, retryDelay.current * 2);
+    return true;
+  }, []);
 
   const block = useCallback((failure) => {
     blocked.current = failure;
@@ -76,12 +88,12 @@ export function useCanvasSave(path, initialBoard, initialEtag, onStored, onSettl
       report("save_failed", { ...canvasFields(path), status: failure.status ?? 0, code: failure.code ?? "network" });
       if ([404, 409, 412, 428].includes(failure.status)) block(failure);
       else {
-        setError(failure.message);
+        setError(retryLater(failure) ? k("서버에 연결할 수 없어 곧 다시 저장해요") : failure.message);
         setStatus(k("저장 실패"));
       }
       throw failure;
     }
-  }, [path, onStored, rebase, block]);
+  }, [path, onStored, rebase, block, retryLater]);
 
   const absorb = useCallback(async () => {
     try {
@@ -100,12 +112,12 @@ export function useCanvasSave(path, initialBoard, initialEtag, onStored, onSettl
     } catch (failure) {
       if ([404, 409, 412].includes(failure.status)) block(failure);
       else {
-        setError(failure.message);
+        setError(retryLater(failure) ? k("서버에 연결할 수 없어 곧 다시 저장해요") : failure.message);
         setStatus(k("저장 실패"));
       }
       throw failure;
     }
-  }, [path, rebase, block]);
+  }, [path, rebase, block, retryLater]);
 
   const flush = useCallback(async () => {
     clearTimeout(timer.current);
@@ -121,9 +133,12 @@ export function useCanvasSave(path, initialBoard, initialEtag, onStored, onSettl
       inFlight.current = Promise.resolve().then(step).finally(() => { inFlight.current = null; });
       await inFlight.current;
     }
+    clearTimeout(retryTimer.current);
+    retryDelay.current = 1000;
     setStatus(k("저장됨"));
     onSettled?.();
   }, [save, absorb, onSettled]);
+  flushLater.current = flush;
 
   useEffect(() => {
     function warn(event) {
@@ -135,6 +150,7 @@ export function useCanvasSave(path, initialBoard, initialEtag, onStored, onSettl
     window.addEventListener("beforeunload", warn);
     return () => {
       clearTimeout(timer.current);
+      clearTimeout(retryTimer.current);
       window.removeEventListener("beforeunload", warn);
     };
   }, []);
