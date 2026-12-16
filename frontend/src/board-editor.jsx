@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
-  Background, MarkerType, Panel, ReactFlow, ReactFlowProvider, useReactFlow, useViewport,
+  Background, MarkerType, Panel, ReactFlow, ReactFlowProvider, useReactFlow, useStoreApi, useViewport,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import {
@@ -23,7 +23,7 @@ import { FlowOutline } from "./flow-outline.jsx";
 import { request, useCanvasSave } from "./storage.js";
 import { mergeOnto } from "../../shared/board-merge.js";
 import { sourceOffsetAt, textAt } from "./markdown.jsx";
-import { isIdleFor, useEditLocks } from "./live-board.js";
+import { isIdleFor, useEditLocks, useOwnerView } from "./live-board.js";
 import { ImageCuration, imageStatus } from "./image-curation.jsx";
 import { ContainerCard, NodeCard } from "./board-item.jsx";
 import { k, t } from "./i18n.js";
@@ -394,6 +394,21 @@ function BoardWorkspace({
   if (editTarget.length) lastTarget.current = editTarget;
   const unsaved = save.status !== k("저장됨");
   useEditLocks(path, editTarget.length ? editTarget : unsaved ? lastTarget.current : [], unsaved);
+  // The canvas area in sight: the surface less the details panel where it lies over it on a narrow screen.
+  const viewChanged = useOwnerView(path, () => {
+    const box = surface.current?.getBoundingClientRect();
+    if (!box?.width || !box.height) return null;
+    const side = panel.current?.getBoundingClientRect();
+    const right = side?.width && side.left > box.left && side.left < box.right ? side.left : box.right;
+    const from = flow.screenToFlowPosition({ x: box.left, y: box.top });
+    const to = flow.screenToFlowPosition({ x: right, y: box.bottom });
+    return { x: from.x, y: from.y, width: to.x - from.x, height: to.y - from.y };
+  });
+  // Every pan and zoom, by wheel too, which fires no onMove; read from the store so the editor does not re-render.
+  const flowStore = useStoreApi();
+  useEffect(() => flowStore.subscribe((state, previous) => {
+    if (state.transform !== previous.transform) viewChanged();
+  }), [flowStore, viewChanged]);
   const editing = editTarget.length > 0;
   useEffect(() => {
     if (!editing) save.flush().catch(() => {});

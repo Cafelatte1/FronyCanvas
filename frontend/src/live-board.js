@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { newId } from "../../shared/board-graph.js";
 
 // One event stream per open canvas (FCV-025), none while `path` is null: `onBoard({ etag, source })` after
@@ -66,4 +66,48 @@ export function useEditLocks(path, ids, unsaved = false) {
       release();
     };
   }, [path, key]);
+}
+
+// Tells the server which canvas area this tab shows (FCV-060), so an AI can place new elements where the owner
+// sees them: `area()` gives { x, y, width, height } in canvas pixels or null. Sent while the page is visible, at
+// once, after each pan or zoom (call the returned function), and every 10 s; null when it hides or goes away.
+export function useOwnerView(path, area) {
+  const holder = useRef(null);
+  holder.current ??= newId();
+  const read = useRef(area);
+  read.current = area;
+  const timer = useRef(null);
+  const send = useRef(() => {});
+  useEffect(() => {
+    if (!path) return undefined;
+    const put = (view, keepalive = false) => fetch(`/api/projects${path}/view/${holder.current}`, {
+      method: "PUT", keepalive, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ view }),
+    }).catch(() => {});
+    const report = () => {
+      if (document.visibilityState !== "visible") return;
+      const view = read.current();
+      if (view) put(view);
+    };
+    send.current = () => {
+      clearTimeout(timer.current);
+      timer.current = setTimeout(report, 300);
+    };
+    const hide = () => put(null, true);
+    const visibility = () => (document.visibilityState === "visible" ? send.current() : hide());
+    send.current();
+    const renew = setInterval(report, 10_000);
+    document.addEventListener("visibilitychange", visibility);
+    window.addEventListener("pagehide", hide);
+    window.addEventListener("resize", send.current);
+    return () => {
+      clearTimeout(timer.current);
+      clearInterval(renew);
+      document.removeEventListener("visibilitychange", visibility);
+      window.removeEventListener("pagehide", hide);
+      window.removeEventListener("resize", send.current);
+      send.current = () => {};
+      hide();
+    };
+  }, [path]);
+  return useCallback(() => send.current(), []);
 }

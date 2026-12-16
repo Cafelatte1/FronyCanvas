@@ -22,6 +22,7 @@ import { AuthUnavailable, createVerifier } from "./mcp-auth.mjs";
 import { applyChanges, counts, findText, readView } from "./mcp-edit.mjs";
 import { fingerprint, recall, remember } from "./read-revisions.mjs";
 import { lockedElements } from "./element-locks.mjs";
+import { ownerView } from "./owner-views.mjs";
 import { errorFields, log, newLogId, shortRevision, withLogContext } from "./log.mjs";
 
 export const instructions = "FronyCanvas is the owner's story-planning canvas: projects hold canvases of nodes " +
@@ -302,11 +303,12 @@ The owner arranges the canvas on purpose (the flow's direction, notes set aside)
 - \`add_nodes\`, \`update_nodes\`, \`add_containers\` and \`update_containers\` take \`x\`, \`y\`, \`width\` (and \`height\` for nodes). They apply after every other change of the call, so one call can add, release or group an element and place it. Leave \`x\`, \`y\` out to let the app place a new element. Keep about 80 px between elements.
 - The \`edit_canvas\` answer lists in \`frames\` (at most 100) the \`id\`, \`x\`, \`y\`, \`width\` and \`height\` of every node and container the call created, moved or resized, containers that grew around their nodes and nodes pushed down included, so you need no read to check where things landed.
 - The \`edit_canvas\` answer lists in \`overlaps\` (at most 50) each pair of free nodes or containers, or of nodes in one container, that overlap after the call but did not before; move one of them unless the owner wants them stacked.
+- \`read_canvas\` gives \`view\`, the area of the canvas the owner's open tab shows right now (\`x\`, \`y\`, \`width\`, \`height\` in the same pixels), or \`null\` when no tab has it open and visible. When the owner is watching, put new elements inside \`view\` (or \`near\` something in it) so they see them arrive; it changes whenever they pan or zoom, so read it in the same turn.
 - Moving free elements also reorders the unconnected part of \`outline\`, which follows x then y.
 - A drag in the app changes only the \`geometry\` of what was dragged, so it stops your edit only when you place the same element (see **Revisions**).
 
 ## Reading only what you need
-A long canvas need not be read whole. \`find_text\` shows where a phrase appears (titles, bodies, props), one entry per line with up to 40 characters around it, cut without a marker so any piece of it can be an \`old_text\`, plus the \`revision\`: enough to write \`edits\` and call \`edit_canvas\` directly. \`read_canvas\` with \`bodies: [ids]\` returns those node bodies only and \`body_length\` for the rest; \`bodies: []\` gives the structure alone. Pass \`known_revision\` to get just \`{ revision, unchanged: true }\` when nothing changed since.
+A long canvas need not be read whole. \`find_text\` shows where a phrase appears (titles, bodies, props), one entry per line with up to 40 characters around it, cut without a marker so any piece of it can be an \`old_text\`, plus the \`revision\`: enough to write \`edits\` and call \`edit_canvas\` directly. \`read_canvas\` with \`bodies: [ids]\` returns those node bodies only and \`body_length\` for the rest; \`bodies: []\` gives the structure alone. Pass \`known_revision\` to get just \`{ revision, unchanged: true, view }\` when nothing changed since.
 
 ## Image candidates
 Outside image generators add candidates to a node through the app's REST API; they cannot be added here.
@@ -343,11 +345,11 @@ const tools = [
   },
   {
     name: "read_canvas",
-    description: "Use when the person asks what is on a canvas, wants a plot or branch summarised, asks about a scene or character, or before changing a canvas. Needs project_id and canvas_id from list_projects. Returns the revision (pass it to edit_canvas or set_final_image), start and ends, nodes with their Markdown bodies, containers with their children, edges, the outline in reading order and, per node with image candidates, how many there are and the final one. Read only what you need: bodies picks the nodes whose body comes back (the rest show body_length, [] gives the structure alone), and known_revision answers only { revision, unchanged: true } when nothing changed since. To find a word or name across the canvas use find_text instead. Each node and container also has x, y, width and height in canvas pixels (x and y null until placed); help explains the layout. An element the owner is editing in the app now carries locked_by. Styling is left out.",
+    description: "Use when the person asks what is on a canvas, wants a plot or branch summarised, asks about a scene or character, or before changing a canvas. Needs project_id and canvas_id from list_projects. Returns the revision (pass it to edit_canvas or set_final_image), start and ends, nodes with their Markdown bodies, containers with their children, edges, the outline in reading order, view (the area the owner's open tab shows, or null) and, per node with image candidates, how many there are and the final one. Read only what you need: bodies picks the nodes whose body comes back (the rest show body_length, [] gives the structure alone), and known_revision answers only { revision, unchanged: true, view } when nothing changed since. To find a word or name across the canvas use find_text instead. Each node and container also has x, y, width and height in canvas pixels (x and y null until placed); help explains the layout. An element the owner is editing in the app now carries locked_by. Styling is left out.",
     inputSchema: object({
       project_id: projectId, canvas_id: canvasId,
       bodies: list(nodeId, "Node ids whose Markdown body to include; the other nodes show body_length. Leave out for every body, [] for none."),
-      known_revision: string("A revision you already read; if the canvas still has it, the answer is only { revision, unchanged: true }.", { pattern: "^[0-9a-f]{64}$", maxLength: 64 }),
+      known_revision: string("A revision you already read; if the canvas still has it, the answer is only { revision, unchanged: true, view }.", { pattern: "^[0-9a-f]{64}$", maxLength: 64 }),
     }, ["project_id", "canvas_id"]),
     annotations: { readOnlyHint: true },
   },
@@ -537,7 +539,8 @@ function handlers(store) {
     async read_canvas({ project_id, canvas_id, bodies, known_revision }) {
       const { path, canvas, board, etag } = await readBoard(project_id, canvas_id);
       const revision = toRevision(etag);
-      if (known_revision === revision) return text({ revision, unchanged: true });
+      const view = ownerView(`${project_id}/${canvas_id}`);
+      if (known_revision === revision) return text({ revision, unchanged: true, view });
       bodies?.forEach((id, index) => {
         if (!board.nodes.some((node) => node.id === id)) failWith("unknown_node", `bodies[${index}]: no node "${id}" on this canvas; read_canvas with bodies: [] lists every node id.`);
       });
@@ -552,7 +555,7 @@ function handlers(store) {
           final: node.image ? { file: node.image, code: locate(set, node.image)?.code ?? null } : null,
         };
       }
-      return text({ revision, name: canvas.name, ...lockedView(`${project_id}/${canvas_id}`, readView(board, bodies)), images });
+      return text({ revision, name: canvas.name, view, ...lockedView(`${project_id}/${canvas_id}`, readView(board, bodies)), images });
     },
 
     async find_text({ project_id, canvas_id, query }) {

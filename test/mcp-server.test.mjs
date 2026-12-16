@@ -373,6 +373,30 @@ test("a height an AI asks to fit is a guess until the open tab reports the measu
   }
 });
 
+test("read_canvas gives the area the owner's visible tab reports, and null once it hides (FCV-060)", async () => {
+  const { project, canvas } = await seededCanvas();
+  const client = await connect();
+  const ids = { project_id: project.id, canvas_id: canvas.id };
+  const show = (view, holder = "tab-holder-view") => fetch(`${api}/${project.id}/canvases/${canvas.id}/view/${holder}`, {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ view }),
+  });
+  try {
+    assert.equal((await call(client, "read_canvas", { ...ids, bodies: [] })).value.view, null);
+    assert.equal((await show({ x: -100.2, y: 40, width: 1400.6, height: 700 })).status, 204);
+    const read = await call(client, "read_canvas", { ...ids, bodies: [] });
+    assert.deepEqual(read.value.view, { x: -100, y: 40, width: 1401, height: 700 });
+    assert.deepEqual((await call(client, "read_canvas", { ...ids, known_revision: read.value.revision })).value.view, read.value.view);
+    assert.equal((await show(null)).status, 204);
+    assert.equal((await call(client, "read_canvas", { ...ids, bodies: [] })).value.view, null);
+    for (const bad of [{ x: 0, y: 0, width: 0, height: 10 }, { x: "0", y: 0, width: 10, height: 10 }, undefined]) assert.equal((await show(bad)).status, 400);
+    assert.equal((await show({ x: 0, y: 0, width: 10, height: 10 }, "short")).status, 400);
+    // Renewals are not logged as requests, like lock renewals.
+    assert.doesNotMatch(output, /"method":"PUT","path":"[^"]*\/view\//);
+  } finally {
+    await client.close();
+  }
+});
+
 test("an element the owner is editing is locked against MCP writes, shown in reads, and free once released (FCV-042)", async () => {
   const { project, canvas } = await seededCanvas();
   const client = await connect();
@@ -552,7 +576,7 @@ test("find a word, change it with body edits on that revision, and read only wha
     assert.deepEqual([missing.value.code, missing.value.next_tool], ["text_not_found", "find_text"]);
     assert.match(missing.value.message, /^update_nodes\[0\]\.edits\[1\]\.old_text: /);
     const same = await call(client, "read_canvas", { ...ids, known_revision: found.value.revision });
-    assert.deepEqual(same.value, { revision: found.value.revision, unchanged: true });
+    assert.deepEqual(same.value, { revision: found.value.revision, unchanged: true, view: null });
 
     // The revision from find_text is enough to edit, and the answer shows each change in its line.
     const edited = await call(client, "edit_canvas", {
