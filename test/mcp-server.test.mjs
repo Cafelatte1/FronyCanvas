@@ -254,6 +254,14 @@ test("a full flow: list, read, one edit with refs, read again, one history entry
     assert.deepEqual(rows.find((item) => item.id === broken.id), { id: broken.id, name: "망가진", damaged: true });
     const damaged = await call(client, "read_canvas", { project_id: project.id, canvas_id: broken.id });
     assert.deepEqual([damaged.value.code, damaged.value.next_tool], ["invalid_board", "list_canvas_versions"]);
+    // The way out it points to works: a canvas damaged after an edit restores its earlier version.
+    const { revision: mended } = (await call(client, "read_canvas", { project_id: project.id, canvas_id: canvas.id, bodies: [] })).value;
+    await call(client, "edit_canvas", { project_id: project.id, canvas_id: canvas.id, revision: mended, changes: { add_nodes: [{ title: "곧 망가질" }] } });
+    await writeFile(join(dataDir, "projects", project.id, "canvases", canvas.id, "board.json"), '{"type":"fronycanvas-board","version":2}');
+    const kept = (await call(client, "list_canvas_versions", { project_id: project.id, canvas_id: canvas.id })).value.versions[0];
+    const mend = await call(client, "restore_canvas_version", { project_id: project.id, canvas_id: canvas.id, version_id: kept.version_id });
+    assert.equal(mend.isError, false, JSON.stringify(mend.value));
+    assert.equal((await call(client, "read_canvas", { project_id: project.id, canvas_id: canvas.id, bodies: [] })).value.nodes.length, kept.nodes);
   } finally {
     await client.close();
   }

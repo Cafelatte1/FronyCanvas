@@ -641,11 +641,19 @@ function handlers(store) {
         return readSnapshot(path, version_id);
       });
       if (snapshot === null) failWith("snapshot_not_found");
-      const saved = await store.writeBoard(project_id, canvas_id, (board) => {
-        const restored = validateBoard(JSON.parse(snapshot));
+      // A damaged board cannot be compared, and is the one a restore exists for: it is written over as it is.
+      let readable = true;
+      try {
+        await readBoard(project_id, canvas_id);
+      } catch (error) {
+        if (error.code !== "invalid_board") throw error;
+        readable = false;
+      }
+      const restored = validateBoard(JSON.parse(snapshot));
+      const saved = await store.writeBoard(project_id, canvas_id, readable ? (board) => {
         refuseLocked(`${project_id}/${canvas_id}`, changedUnits(boardUnits(board), boardUnits(restored)));
         return restored;
-      }, { source: "mcp", force: true });
+      } : restored, { source: "mcp", force: true });
       return text({ revision: toRevision(saved.etag), restored: version_id });
     },
   };
