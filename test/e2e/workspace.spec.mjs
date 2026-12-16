@@ -2102,6 +2102,44 @@ test("while the owner types in a node, an MCP edit adds a long node beside it an
   }
 });
 
+// The owner's example (FCV-045): leave editing with a click on the empty canvas while the last keystrokes still
+// wait to be saved, and an MCP edit of the same body lands in that moment. The save is held back on purpose.
+test("leaving edit mode keeps the node locked until its last keystrokes are saved", async ({ page, request }, info) => {
+  const name = `Edit race ${info.project.name}`;
+  const { project, canvas, path } = await liveCanvas(request, name, [node("a", "한 장면")]);
+  await open(page, name, "Board");
+  const client = new Client({ name: "e2e", version: "1.0.0" });
+  await client.connect(new StreamableHTTPClientTransport(new URL("http://127.0.0.1:5512/mcp"), {
+    requestInit: { headers: { Authorization: `Bearer ${mockTokens.key}` } },
+  }));
+  const tool = async (toolName, args) => JSON.parse((await client.callTool({ name: toolName, arguments: { project_id: project.id, canvas_id: canvas.id, ...args } })).content[0].text);
+  const aiWrite = async () => tool("edit_canvas", { revision: (await tool("read_canvas", { bodies: [] })).revision, changes: { update_nodes: [{ id: "a", body: "AI가 쓴 본문" }] } });
+  let letSaveThrough;
+  const held = new Promise((resolve) => { letSaveThrough = resolve; });
+  await page.route(`**/api/projects/${project.id}/canvases/${canvas.id}`, async (route) => {
+    if (route.request().method() === "PUT") await held;
+    await route.continue();
+  });
+  try {
+    await page.locator('[data-item-id="a"]').dblclick();
+    await page.getByRole("textbox", { name: "노드 설명 (Markdown)" }).pressSequentially("사용자가 쓴 글");
+    await page.locator(".react-flow__pane").click({ position: { x: 30, y: 30 } });
+    await expect(page.getByRole("textbox", { name: "노드 설명 (Markdown)" })).toHaveCount(0);
+
+    const refused = await aiWrite();
+    expect(refused.code, JSON.stringify(refused)).toBe("node_locked");
+    letSaveThrough();
+    await savedPill(page);
+    await expect.poll(async () => (await (await request.get(path)).json()).nodes[0].body).toBe("사용자가 쓴 글");
+    await expect.poll(async () => (await aiWrite()).code ?? "ok").toBe("ok");
+    await expect(page.locator('[data-item-id="a"]')).toContainText("AI가 쓴 본문");
+    await expect(page.getByText("저장 충돌")).toHaveCount(0);
+  } finally {
+    letSaveThrough();
+    await client.close();
+  }
+});
+
 test("focus in 선택 정보 locks its element only while it stays there (FCV-042)", async ({ page, request }, info) => {
   const name = `Panel lock ${info.project.name}`;
   const { project, canvas } = await liveCanvas(request, name, [node("a", "한 장면"), node("b", "다음 장면")]);

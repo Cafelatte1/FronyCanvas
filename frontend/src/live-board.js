@@ -31,11 +31,11 @@ export function isIdleFor(root, { saving, editing, curating }) {
   return !(focused && root?.contains(focused) && focused.matches("input, textarea, select, [contenteditable]"));
 }
 
-// Locks the elements this tab is editing (FCV-042) while the page is visible, so an AI's write leaves them
-// alone: the set goes to the server at once and every 10 s while it lasts, and an empty set when editing
-// stops, the tab hides or the page goes away. The server drops a set 30 s after its last renewal, so a crashed
+// Locks the elements this tab is editing (FCV-042) while the page is visible, or while `unsaved` changes still
+// wait to be saved (FCV-045), so an AI's write leaves them alone: the set goes to the server at once and
+// every 10 s while it lasts, and an empty set when editing stops, the tab hides or the page goes away. The server drops a set 30 s after its last renewal, so a crashed
 // tab frees its elements by itself; `seq` lets it ignore a release that arrives after the next lock.
-export function useEditLocks(path, ids) {
+export function useEditLocks(path, ids, unsaved = false) {
   const holder = useRef(null);
   holder.current ??= newId();
   const seq = useRef(0);
@@ -45,7 +45,7 @@ export function useEditLocks(path, ids) {
     document.addEventListener("visibilitychange", update);
     return () => document.removeEventListener("visibilitychange", update);
   }, []);
-  const key = visible ? ids.join(" ") : "";
+  const key = visible || unsaved ? ids.join(" ") : "";
   useEffect(() => {
     const list = key ? key.split(" ") : [];
     if (!path || !list.length) return undefined;

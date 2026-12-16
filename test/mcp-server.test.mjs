@@ -434,6 +434,28 @@ test("a tool call and the write it causes are one JSON log line each, tied by th
   }
 });
 
+// Stress (FCV-045): many AI calls at once, all on the revision they read before any of them landed.
+test("parallel edits on one old revision all land when they touch different things, and only one wins the same title", async () => {
+  const { project, canvas } = await seededCanvas();
+  const client = await connect();
+  const ids = { project_id: project.id, canvas_id: canvas.id };
+  try {
+    const { revision } = (await call(client, "read_canvas", { ...ids, bodies: [] })).value;
+    const added = await Promise.all(Array.from({ length: 20 }, (_, index) =>
+      call(client, "edit_canvas", { ...ids, revision, changes: { add_nodes: [{ title: `동시 ${index}`, x: index * 300, y: 900 }] } })));
+    assert.deepEqual(added.map((result) => result.value.code ?? "ok"), Array(20).fill("ok"));
+    const stored = await rest(`/${project.id}/canvases/${canvas.id}`);
+    assert.equal(stored.nodes.length, 21);
+
+    const titled = await Promise.all(Array.from({ length: 10 }, (_, index) =>
+      call(client, "edit_canvas", { ...ids, revision, changes: { update_nodes: [{ id: "intro", title: `제목 ${index}` }] } })));
+    const outcomes = titled.map((result) => result.value.code ?? "ok");
+    assert.deepEqual([outcomes.filter((code) => code === "ok").length, outcomes.filter((code) => code === "edit_conflict").length], [1, 9]);
+  } finally {
+    await client.close();
+  }
+});
+
 test("edit_canvas places and sizes a node in the same call that adds it, and answers what now overlaps (FCV-039)", async () => {
   const { project, canvas } = await seededCanvas();
   const client = await connect();
