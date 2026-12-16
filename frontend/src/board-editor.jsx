@@ -22,6 +22,7 @@ import { BoardInspector, SelectionTitle, StoryPreview } from "./board-inspector.
 import { FlowOutline } from "./flow-outline.jsx";
 import { request, useCanvasSave } from "./storage.js";
 import { mergeOnto } from "../../shared/board-merge.js";
+import { sourceOffsetAt, textAt } from "./markdown.jsx";
 import { isIdleFor, useEditLocks } from "./live-board.js";
 import { ImageCuration, imageStatus } from "./image-curation.jsx";
 import { ContainerCard, NodeCard } from "./board-item.jsx";
@@ -75,6 +76,16 @@ function dropNode(board, nodeId, at, point) {
     return placeInContainer(board, nodeId, target.id, index);
   }
   return parent ? releaseFromContainer(board, nodeId, at) : updateElement(board, nodeId, at);
+}
+
+// Where a double-click on a node card landed (FCV-051): a place in its title or in its body's Markdown, or null.
+function doubleClickedAt(event, node) {
+  const markdown = event.target.closest?.(".canvas-markdown");
+  if (markdown) return { field: "body", offset: sourceOffsetAt(markdown, event.clientX, event.clientY, node.body) };
+  const title = event.target.closest?.(".scene-title");
+  if (!title || !node.title) return null;
+  const hit = textAt(event.clientX, event.clientY);
+  return { field: "title", offset: hit && title.contains(hit.node) ? Math.min(hit.offset, node.title.length) : node.title.length };
 }
 
 function useBoardDocument(initial, save) {
@@ -266,6 +277,7 @@ function BoardWorkspace({
   // The element `focus` centres once the render that selected it (and opened the panel) is laid out.
   const [focusing, setFocusing] = useState(null);
   const finishEditing = useCallback(() => setEditingId(null), []);
+  const editStart = useRef(null);
   const pickImage = useCallback((id) => {
     imageTarget.current = id;
     fileInput.current.click();
@@ -428,7 +440,7 @@ function BoardWorkspace({
         data: {
           kind: "node", node, look: { ...layout, width: at.width, height: at.height },
           src: imageSrc(board, projectPath, node.image, { thumb: true }),
-          role: nodeKind(board, node.id), dark, editing, update, finish: finishEditing, pickImage, openImages,
+          role: nodeKind(board, node.id), dark, editing, editAt: editing ? editStart.current : null, update, finish: finishEditing, pickImage, openImages,
           imageStatus: imageStatus(imageSets[node.id]), fixedWidth: parent ? base.width : undefined,
         },
       };
@@ -465,8 +477,10 @@ function BoardWorkspace({
     finishEditing();
   }
 
-  function editContent(id) {
+  // `at` is where a double-click landed, { field, offset }, so editing starts there (FCV-051).
+  function editContent(id, at = null) {
     setSelection({ items: [id], links: [] });
+    editStart.current = at;
     if (kindOf(current.current, id) === "node") setEditingId(id);
     else selectOne(id);
   }
@@ -878,7 +892,7 @@ function BoardWorkspace({
           isValidConnection={({ source, target }) => addEdge(current.current, { from: source, to: target }) !== current.current}
           onNodeDoubleClick={(event, node) => {
             if (node.data.kind === "node" && event.target.closest?.(".scene-card img, .scene-image-status")) openImages(node.id);
-            else editContent(node.id);
+            else editContent(node.id, node.data.kind === "node" ? doubleClickedAt(event, node.data.node) : null);
           }}
           onNodeClick={(event, node) => {
             if (node.id === editingId) return;

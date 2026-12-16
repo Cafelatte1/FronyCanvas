@@ -2164,6 +2164,39 @@ test("a long body opens where it was read when editing starts, and where it was 
   expect((await stored()).nodes[0].body).toBe(lines);
 });
 
+test("a double-click starts editing where it landed: on the body line clicked, or in the title (FCV-051)", async ({ page, request }, info) => {
+  const name = `Edit at ${info.project.name}`;
+  const body = "첫째 줄\n둘째 줄 **굵게** 끝\n\n- 목록 하나\n- 목록 둘";
+  await canvasWith(request, name, boardV2({ nodes: [node("a", "산장의 밤", { body })], layout: { a: { x: 80, y: 80, width: 320, height: 300 } } }));
+  await open(page, name, "Board");
+  const card = page.locator('[data-item-id="a"]');
+  const field = page.getByRole("textbox", { name: "노드 설명 (Markdown)" });
+  // The line of the body the caret is on, counted from 0.
+  const caretLine = () => field.evaluate((element) => element.value.slice(0, element.selectionStart).split("\n").length - 1);
+
+  await card.locator(".canvas-markdown li", { hasText: "목록 둘" }).dblclick();
+  await expect(field).toBeFocused();
+  expect(await caretLine()).toBe(4);
+  await page.keyboard.press("Escape");
+
+  await card.locator(".canvas-markdown strong", { hasText: "굵게" }).dblclick();
+  await expect(field).toBeFocused();
+  expect(await caretLine()).toBe(1);
+  const offset = await field.evaluate((element) => element.selectionStart);
+  expect(body.slice(offset - 2, offset + 2)).toContain("굵");
+  await page.keyboard.press("Escape");
+
+  // On the title's first letters, not past its end: the caret lands there instead of selecting the whole title.
+  const box = await card.locator(".scene-title").boundingBox();
+  await card.locator(".scene-title").dblclick({ position: { x: 30, y: box.height / 2 } });
+  const title = page.getByRole("textbox", { name: "노드 제목" });
+  await expect(title).toBeFocused();
+  const [start, end] = await title.evaluate((element) => [element.selectionStart, element.selectionEnd]);
+  expect(start).toBe(end);
+  expect(start).toBeGreaterThan(0);
+  expect(start).toBeLessThan(4);
+});
+
 test("focus in 선택 정보 locks its element only while it stays there (FCV-042)", async ({ page, request }, info) => {
   const name = `Panel lock ${info.project.name}`;
   const { project, canvas } = await liveCanvas(request, name, [node("a", "한 장면"), node("b", "다음 장면")]);

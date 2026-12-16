@@ -85,8 +85,48 @@ function rehypeCanvasLists() {
   return visit;
 }
 
+// Each rendered element keeps where its Markdown starts and ends in the source, so a double-click can start
+// editing at the same place (FCV-051).
+function rehypeSourceOffsets() {
+  function visit(node) {
+    if (node.type === "element" && node.position?.start.offset !== undefined) {
+      node.properties.dataOffset = node.position.start.offset;
+      node.properties.dataOffsetEnd = node.position.end.offset;
+    }
+    node.children?.forEach(visit);
+  }
+  return visit;
+}
+
 const rehypePlugins = [rehypeLineBreaks];
-const canvasRehypePlugins = [rehypeLineBreaks, rehypePreserveBlankLines, rehypeCanvasLists];
+const canvasRehypePlugins = [rehypeSourceOffsets, rehypeLineBreaks, rehypePreserveBlankLines, rehypeCanvasLists];
+
+// The text node and offset under a point on screen, in every browser.
+export function textAt(x, y) {
+  const caret = document.caretPositionFromPoint?.(x, y) ?? document.caretRangeFromPoint?.(x, y);
+  const node = caret?.offsetNode ?? caret?.startContainer;
+  return node ? { node, offset: caret.offset ?? caret.startOffset ?? 0 } : null;
+}
+
+// Where in `markdown` a point on its rendering in `root` falls (FCV-051): the clicked text found in the source
+// of the innermost element under the point, else that element's start; between blocks, the end of the one
+// above. Text the renderer changed (an entity, a joined table row) lands at its element's start.
+export function sourceOffsetAt(root, x, y, markdown) {
+  const source = joinSplitTableRows(markdown);
+  const clamp = (offset) => Math.max(0, Math.min(String(markdown ?? "").length, offset));
+  const hit = textAt(x, y);
+  const element = hit && root.contains(hit.node) && (hit.node.nodeType === Node.TEXT_NODE ? hit.node.parentElement : hit.node).closest("[data-offset]");
+  if (element && root.contains(element)) {
+    const start = Number(element.dataset.offset);
+    if (hit.node.nodeType === Node.TEXT_NODE) {
+      const found = source.indexOf(hit.node.data, start);
+      if (found !== -1 && found < Number(element.dataset.offsetEnd)) return clamp(found + hit.offset);
+    }
+    return clamp(start);
+  }
+  const above = [...root.querySelectorAll("[data-offset]")].filter((item) => item.getBoundingClientRect().top <= y).at(-1);
+  return clamp(above ? Number(above.dataset.offsetEnd) : 0);
+}
 
 const components = {
   img: ({ alt }) => alt ? <span>[{alt}]</span> : null,

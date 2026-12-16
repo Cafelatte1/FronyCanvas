@@ -86,13 +86,15 @@ function useGrowingField(field, value) {
   }, [field, value]);
 }
 
-function useFirstEdit(editing) {
+// Editing starts in the title, all of it selected, unless `editAt` says where it was double-clicked: a place in
+// the title, or one in the body, where CardContent puts the caret (FCV-051).
+function useFirstEdit(editing, editAt) {
   const firstEdit = useRef(null);
   useLayoutEffect(() => {
-    if (editing && firstEdit.current) {
-      firstEdit.current.focus({ preventScroll: true });
-      firstEdit.current.select();
-    }
+    if (!editing || !firstEdit.current || editAt?.field === "body") return;
+    firstEdit.current.focus({ preventScroll: true });
+    if (editAt?.field === "title") firstEdit.current.setSelectionRange(editAt.offset, editAt.offset);
+    else firstEdit.current.select();
   }, [editing]);
   return firstEdit;
 }
@@ -113,13 +115,17 @@ function FlowHandles({ connectable, children }) {
 // `imageHeight` stands a block of that height in for the image, so 높이 맞춤 can measure without waiting for it to load.
 // `scroll` keeps how far down the body was read or edited, as a ratio, since the textarea and the rendered text
 // differ in height: entering or leaving editing opens the other at the same place (FCV-046).
-function CardContent({ node, role, src, imageStatus, editing, update, firstEdit, image, imageHeight, scroll }) {
+function CardContent({ node, role, src, imageStatus, editing, update, firstEdit, image, imageHeight, scroll, editAt }) {
   const { id } = node;
   useGrowingField(firstEdit, editing && node.title);
   const body = useRef(null);
   useLayoutEffect(() => {
     const box = body.current;
     if (scroll && box) box.scrollTop = scroll.current * (box.scrollHeight - box.clientHeight);
+    if (editing && box && editAt?.field === "body") {
+      box.focus({ preventScroll: true });
+      box.setSelectionRange(editAt.offset, editAt.offset);
+    }
   }, [editing, scroll]);
   const keepScroll = scroll ? (event) => { scroll.current = scrollRatio(event.currentTarget); } : undefined;
   return (
@@ -172,7 +178,7 @@ export const NodeCard = memo(function NodeCard({ data, selected, isConnectable }
   const outline = useMemo(() => sketchShape("rect", width, height, {
     id, stroke, strokeWidth, roughness, radius: sceneRadius,
   }), [width, height, id, stroke, strokeWidth, roughness]);
-  const firstEdit = useFirstEdit(editing);
+  const firstEdit = useFirstEdit(editing, data.editAt);
   const scroll = useRef(0);
   const image = useRef(null);
   const measure = useRef(null);
@@ -218,7 +224,7 @@ export const NodeCard = memo(function NodeCard({ data, selected, isConnectable }
           }}><div className="scene-band" /></div>
           <SketchOutline width={width} height={height} paths={outline} />
           <div className="scene-card-content">
-            <CardContent {...face} editing={editing} firstEdit={firstEdit} image={image} scroll={scroll} />
+            <CardContent {...face} editing={editing} firstEdit={firstEdit} image={image} scroll={scroll} editAt={data.editAt} />
           </div>
           {fitting && (
             <div className="scene-card-content scene-fit-measure" ref={measure} aria-hidden="true">
