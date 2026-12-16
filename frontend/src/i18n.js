@@ -118,7 +118,7 @@ export const en = {
   "# 프로젝트 요약\n\n목표, 참고 자료, 작업 메모를 Markdown으로 남겨보세요.":
     "# Project summary\n\nWrite down goals, references and working notes in Markdown.",
   "캔버스": "Canvases",
-  "캔버스 이름": "Canvas name",
+  "{name} · 두 번 클릭해 이름 바꾸기": "{name} · double-click to rename",
   "캔버스 추가": "Add canvas",
   "캔버스 이름 변경": "Rename canvas",
   "{name} 메뉴": "{name} menu",

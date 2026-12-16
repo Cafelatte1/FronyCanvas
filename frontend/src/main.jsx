@@ -147,7 +147,6 @@ function App() {
   // The ＋ row's name while it is open, and the canvas row being renamed from its ⋯ menu.
   const [newCanvas, setNewCanvas] = useState(null);
   const [canvasRename, setCanvasRename] = useState(null);
-  const [renameValue, setRenameValue] = useState(null);
   const [menu, setMenu] = useState(null);
   // The canvas whose 변경 이력 dialog is open (FCV-025).
   const [historyFor, setHistoryFor] = useState(null);
@@ -301,7 +300,6 @@ function App() {
     setDraft(next?.description ?? "");
     setNewCanvas(null);
     setCanvasRename(null);
-    setRenameValue(null);
     setProjectRename(null);
     setCanvasTrashOpen(false);
     setMenu(null);
@@ -346,8 +344,7 @@ function App() {
       if (active?.id === canvas.id) return;
       await saveBeforeLeaving();
       const opened = await readCanvas(base, canvas);
-      setRenameValue(null);
-      setActive(opened);
+        setActive(opened);
     });
   }
 
@@ -375,7 +372,6 @@ function App() {
     const board = loadBoard(legacy ? converted.board : data);
     setProject((current) => ({ ...current, canvases: [...current.canvases, created] }));
     setNewCanvas(null);
-    setRenameValue(null);
     setActive({ ...created, board, etag, skipped: converted?.skipped, fit: Boolean(legacy) });
   }
 
@@ -515,8 +511,7 @@ function App() {
   function showDescription() {
     return run(async () => {
       await saveBeforeLeaving();
-      setRenameValue(null);
-      setActive(null);
+        setActive(null);
     });
   }
 
@@ -573,22 +568,8 @@ function App() {
             <button type="button" className="crumb-link" title={project.name} disabled={busy} onClick={showDescription}>{project.name}</button>
             {active && <>
               <span aria-hidden="true">/</span>
-              {renameValue === null ? (
-                <>
-                  <h2 title={active.name}>{active.name}</h2>
-                  <button type="button" className="quiet" disabled={busy} onClick={() => setRenameValue(active.name)}>{t("이름 변경")}</button>
-                </>
-              ) : (
-                <form className="inline-form rename" onSubmit={(event) => {
-                  event.preventDefault();
-                  renameCanvas(active.id, renameValue, () => setRenameValue(null));
-                }}>
-                  <input aria-label={t("캔버스 이름")} autoFocus maxLength={120} value={renameValue}
-                    onChange={(event) => setRenameValue(event.target.value)} required />
-                  <button className="primary" disabled={busy || !renameValue.trim()}>{t("저장")}</button>
-                  <button type="button" className="quiet" disabled={busy} onClick={() => setRenameValue(null)}>{t("취소")}</button>
-                </form>
-              )}
+              {/* Renaming lives in the canvas list on the left (FCV-062). */}
+              <h2 title={active.name}>{active.name}</h2>
             </>}
           </nav>
         )}
@@ -696,9 +677,10 @@ function App() {
                     </form>
                   ) : (
                     <div className={`canvas-list-row${active?.id === canvas.id ? " is-current" : ""}`} key={canvas.id}>
-                      <button className="nav-item" title={canvas.name}
+                      <button className="nav-item" title={t("{name} · 두 번 클릭해 이름 바꾸기", { name: canvas.name })}
                         aria-current={active?.id === canvas.id ? "page" : undefined}
-                        onClick={() => openCanvas(canvas)} disabled={busy}>{canvas.name}</button>
+                        onClick={() => openCanvas(canvas)} disabled={busy}
+                        onDoubleClick={() => setCanvasRename({ id: canvas.id, value: canvas.name })}>{canvas.name}</button>
                       <button type="button" className="quiet more-button" disabled={busy} aria-label={t("{name} 메뉴", { name: canvas.name })}
                         aria-haspopup="menu" aria-expanded={menu?.key === canvas.id}
                         onClick={(event) => openMenu(event, canvas.id)}>⋯</button>

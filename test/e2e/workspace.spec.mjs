@@ -1783,16 +1783,24 @@ test("a canvas is added with ＋ and Enter, renamed and trashed from its ⋯ men
   await expect(canvasButton(page, "둘째 장")).toBeVisible();
   await expect(page.locator(".crumbs h2")).toHaveText("둘째 장");
   expect((await stored()).canvases.map((canvas) => canvas.name)).toEqual(["둘째 장"]);
+  // A double-click on the row renames it too; the header has no rename of its own (FCV-062).
+  await expect(page.locator(".crumbs").getByRole("button", { name: "이름 변경" })).toHaveCount(0);
+  await canvasButton(page, "둘째 장").dblclick();
+  await expect(page.getByLabel("캔버스 이름 변경")).toBeFocused();
+  await page.getByLabel("캔버스 이름 변경").fill("셋째 장");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".crumbs h2")).toHaveText("셋째 장");
+  await expect.poll(async () => (await stored()).canvases.map((canvas) => canvas.name)).toEqual(["셋째 장"]);
 
-  await button(sidebar, "둘째 장 메뉴").click();
+  await button(sidebar, "셋째 장 메뉴").click();
   await page.getByRole("menuitem", { name: "휴지통으로 이동" }).click();
-  await expect(canvasButton(page, "둘째 장")).toHaveCount(0);
+  await expect(canvasButton(page, "셋째 장")).toHaveCount(0);
   await expect(page.getByRole("toolbar")).toHaveCount(0);
   await expect.poll(async () => (await stored()).canvases.length).toBe(0);
   await button(sidebar, "캔버스 휴지통").click();
-  await button(sidebar.locator(".trash-row").filter({ hasText: "둘째 장" }), "복원").click();
-  await expect(canvasButton(page, "둘째 장")).toBeVisible();
-  await expect.poll(async () => (await stored()).canvases.map((canvas) => canvas.name)).toEqual(["둘째 장"]);
+  await button(sidebar.locator(".trash-row").filter({ hasText: "셋째 장" }), "복원").click();
+  await expect(canvasButton(page, "셋째 장")).toBeVisible();
+  await expect.poll(async () => (await stored()).canvases.map((canvas) => canvas.name)).toEqual(["셋째 장"]);
 });
 
 test("the project ⋯ menu renames the project and closes with Esc", async ({ page, request }, info) => {

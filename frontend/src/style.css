@@ -88,8 +88,6 @@ body { margin: 0; }
 }
 .crumbs h2 { margin: 0; min-width: 0; font-size: 14px; color: var(--ink); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .crumbs .quiet { padding: 4px 8px; }
-.crumbs .rename { min-width: 0; }
-.crumbs .rename input { padding-block: 5px; width: 14em; }
 .header-spacer { flex: 1; }
 .header-tools { display: contents; }
 .canvas-settings { width: 36px; height: 36px; flex: 0 0 auto; display: grid; place-items: center; padding: 0 !important; color: var(--ink) !important; }
