@@ -162,7 +162,7 @@ test("tools/list shows every tool with a description within 2 KB, and the instru
     assert.match(instructions, /Call help first\./);
     const { tools } = await client.listTools();
     assert.deepEqual(tools.map((tool) => tool.name), [
-      "help", "list_projects", "read_project", "read_canvas", "find_text", "edit_project_description", "copy_nodes", "move_nodes", "create_canvas", "edit_canvas", "list_image_candidates",
+      "help", "list_projects", "read_project", "read_canvas", "find_text", "edit_project_description", "copy_nodes", "move_nodes", "create_project", "rename_project", "rename_canvas", "create_canvas", "edit_canvas", "list_image_candidates",
       "pick_image_candidate", "set_final_image", "view_image", "list_canvas_versions", "restore_canvas_version",
     ]);
     for (const tool of tools) assert.ok(Buffer.byteLength(tool.description) <= 2048, `${tool.name}: ${tool.description.length}`);
@@ -484,6 +484,23 @@ test("copy_nodes and move_nodes take nodes with their bodies, edges, places and 
     const landed = (await read(to.id)).nodes.find((item) => item.id === moved.value.ids.stay);
     assert.deepEqual([landed.x, landed.y], [1200, 600]);
     assert.equal((await call(client, "copy_nodes", { ...base, to_canvas_id: from.id, to_revision: source.revision, ids: ["intro"] })).value.code, "invalid_arguments");
+  } finally {
+    await client.close();
+  }
+});
+
+test("create_project, rename_project and rename_canvas make and rename what list_projects shows (FCV-061)", async () => {
+  const client = await connect();
+  try {
+    const made = await call(client, "create_project", { name: "새 이야기" });
+    assert.equal(made.isError, false, JSON.stringify(made.value));
+    const canvas = await call(client, "create_canvas", { project_id: made.value.project_id, name: "1막" });
+    assert.deepEqual((await call(client, "rename_project", { project_id: made.value.project_id, name: "산장 이야기" })).value, { project_id: made.value.project_id, name: "산장 이야기" });
+    assert.deepEqual((await call(client, "rename_canvas", { project_id: made.value.project_id, canvas_id: canvas.value.canvas_id, name: "프롤로그" })).value, { canvas_id: canvas.value.canvas_id, name: "프롤로그" });
+    const listed = (await call(client, "list_projects", {})).value.find((item) => item.id === made.value.project_id);
+    assert.equal(listed.name, "산장 이야기");
+    assert.equal(listed.canvases[0].name, "프롤로그");
+    assert.equal((await call(client, "rename_canvas", { project_id: made.value.project_id, canvas_id: canvas.value.canvas_id, name: "  " })).isError, true);
   } finally {
     await client.close();
   }

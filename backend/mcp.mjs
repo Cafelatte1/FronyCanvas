@@ -285,7 +285,8 @@ FronyCanvas is the owner's story-planning canvas. Everything belongs to one pers
 - \`edit_project_description\`: change a project's description, by edits or whole.
 - \`read_canvas\`: a canvas's content, its \`revision\`, the reading-order \`outline\` and a per-node summary of image candidates. \`bodies\` limits which node bodies come back; \`known_revision\` answers only \`unchanged\` when nothing changed.
 - \`find_text\`: where a word or phrase appears on a canvas, line by line, with the \`revision\`.
-- \`create_canvas\`: a new empty canvas.
+- \`create_project\`, \`create_canvas\`: a new project, a new empty canvas.
+- \`rename_project\`, \`rename_canvas\`: a new name.
 - \`edit_canvas\`: every content change to a canvas, in one call.
 - \`copy_nodes\`, \`move_nodes\`: nodes and containers to another canvas of the project, with their bodies, images and the edges among them; the answer maps each old id to its new one.
 - \`list_image_candidates\`, \`pick_image_candidate\`, \`set_final_image\`, \`view_image\`: a node's image candidates.
@@ -337,7 +338,7 @@ Outside image generators add candidates to a node through the app's REST API; th
 Earlier versions of a canvas are kept on this machine: on the first write, after 10 minutes, whenever the writer changes (browser, api, mcp) and before a restore. \`restore_canvas_version\` keeps the current state as a version first, so a restore can be undone.
 
 ## Errors
-A failed call answers \`{ code, message, retryable, next_tool }\`. Call \`next_tool\`; when \`retryable\` is true, the same call may succeed after that (or at once for \`internal\`). Not available here: uploading images, renaming or deleting projects and canvases.
+A failed call answers \`{ code, message, retryable, next_tool }\`. Call \`next_tool\`; when \`retryable\` is true, the same call may succeed after that (or at once for \`internal\`). Not available here: uploading images, deleting projects or canvases (the owner moves them to the trash in the app).
 `;
 
 const tools = [
@@ -400,6 +401,24 @@ const tools = [
     description: "Use when the person asks to move scenes, a storyline, a branch or a container from one canvas to another canvas of the same project. Needs the canvas ids from list_projects, the element ids and from_revision from read_canvas of the source, and to_revision from read_canvas of the target. Works as copy_nodes (same ids, offset, at and answer) and then removes the moved elements from the source, with every edge that touched them; edges to elements left behind come back in edges_left_behind. Nothing changes if either side is refused: stale_revision, edit_conflict when a moved element changed in the source since from_revision, or node_locked while the owner edits one of them. Returns ids, to_revision, from_revision, frames and overlaps. Within one canvas use edit_canvas.",
     inputSchema: object({ ...copyArgs, from_revision: revisionOf("source") }, ["project_id", "from_canvas_id", "from_revision", "to_canvas_id", "to_revision", "ids"]),
     annotations: { readOnlyHint: false, destructiveHint: true },
+  },
+  {
+    name: "create_project",
+    description: "Use when the person asks for a new project (a new story, game or book to plan). Returns project_id, ready for create_canvas and edit_project_description. Check list_projects first so you do not make a second project with the same name. Projects cannot be deleted here; the owner moves them to the trash in the app.",
+    inputSchema: object({ name: { type: "string", minLength: 1, maxLength: 120, description: "The project name, 1–120 characters." } }, ["name"]),
+    annotations: { readOnlyHint: false, destructiveHint: false },
+  },
+  {
+    name: "rename_project",
+    description: "Use when the person asks to rename (retitle) a project. Needs project_id from list_projects. Returns the project's id and new name. For a canvas use rename_canvas.",
+    inputSchema: object({ project_id: projectId, name: { type: "string", minLength: 1, maxLength: 120, description: "The new name, 1–120 characters." } }, ["project_id", "name"]),
+    annotations: { readOnlyHint: false, destructiveHint: false },
+  },
+  {
+    name: "rename_canvas",
+    description: "Use when the person asks to rename (retitle) a canvas, board or chapter. Needs project_id and canvas_id from list_projects. Returns the canvas's id and new name. For a project use rename_project.",
+    inputSchema: object({ project_id: projectId, canvas_id: canvasId, name: { type: "string", minLength: 1, maxLength: 120, description: "The new name, 1–120 characters." } }, ["project_id", "canvas_id", "name"]),
+    annotations: { readOnlyHint: false, destructiveHint: false },
   },
   {
     name: "create_canvas",
@@ -687,6 +706,21 @@ function handlers(store) {
 
     copy_nodes: (args) => copyNodes(args, false),
     move_nodes: (args) => copyNodes(args, true),
+
+    async create_project({ name }) {
+      const project = await store.createProject({ name });
+      return text({ project_id: project.id, name: project.name });
+    },
+
+    async rename_project({ project_id, name }) {
+      const project = await store.renameProject(project_id, name);
+      return text({ project_id: project.id, name: project.name });
+    },
+
+    async rename_canvas({ project_id, canvas_id, name }) {
+      const canvas = await store.renameCanvas(project_id, canvas_id, name);
+      return text({ canvas_id: canvas.id, name: canvas.name });
+    },
 
     async create_canvas({ project_id, name }) {
       const canvas = await store.createCanvas(project_id, { name, board: emptyBoard() });
