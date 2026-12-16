@@ -113,6 +113,10 @@
 .board-resize-edge:is(.top, .bottom)::before { inset: -7px 0; }
 .board-resize-edge:is(.left, .right)::before { inset: 0 -7px; }
 .flow-item .board-handle { z-index: 2; width: 11px; height: 11px; background: var(--card); border: 1.5px solid var(--ink); }
+/* A handle is drawn small but answers the pointer around it, more outside the card than over it, so it can
+   be grabbed without aiming at the dot while a drag on the card still moves the card (FCV-055). */
+.flow-item .board-handle::before { content: ""; position: absolute; inset: -12px -4px -12px -16px; }
+.flow-item .board-handle.handle-out::before { inset: -12px -16px -12px -4px; }
 .flow-item .board-handle:hover, .flow-item .board-handle.connectingto { background: var(--accent); border-color: var(--accent); }
 .flow-item .handle-off { visibility: hidden; pointer-events: none; }
 

@@ -2207,6 +2207,27 @@ test("a node selected alone shows its toolbar, whose buttons work without editin
   await expect(fit).toHaveCount(0);
 });
 
+test("a connection starts from beside a handle and lands near the other one (FCV-055)", async ({ page, request }, info) => {
+  const name = `Handle reach ${info.project.name}`;
+  const { stored } = await canvasWith(request, name, boardV2({
+    nodes: [node("a", "출발"), node("b", "도착")], layout: { a: { x: 80, y: 140 }, b: { x: 520, y: 140 } },
+  }));
+  await open(page, name, "Board");
+  const centre = async (locator) => {
+    const box = await locator.boundingBox();
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  };
+  const out = await centre(page.locator('[data-item-id="a"] .handle-out'));
+  const into = await centre(page.locator('[data-item-id="b"] .board-handle:not(.handle-out)'));
+  // Grabbed 14 px outside the dot and let go 25 px short of the other one.
+  await page.mouse.move(out.x + 14, out.y + 8);
+  await page.mouse.down();
+  await page.mouse.move(into.x - 25, into.y + 10, { steps: 12 });
+  await page.mouse.up();
+  await expect.poll(async () => (await stored()).edges.map(({ from, to }) => [from, to])).toEqual([["a", "b"]]);
+  expect((await stored()).nodes).toHaveLength(2);
+});
+
 test("focus in 선택 정보 locks its element only while it stays there (FCV-042)", async ({ page, request }, info) => {
   const name = `Panel lock ${info.project.name}`;
   const { project, canvas } = await liveCanvas(request, name, [node("a", "한 장면"), node("b", "다음 장면")]);
