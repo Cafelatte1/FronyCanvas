@@ -741,7 +741,7 @@ test("create_canvas, image candidates, view_image and set_final_image", async ()
     }
     const listed = await call(client, "list_image_candidates", { project_id: project.id, canvas_id: canvas.id, node_id: "intro" });
     assert.deepEqual(listed.value.retrieval.map((item) => [item.code, item.file, "picked" in item, item.width, item.generation.seed]),
-      [["R-01", files[0], false, 320, 320], ["R-02", files[1], false, 240, 240], ["R-03", files[2], false, 200, 200]]);
+      [["Draft-01", files[0], false, 320, 320], ["Draft-02", files[1], false, 240, 240], ["Draft-03", files[2], false, 200, 200]]);
     assert.equal(listed.value.final, null);
 
     // A client holding the tool list from before FCV-072 learns the focus tool is gone and what to do instead.
@@ -754,7 +754,7 @@ test("create_canvas, image candidates, view_image and set_final_image", async ()
     assert.equal(image.content[0].mimeType, "image/webp");
     const thumb = await sharp(Buffer.from(image.content[0].data, "base64")).metadata();
     assert.deepEqual([thumb.format, thumb.width], ["webp", 240]);
-    assert.match(image.content[1].text, /candidate R-02 of node intro in canvas "1막"/);
+    assert.match(image.content[1].text, /candidate Draft-02 of node intro in canvas "1막"/);
 
     const { revision } = (await call(client, "read_canvas", { project_id: project.id, canvas_id: canvas.id })).value;
     const outside = await call(client, "set_final_image", { project_id: project.id, canvas_id: canvas.id, node_id: "intro", file: "a".repeat(64), revision });
@@ -764,7 +764,7 @@ test("create_canvas, image candidates, view_image and set_final_image", async ()
     assert.equal((await rest(`/${project.id}/canvases/${canvas.id}`)).nodes[0].image, files[1]);
     const after = await call(client, "read_canvas", { project_id: project.id, canvas_id: canvas.id });
     assert.equal(after.value.revision, final.value.revision);
-    assert.deepEqual(after.value.images.intro, { retrieval: 3, refine: 0, final: { file: files[1], code: "R-02" } });
+    assert.deepEqual(after.value.images.intro, { retrieval: 3, refine: 0, final: { file: files[1], code: "Draft-02" } });
   } finally {
     await client.close();
   }

@@ -68,7 +68,7 @@
 .curation .curation-tile.is-related { outline: 2px dashed var(--accent); color: var(--ink); }
 .curation .curation-tile:focus-visible { outline-color: var(--accent); }
 .curation-tile img { display: block; width: 100%; aspect-ratio: 4 / 5; object-fit: contain; background: var(--stage); }
-.curation-tile-code { display: block; padding: 2px 0 3px; font-size: 12px; text-align: center; }
+.curation-tile-code { display: block; padding: 2px 2px 3px; font-size: 12px; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .curation-tile-links { color: var(--muted); }
 .curation-tag {
   position: absolute; top: 4px; left: 4px; padding: 0 6px; border-radius: 999px;
@@ -82,7 +82,7 @@
 .curation .curation-add:hover:not(:disabled) { border-color: var(--accent); }
 .curation .curation-add:disabled { color: var(--muted); }
 /* The row under the image keeps its tiles small; the rail's fill their column. */
-.curation .curation-row .curation-tile, .curation .curation-row .curation-add { width: 64px; }
+.curation .curation-row .curation-tile, .curation .curation-row .curation-add { width: 76px; }
 
 .curation-side { min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 18px; padding: 16px 18px; background: var(--panel); border-left: 1px solid var(--line); }
 .curation-meta { display: flex; flex-direction: column; gap: 8px; }

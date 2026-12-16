@@ -110,8 +110,8 @@ function NodePanel({ node }) {
 }
 
 // A 4:5 tile showing the whole image; a click only shows it large (FCV-072).
-// `related` marks the draft of a refined image being shown.
-function Tile({ item, src, current, related, final, onSelect }) {
+// `related` marks the draft of a refined image being shown; `links` adds how many were refined from it.
+function Tile({ item, src, current, related, final, links, onSelect }) {
   return (
     <button type="button" className={`curation-tile${current ? " is-current" : ""}${related ? " is-related" : ""}${final ? " is-final" : ""}`}
       aria-label={t("{code} 보기", { code: item.code })} aria-current={current ? "true" : undefined} data-file={item.file}
@@ -119,7 +119,7 @@ function Tile({ item, src, current, related, final, onSelect }) {
       <img src={src} alt="" draggable={false} />
       <span className="curation-tile-code">
         {item.code}
-        {item.refines > 0 && <span className="curation-tile-links" title={t("다듬은 이미지 {count}장", { count: item.refines })}> +{item.refines}</span>}
+        {links && item.refines > 0 && <span className="curation-tile-links" title={t("다듬은 이미지 {count}장", { count: item.refines })}> +{item.refines}</span>}
       </span>
       {final && <span className="curation-tag">{t("★ 최종")}</span>}
     </button>
@@ -263,9 +263,9 @@ export function ImageCuration({ path, projectPath, node, choose, onSet, close, r
 
   const finalCode = finalId ? locate(set ?? { retrieval: [], refine: {} }, finalId)?.code ?? t("후보 밖 이미지") : t("미정");
   const show = (item) => { setFocus(item.file); keepFocus(); };
-  const tile = (item) => (
+  const tile = (item, links = true) => (
     <Tile key={item.file} item={item} src={srcOf(item, true)} current={item.file === current?.file}
-      related={Boolean(current?.parent) && item.file === current.parent} final={item.file === finalId} onSelect={show} />
+      related={Boolean(current?.parent) && item.file === current.parent} final={item.file === finalId} links={links} onSelect={show} />
   );
   const draftsFull = (set?.retrieval.length ?? 0) >= maxRetrieval;
   const draftsHint = t("시안은 {max}장까지예요. 하나를 빼면 더 넣을 수 있어요.", { max: maxRetrieval });
@@ -296,7 +296,7 @@ export function ImageCuration({ path, projectPath, node, choose, onSet, close, r
         <nav className="curation-rail" aria-label={t("시안")} ref={rail}>
           <h3>{t("시안 {count}/{max}", { count: set?.retrieval.length ?? 0, max: maxRetrieval })}</h3>
           <div className="curation-rail-grid">
-            {drafts.map(tile)}
+            {drafts.map((item) => tile(item))}
             <AddTile label={t("시안 이미지 추가")} text={t("이미지 추가")} full={draftsFull} hint={draftsHint} onPick={() => pickFiles(null)} />
           </div>
           {draftsFull && <p className="curation-hint">{draftsHint}</p>}
@@ -336,9 +336,9 @@ export function ImageCuration({ path, projectPath, node, choose, onSet, close, r
                 {refinesFull && <span className="curation-muted"> · {refinesHint}</span>}
               </h3>
               <div className="curation-row">
-                {tile(family[0])}
+                {tile(family[0], false)}
                 <span className="curation-row-arrow" aria-hidden="true">→</span>
-                {family.slice(1).map(tile)}
+                {family.slice(1).map((item) => tile(item))}
                 <AddTile label={t("{code}에 다듬은 이미지 추가", { code: draft.code })} text={t("다듬은 이미지")}
                   full={refinesFull} hint={refinesHint} onPick={() => pickFiles(draft.file)} />
               </div>

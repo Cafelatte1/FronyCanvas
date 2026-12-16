@@ -442,7 +442,7 @@ async function refusedWith(response, status, code) {
 test("image candidate endpoints add, refine and remove, and answer { set, meta }", async () => {
   const { project, canvas, sets, set } = await canvasWithNode("Candidates");
   const empty = await (await request(set)).json();
-  assert.deepEqual(empty, { set: { schema: 1, node: "scene-1", retrieval: [], refine: {} }, meta: {} });
+  assert.deepEqual(empty, { set: { schema: 1, node: "scene-1", retrieval: [], refine: {}, next: 1 }, meta: {} });
 
   // Upload and add in one call, with a full generation block.
   const generation = {
@@ -454,7 +454,7 @@ test("image candidate endpoints add, refine and remove, and answer { set, meta }
   const uploaded = await request(`${set}/retrieval`, "POST", { data: a.toString("base64"), mimeType: "image/png", name: "a.png", generation, extra: { 장면: 3 } });
   assert.equal(uploaded.status, 200, await uploaded.clone().text());
   const first = await uploaded.json();
-  assert.deepEqual(first.set.retrieval.map((item) => Object.keys(item)), [["file", "addedAt"]]);
+  assert.deepEqual(first.set.retrieval.map((item) => Object.keys(item)), [["file", "addedAt", "n", "nextRefine"]]);
   assert.equal(first.set.retrieval[0].file, sha(a));
   assert.deepEqual(first.meta[sha(a)].generation, generation);
   assert.deepEqual(first.meta[sha(a)].extra, { 장면: 3 });
@@ -472,7 +472,7 @@ test("image candidate endpoints add, refine and remove, and answer { set, meta }
   assert.equal((await request(`/${project.id}/files/${sha(c)}/meta`)).status, 404);
   // Any draft takes refined images (FCV-070).
   const refined = await (await request(`${set}/refine/${sha(a)}`, "POST", { data: c.toString("base64"), mimeType: "image/png", generation: { upscale: 2 } })).json();
-  assert.deepEqual(refined.set.refine, { [sha(a)]: [{ file: sha(c), addedAt: refined.set.refine[sha(a)][0].addedAt }] });
+  assert.deepEqual(refined.set.refine, { [sha(a)]: [{ file: sha(c), addedAt: refined.set.refine[sha(a)][0].addedAt, n: 1 }] });
   assert.equal(refined.meta[sha(c)].generation.upscale, 2);
   // Drafts are no longer focused, so the focus route is gone (FCV-072).
   assert.equal((await request(`${set}/retrieval/${sha(a)}/picked`, "PUT", { picked: true })).status, 404);

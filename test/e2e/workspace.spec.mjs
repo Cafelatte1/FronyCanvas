@@ -251,7 +251,7 @@ test("a zip backup restores a node's image and its 이미지 작업 candidates",
   await card.click({ button: "right" });
   await page.getByRole("menuitem", { name: "이미지 작업" }).click();
   const rail = page.getByRole("dialog", { name: "이미지 작업" }).getByRole("navigation", { name: "시안" });
-  for (const code of ["R-01", "R-02", "R-03"]) await expect(button(rail, `${code} 보기`)).toBeVisible();
+  for (const code of ["Draft-01", "Draft-02", "Draft-03"]) await expect(button(rail, `${code} 보기`)).toBeVisible();
 });
 
 test("a theme and canvas file saved under the MyCanvas name still load", async ({ page, request }, info) => {
@@ -1138,7 +1138,7 @@ for (const theme of ["light", "dark"]) {
       expect(response.status()).toBe(200);
       added.push((await response.json()).set.retrieval.at(-1).file);
     }
-    // A refined image under R-02, so the view opens on R-01 with its remove button on.
+    // A refined image under Draft-02, so the view opens on Draft-01 with its remove button on.
     await request.post(`${set}/refine/${added[1]}`, { data: await candidateUpload(50, 80) });
     await page.locator('[data-item-id="middle"]').click({ button: "right" });
     await page.getByRole("menuitem", { name: "이미지 작업" }).click();
@@ -1652,9 +1652,9 @@ test("image candidates: a click only shows an image, refined images line up unde
   const pngs = await Promise.all([[96, 64], [64, 96], [80, 80]].map(([w, h]) => noiseImage(w, h)));
   const [retrieval] = await Promise.all([page.waitForEvent("filechooser"), button(view, "시안 이미지 추가").click()]);
   await retrieval.setFiles(pngs.map((buffer, index) => ({ name: `noise-${index + 1}.png`, mimeType: "image/png", buffer })));
-  for (const code of ["R-01", "R-02", "R-03"]) await expect(button(rail, `${code} 보기`)).toBeVisible();
+  for (const code of ["Draft-01", "Draft-02", "Draft-03"]) await expect(button(rail, `${code} 보기`)).toBeVisible();
   await expect(view.locator(".curation-count")).toHaveText("시안 3/20 · 다듬기 0");
-  await expect(shown).toHaveText("R-03");
+  await expect(shown).toHaveText("Draft-03");
   // Tiles are 4:5 and show the whole image.
   const tileImage = rail.locator("[data-file] img").first();
   const tileBox = await tileImage.boundingBox();
@@ -1662,33 +1662,33 @@ test("image candidates: a click only shows an image, refined images line up unde
   expect(await tileImage.evaluate((image) => getComputedStyle(image).objectFit)).toBe("contain");
 
   // A click only shows the draft, large, with its own row of refined images under it.
-  await button(rail, "R-01 보기").click();
-  await expect(button(rail, "R-01 보기")).toHaveAttribute("aria-current", "true");
-  expect(await button(rail, "R-01 보기").getAttribute("aria-pressed")).toBeNull();
-  await expect(shown).toHaveText("R-01");
+  await button(rail, "Draft-01 보기").click();
+  await expect(button(rail, "Draft-01 보기")).toHaveAttribute("aria-current", "true");
+  expect(await button(rail, "Draft-01 보기").getAttribute("aria-pressed")).toBeNull();
+  await expect(shown).toHaveText("Draft-01");
   const stageBox = await view.locator(".curation-stage").boundingBox();
   expect(stageBox.width).toBeGreaterThan(tileBox.width * 4);
-  const family = view.getByRole("region", { name: "R-01에서 다듬은 이미지" });
+  const family = view.getByRole("region", { name: "Draft-01에서 다듬은 이미지" });
   await expect(family).toContainText("아직 다듬은 이미지가 없어요");
   const refines = await Promise.all([[120, 80], [80, 120]].map(([w, h]) => noiseImage(w, h)));
-  const [refine] = await Promise.all([page.waitForEvent("filechooser"), button(family, "R-01에 다듬은 이미지 추가").click()]);
+  const [refine] = await Promise.all([page.waitForEvent("filechooser"), button(family, "Draft-01에 다듬은 이미지 추가").click()]);
   await refine.setFiles(refines.map((buffer, index) => ({ name: `refine-${index + 1}.png`, mimeType: "image/png", buffer })));
   await expect(family).toContainText("다듬은 이미지 2/4");
-  const [draftBox, refinedBox] = [await button(family, "R-01 보기").boundingBox(), await button(family, "R-01-1 보기").boundingBox()];
+  const [draftBox, refinedBox] = [await button(family, "Draft-01 보기").boundingBox(), await button(family, "Draft-01a 보기").boundingBox()];
   expect(refinedBox.x).toBeGreaterThan(draftBox.x + draftBox.width);
   expect(Math.abs(refinedBox.y - draftBox.y)).toBeLessThan(2);
-  await expect(button(rail, "R-01 보기")).toContainText("+2");
+  await expect(button(rail, "Draft-01 보기")).toContainText("+2");
   // The refined image just added shows alone, naming its draft.
-  await expect(shown).toHaveText("R-01-2");
+  await expect(shown).toHaveText("Draft-01b");
   await expect(view.locator(".curation-figure")).toHaveCount(1);
-  await expect(view.locator(".curation-figure figcaption")).toContainText("R-01에서 다듬은 이미지");
+  await expect(view.locator(".curation-figure figcaption")).toContainText("Draft-01에서 다듬은 이미지");
 
   // Another draft brings its own row; the arrows walk every image, refined ones after their draft.
-  await button(rail, "R-02 보기").click();
-  await expect(view.getByRole("region", { name: "R-02에서 다듬은 이미지" })).toBeVisible();
+  await button(rail, "Draft-02 보기").click();
+  await expect(view.getByRole("region", { name: "Draft-02에서 다듬은 이미지" })).toBeVisible();
   await expect(family).toHaveCount(0);
   await page.keyboard.press("ArrowLeft");
-  await expect(shown).toHaveText("R-01-2");
+  await expect(shown).toHaveText("Draft-01b");
   // The node's body shows as Markdown, on the same white box as the prompt (FCV-073).
   const nodePanel = view.getByRole("region", { name: "노드 정보" });
   await expect(nodePanel).toContainText("산장 발견");
@@ -1699,8 +1699,8 @@ test("image candidates: a click only shows an image, refined images line up unde
   expect(await boxColor(nodePanel.locator(".curation-node-body"))).toBe(await boxColor(rail.locator(".curation-tile").first()));
   // Any image can be the final one; here a refined one.
   await page.keyboard.press("f");
-  await expect(view.locator(".curation-final-status")).toContainText("R-01-2");
-  await expect(view.locator(".curation-lineage-line")).toHaveText("R-01 → R-01-2");
+  await expect(view.locator(".curation-final-status")).toContainText("Draft-01b");
+  await expect(view.locator(".curation-lineage-line")).toHaveText("Draft-01 → Draft-01b");
   await button(view, "닫기").click();
   await expect(view).toHaveCount(0);
 
@@ -1722,14 +1722,17 @@ test("image candidates: a click only shows an image, refined images line up unde
   await expect(card.locator(".scene-image-status")).toHaveText("시안 3/20 · 다듬기 2");
   // The view opens on the final image.
   await card.locator(".scene-card img").dblclick();
-  await expect(shown).toHaveText("R-01-2");
-  await expect(view.locator(".curation-final-status")).toContainText("R-01-2");
+  await expect(shown).toHaveText("Draft-01b");
+  await expect(view.locator(".curation-final-status")).toContainText("Draft-01b");
   // Taking a refined image out shows the draft it came from.
   await page.keyboard.press("ArrowLeft");
-  await expect(shown).toHaveText("R-01-1");
+  await expect(shown).toHaveText("Draft-01a");
   await button(view.locator(".curation-figure"), "후보에서 빼기").click();
-  await expect(shown).toHaveText("R-01");
+  await expect(shown).toHaveText("Draft-01");
   await expect(family).toContainText("다듬은 이미지 1/4");
+  // The one left keeps its name (FCV-074).
+  await expect(button(family, "Draft-01b 보기")).toBeVisible();
+  await expect(button(family, "Draft-01a 보기")).toHaveCount(0);
   // The removed image's button is gone, so the view takes the keys back.
   await expect(view).toBeFocused();
   await page.keyboard.press("Escape");
@@ -1759,7 +1762,7 @@ test("the add tiles turn off at the 시안 and 다듬기 limits (FCV-068)", asyn
   const view = page.getByRole("dialog", { name: "이미지 작업" });
   await expect(button(view, "시안 이미지 추가")).toBeDisabled();
   await expect(view.locator(".curation-hint")).toContainText("시안은 20장까지예요");
-  await expect(button(view, "R-01에 다듬은 이미지 추가")).toBeDisabled();
+  await expect(button(view, "Draft-01에 다듬은 이미지 추가")).toBeDisabled();
   await expect(view.getByText("시안 하나에 다듬은 이미지는 4장까지예요.")).toBeVisible();
 });
 
@@ -1780,12 +1783,12 @@ test("the image view opens from the card's edit actions, takes dropped files and
     const target = element.querySelector(".curation-stage");
     for (const type of ["dragover", "drop"]) target.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer }));
   }, png.toString("base64"));
-  await expect(button(view.getByRole("navigation", { name: "시안" }), "R-01 보기")).toBeVisible();
+  await expect(button(view.getByRole("navigation", { name: "시안" }), "Draft-01 보기")).toBeVisible();
   // A draft can be the final too, under its own code.
   await page.keyboard.press("f");
-  await expect(view.locator(".curation-final-status")).toContainText("R-01");
+  await expect(view.locator(".curation-final-status")).toContainText("Draft-01");
   await expect(view.locator(".curation-figure").getByRole("button", { name: "★ 최종" })).toHaveAttribute("aria-pressed", "true");
-  await expect(view.locator(".curation-lineage-line")).toHaveText("R-01");
+  await expect(view.locator(".curation-lineage-line")).toHaveText("Draft-01");
   await page.keyboard.press("Escape");
   await expect(page.locator(".react-flow__node")).toHaveCount(1);
   await expect(page.locator('[data-item-id="cabin"] .scene-card img')).toHaveAttribute("src", new RegExp(`/files/${sha256(png)}/thumb$`));
