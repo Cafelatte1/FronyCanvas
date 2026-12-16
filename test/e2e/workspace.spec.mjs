@@ -2054,6 +2054,76 @@ test("a save that failed while the server was unreachable goes through by itself
   await savedPill(page);
 });
 
+// Share (%) of points along the middle of each edge's path, by edge id, where the edge is what shows (FCV-064).
+async function edgeVisibility(page) {
+  return page.evaluate(() => Object.fromEntries([...document.querySelectorAll(".react-flow__edge")].map((group) => {
+    const path = group.querySelector(".react-flow__edge-path");
+    const length = path.getTotalLength();
+    const matrix = path.getScreenCTM();
+    let shown = 0;
+    const samples = 30;
+    for (let index = 0; index < samples; index += 1) {
+      const point = path.getPointAtLength(length * (0.15 + 0.7 * index / (samples - 1)));
+      const top = document.elementFromPoint(point.x * matrix.a + point.y * matrix.c + matrix.e, point.x * matrix.b + point.y * matrix.d + matrix.f);
+      if (top && group.contains(top)) shown += 1;
+    }
+    return [group.dataset.id, Math.round(100 * shown / samples)];
+  })));
+}
+
+test("connections face each other and go round the cards in their way: a stack, a backward one, one past a card (FCV-064)", async ({ page, request }, info) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  const board = await canvasWith(request, "Edge routes " + info.project.name, boardV2({
+    nodes: ["s1", "s2", "s3", "back", "front", "r1", "r2", "r3"].map((id) => node(id, id)),
+    containers: [container("stack", "쌓임", ["s1", "s2", "s3"])],
+    edges: [edge("s12", "s1", "s2"), edge("s23", "s2", "s3"), edge("s13", "s1", "s3"), edge("bf", "back", "front"),
+      edge("r13", "r1", "r3", { title: "건너뛰기" }), edge("r12", "r1", "r2")],
+    layout: {
+      stack: { x: 0, y: 0 }, s1: { dx: 0, dy: 0 }, s2: { dx: 0, dy: 177 }, s3: { dx: 0, dy: 354 },
+      back: { x: 900, y: 0 }, front: { x: 500, y: 0 },
+      r1: { x: 500, y: 400 }, r2: { x: 880, y: 400 }, r3: { x: 1260, y: 400 },
+    },
+  }));
+  await open(page, board.project, board.canvas);
+  await tool(page, "전체 보기").click();
+  await page.waitForTimeout(300);
+  const seen = await edgeVisibility(page);
+  for (const id of ["s12", "s23", "s13", "bf", "r13", "r12"]) expect(seen[id], `${id}: ${JSON.stringify(seen)}`).toBeGreaterThanOrEqual(90);
+});
+
+test("connections both ways between two cards sit apart, their labels too (FCV-064)", async ({ page, request }, info) => {
+  const board = await canvasWith(request, "Edge pair " + info.project.name, boardV2({
+    nodes: [node("a", "가"), node("b", "나")],
+    edges: [edge("ab", "a", "b", { title: "간다" }), edge("ba", "b", "a", { title: "돌아온다" })],
+    layout: { a: { x: 0, y: 0 }, b: { x: 450, y: 0 } },
+  }));
+  await open(page, board.project, board.canvas);
+  const there = await page.locator('[data-id="ab"] .react-flow__edge-textbg').boundingBox();
+  const back = await page.locator('[data-id="ba"] .react-flow__edge-textbg').boundingBox();
+  expect(there.y + there.height <= back.y || back.y + back.height <= there.y, JSON.stringify([there, back])).toBe(true);
+  const seen = await edgeVisibility(page);
+  expect(Math.min(seen.ab, seen.ba), JSON.stringify(seen)).toBeGreaterThanOrEqual(90);
+});
+
+test("a selected card's connections are drawn over the cards they pass, and only then (FCV-064)", async ({ page, request }, info) => {
+  await page.setViewportSize({ width: 1800, height: 1000 });
+  // Cards above, in and below the way leave no way round.
+  const board = await canvasWith(request, "Edge over " + info.project.name, boardV2({
+    nodes: [node("a", "가"), node("b", "나"), node("m", "가운데"), node("t", "위"), node("u", "아래")],
+    edges: [edge("ab", "a", "b")],
+    layout: { a: { x: 0, y: 0 }, b: { x: 1000, y: 0 }, m: { x: 500, y: 0 }, t: { x: 500, y: -190 }, u: { x: 500, y: 190 } },
+  }));
+  await open(page, board.project, board.canvas);
+  await tool(page, "전체 보기").click();
+  await page.waitForTimeout(300);
+  expect((await edgeVisibility(page)).ab).toBeLessThan(90);
+  await page.locator('[data-item-id="a"]').click();
+  await tool(page, "전체 보기").click();
+  await page.waitForTimeout(300);
+  expect((await edgeVisibility(page)).ab).toBeGreaterThanOrEqual(95);
+  await expect(page.locator('[data-id="ab"]')).toHaveClass(/is-related/);
+});
+
 test("a pan alone saves nothing, so the stored revision stays", async ({ page, request }, info) => {
   const name = `Pan ${info.project.name}`;
   const { path } = await liveCanvas(request, name, [node("a", "한 장면")]);
