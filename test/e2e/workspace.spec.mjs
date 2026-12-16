@@ -2036,6 +2036,24 @@ test("a node an AI adds with a pending fit while the canvas is open lands measur
   await page.screenshot({ path: test.info().outputPath("ai-fit-live.png") });
 });
 
+test("a save that failed while the server was unreachable goes through by itself once it is back (FCV-066)", async ({ page, request }, info) => {
+  const name = `Save retry ${info.project.name}`;
+  const { project, canvas, path } = await liveCanvas(request, name, [node("a", "한 장면")]);
+  await open(page, name, "Board");
+  // A deploy: the server does not answer for a moment.
+  let down = true;
+  await page.route(`**/api/projects/${project.id}/canvases/${canvas.id}`, (route) => (
+    down && route.request().method() === "PUT" ? route.abort("connectionrefused") : route.continue()
+  ));
+  await addNode(page, "배포 중에 만든 노드", 420);
+  await expect(page.locator(".board-status > span")).toHaveText("서버에 연결할 수 없어 곧 다시 저장해요");
+  down = false;
+  // No further edit: the retry alone saves it.
+  await expect.poll(async () => (await (await request.get(path)).json()).nodes.map((item) => item.title), { timeout: 15_000 })
+    .toContain("배포 중에 만든 노드");
+  await savedPill(page);
+});
+
 test("a pan alone saves nothing, so the stored revision stays", async ({ page, request }, info) => {
   const name = `Pan ${info.project.name}`;
   const { path } = await liveCanvas(request, name, [node("a", "한 장면")]);
