@@ -46,6 +46,32 @@ export function childOffsets(board, container) {
 }
 
 export const nodeSize = [244, defaultNodeHeight];
+// 높이 맞춤 grows a card to its whole content up to this height; a longer body scrolls inside the card.
+export const fitHeightLimit = 1000;
+
+// A first guess at the height that shows a node's whole text at `width`, for a height an AI asked to fit
+// until a tab measures it (FCV-059): wide letters for Hangul, a line per paragraph at least, Markdown marks
+// counted as text. It errs long rather than short.
+export function estimateHeight(node, width) {
+  const inner = Math.max(40, width - 32);
+  const lines = (text, size) => text.split("\n").reduce((total, line) => {
+    const units = [...line].reduce((sum, letter) => sum + (letter.charCodeAt(0) > 0x2e7f ? 1 : 0.56), 0);
+    return total + Math.max(1, Math.ceil(units * size / inner));
+  }, 0);
+  const title = lines(node.title || " ", 26) * 34;
+  const body = node.body ? 14 + lines(node.body, 16) * 25 : 0;
+  return Math.min(fitHeightLimit, Math.max(defaultNodeHeight, Math.ceil(36 + title + body + (node.image ? 160 : 0))));
+}
+
+// Heights a tab measured for nodes still marked to fit, each applied as the card's height, so a contained
+// node pushes the nodes below it; a node no longer marked keeps its height (FCV-059).
+export function applyMeasuredHeights(board, heights) {
+  for (const [id, height] of Object.entries(heights)) {
+    if (board.layout[id]?.fit !== true || !board.nodes.some((node) => node.id === id)) continue;
+    board = setFrame(board, id, { height: Math.min(fitHeightLimit, Math.max(20, Math.ceil(height))) });
+  }
+  return board;
+}
 
 // What may be typed or written over MCP (FCV-044): short labels, and a body that still reads on a card;
 // a longer text goes over several nodes. validateBoard keeps its wider caps, so older boards still load.
@@ -372,6 +398,11 @@ export function setFrame(board, id, { x, y, ...size }) {
     const box = container ? containerBox(board, container) : { x: 0, y: 0 };
     if (x !== undefined) fields.x = x - box.x;
     if (y !== undefined) fields.y = y - box.y;
+  }
+  // A height set by hand, by 높이 맞춤 or by a measurement ends a pending fit (FCV-059).
+  if (size.height !== undefined && board.layout[id]?.fit) {
+    const { fit, ...rest } = board.layout[id];
+    board = { ...board, layout: { ...board.layout, [id]: rest } };
   }
   return setGeometry(board, id, fields);
 }

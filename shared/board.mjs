@@ -184,7 +184,7 @@ export function validateBoardV1(board) {
 // `dx` and `dy` place a node inside its container (FCV-053).
 const nodeLayoutFields = new Set([
   "x", "y", "width", "height", "fill", "stroke", "color", "fontSize", "fontFamily", "textAlign", "roughness", "strokeWidth", "angle",
-  "titleSize", "bodySize", "dx", "dy",
+  "titleSize", "bodySize", "dx", "dy", "fit",
 ]);
 const containerLayoutFields = new Set(["x", "y", "width", "fill", "stroke", "color"]);
 const edgeLayoutFields = new Set(["color"]);
@@ -229,6 +229,8 @@ function validateLayoutEntry(entry, fields) {
       dy: () => number(value, -10_000_000, 10_000_000),
       titleSize: () => number(value, 1, 10_000),
       bodySize: () => number(value, 1, 10_000),
+      // A height an AI asked to fit to the text, which the next open tab measures (FCV-059).
+      fit: () => value === true,
       strokeWidth: () => number(value, 0, 1000),
       roughness: () => number(value, 0, 2),
       fontFamily: () => ["handwritten", "sans", "mono"].includes(value),

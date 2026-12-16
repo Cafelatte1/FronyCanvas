@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { validateBoard, validateBoardV2 } from "../shared/board.mjs";
 import {
-  addEdge, childOffsets, connectionBetween, containerHeader, containerPadding, containerPropRow, defaultNodeHeight, elementFrame, groupNodes,
+  addEdge, applyMeasuredHeights, childOffsets, connectionBetween, containerHeader, containerPadding, containerPropRow, defaultNodeHeight, elementFrame, estimateHeight, groupNodes,
   newId, nodeTextSizes, outline, placeInContainer, propsError, releaseFromContainer, removeElements, setEnd, setFrame, setStart, stackGap,
 } from "../shared/board-graph.js";
 
@@ -320,4 +320,30 @@ test("a container its last node leaves stays where it was drawn (FCV-053)", () =
   assert.deepEqual(at(elementFrame(removeElements(moved, ["a"]), "box")), at(before));
   const elsewhere = { ...moved, containers: [...moved.containers, container("other", [])], layout: { ...moved.layout, other: { x: 2000, y: 0 } } };
   assert.deepEqual(at(elementFrame(placeInContainer(elsewhere, "a", "other", 0), "box")), at(before));
+});
+
+test("a measured height applies only to a node still marked to fit, pushes its column down and ends the mark (FCV-059)", () => {
+  const fitting = validateBoard(board({
+    nodes: [node("a"), node("b"), node("free")], containers: [container("box", ["a", "b"])],
+    layout: { box: { x: 0, y: 0 }, a: { dx: 0, dy: 0, fit: true }, b: { dx: 0, dy: 200 }, free: { x: 600, y: 0, height: 120 } },
+  }));
+  const next = applyMeasuredHeights(fitting, { a: 400.2, free: 300, gone: 50 });
+  assert.equal(elementFrame(next, "a").height, 401);
+  assert.equal(next.layout.a.fit, undefined);
+  assert.equal(elementFrame(next, "b").y - elementFrame(fitting, "b").y, 401 - 165);
+  assert.equal(elementFrame(next, "free").height, 120);
+  assert.equal(elementFrame(applyMeasuredHeights(fitting, { a: 5000 }), "a").height, 1000);
+  // A height set any other way ends the mark too.
+  assert.equal(setFrame(fitting, "a", { height: 200 }).layout.a.fit, undefined);
+  assert.throws(() => validateBoard({ ...fitting, layout: { ...fitting.layout, a: { dx: 0, dy: 0, fit: false } } }));
+});
+
+test("estimateHeight grows with the text and the image, from the default height up to the fit limit (FCV-059)", () => {
+  const short = estimateHeight({ title: "짧다", body: "" }, 244);
+  const long = estimateHeight({ title: "길다", body: "한 줄이 넘는 긴 본문입니다. ".repeat(20) }, 244);
+  assert.equal(short, defaultNodeHeight);
+  assert.ok(long > 500, String(long));
+  assert.ok(estimateHeight({ title: "길다", body: "한 줄이 넘는 긴 본문입니다. ".repeat(20) }, 480) < long);
+  assert.ok(estimateHeight({ title: "짧다", body: "", image: "f" }, 244) > short);
+  assert.equal(estimateHeight({ title: "끝", body: "가".repeat(3000) }, 244), 1000);
 });

@@ -3,8 +3,9 @@
 // in a fixed order, and the first failing one throws `invalid_change` (or a body edit's own code) naming its
 // path, so nothing is written.
 import {
-  addContainer, addEdge, addNode, childFrames, containerOf, containerPadding, containerSize, elementFrame, newId, nodeSize, outline,
-  placeInContainer, propsError, releaseFromContainer, removeElements, setEnd, setFrame, setStart, textLimits, updateContent,
+  addContainer, addEdge, addNode, childFrames, containerOf, containerPadding, containerSize, elementFrame, estimateHeight, newId, nodeSize,
+  outline, placeInContainer, propsError, releaseFromContainer, removeElements, setEnd, setFrame, setGeometry, setStart, textLimits,
+  updateContent,
 } from "../shared/board-graph.js";
 
 export class ChangeError extends Error {
@@ -62,7 +63,9 @@ function editBody(body, edits, path, node, edited) {
 // Where an element is drawn, in whole canvas pixels: x and y are null until it has a position (the app places
 // it when the canvas is opened), width and height are what it will be drawn at either way (FCV-039).
 function geometryView(board, id) {
-  const round = ({ x, y, width, height }) => ({ x: x === null ? null : Math.round(x), y: y === null ? null : Math.round(y), width: Math.round(width), height: Math.round(height) });
+  // A height asked to fit is a guess until a tab measures it (FCV-059).
+  const pending = board.layout[id]?.fit ? { fit_pending: true } : {};
+  const round = ({ x, y, width, height }) => ({ x: x === null ? null : Math.round(x), y: y === null ? null : Math.round(y), width: Math.round(width), height: Math.round(height), ...pending });
   const frame = elementFrame(board, id);
   if (frame) return round(frame);
   const container = board.containers.find((item) => item.id === id);
@@ -188,14 +191,16 @@ function nearPlace(board, id, target, side, gap) {
 }
 
 // Where each element the call created, moved or resized now is, so the AI needs no read to check (FCV-057):
-// containers that grew around their nodes and nodes pushed down by a taller one count as moved.
+// containers that grew around their nodes and nodes pushed down by a taller one count as moved, and a node
+// newly asked to fit its text as resized (FCV-059).
 const frameLimit = 100;
 function placedFrames(before, after, created) {
   const old = framesOf(before);
   const now = framesOf(after);
   const fresh = new Set(created);
   return [...after.nodes, ...after.containers]
-    .filter(({ id }) => fresh.has(id) || (now.has(id) && !same(old.get(id), now.get(id))))
+    .filter(({ id }) => fresh.has(id) || (now.has(id) && !same(old.get(id), now.get(id)))
+      || before.layout[id]?.fit !== after.layout[id]?.fit)
     .slice(0, frameLimit)
     .map(({ id }) => ({ id, ...geometryView(after, id) }));
 }
@@ -247,6 +252,17 @@ export function applyChanges(original, changes) {
     const size = defined({ width, height });
     if (keys === nodeGeometry && Object.keys(size).length) board = setFrame(board, id, size);
     else Object.assign(fields, size);
+    if (change.fit_height !== undefined) {
+      if (change.height !== undefined) fail(`${path}.fit_height`, "give height or fit_height, not both");
+      if (change.fit_height) {
+        // A guess now, from the text at the card's width; the next open tab measures it (FCV-059).
+        const guess = estimateHeight(board.nodes.find((item) => item.id === id), geometryView(board, id).width);
+        board = setGeometry(setFrame(board, id, { height: guess }), id, { fit: true });
+      } else if (board.layout[id]?.fit) {
+        const { fit, ...rest } = board.layout[id];
+        board = { ...board, layout: { ...board.layout, [id]: rest } };
+      }
+    }
     if (change.near !== undefined) {
       if (fields.x !== undefined || fields.y !== undefined) fail(`${path}.near`, "give near or x and y, not both");
       geometry.push({ id, path, fields, near: change.near });

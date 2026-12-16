@@ -1455,6 +1455,25 @@ test("높이 맞춤 on a node in an old stacked container pushes the nodes below
   expect(movedB.y).toBeGreaterThan(grownA.y + grownA.height);
 });
 
+test("a height an AI asked to fit is measured by the open tab and saved, pushing the nodes below it (FCV-059)", async ({ page, request }, info) => {
+  const lines = Array.from({ length: 24 }, (_, index) => `${index + 1}번째 줄`).join("\n");
+  const board = await canvasWith(request, "AI fit " + info.project.name, boardV2({
+    nodes: [node("a", "위", { body: lines }), node("b", "아래"), node("c", "옆")],
+    containers: [container("box", "상자", ["a", "b"])],
+    layout: { box: { x: 60, y: 60 }, a: { dx: 0, dy: 0, height: 200, fit: true }, b: { dx: 0, dy: 212, height: 120 }, c: { x: 600, y: 60, fit: true } },
+  }));
+  await open(page, board.project, board.canvas);
+  await expect.poll(async () => {
+    const stored = await board.stored();
+    return [stored.layout.a.fit, stored.layout.c.fit, stored.layout.a.height > 500, stored.layout.c.height];
+  }).toEqual([undefined, undefined, true, expect.any(Number)]);
+  const stored = await board.stored();
+  expect(stored.layout.b.dy - 212).toBe(stored.layout.a.height - 200);
+  // The tab takes the measured board in, so its own next save carries it and nothing conflicts.
+  await expect(page.locator('[data-item-id="a"]')).toHaveCSS("height", `${stored.layout.a.height}px`);
+  await expect(page.getByText("저장 충돌")).toHaveCount(0);
+});
+
 test("deleting a container keeps its nodes, and undo restores both", async ({ page, request }, info) => {
   const board = await canvasWith(request, "Container delete " + info.project.name, boardV2({
     nodes: [node("a", "가"), node("b", "나")],

@@ -1,7 +1,7 @@
-import React, { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Handle, NodeResizer, Position } from "@xyflow/react";
 import { kindChips, safeColor } from "./board-model.js";
-import { nodeTextSizes, textLimits } from "../../shared/board-graph.js";
+import { fitHeightLimit, nodeTextSizes, textLimits } from "../../shared/board-graph.js";
 import { BoardIcon } from "./board-icons.jsx";
 import { k, locale, t } from "./i18n.js";
 import { MarkdownText } from "./markdown.jsx";
@@ -17,8 +17,6 @@ const fonts = {
 const sceneBodyFont = "var(--font-sketch)";
 // Cards and container headers show at most this many props; the inspector shows them all.
 export const visibleProps = 4;
-// 높이 맞춤 grows a card to its whole content up to this height; a longer body scrolls inside the card.
-export const fitHeightLimit = 1000;
 
 function SketchOutline({ width, height, paths }) {
   return (
@@ -177,7 +175,7 @@ function CardContent({ node, role, src, imageStatus, editing, update, firstEdit,
 
 // A story node: an index card with its type chip, first props and Markdown body.
 export const NodeCard = memo(function NodeCard({ data, selected, isConnectable, dragging }) {
-  const { node, look, src, role, dark, editing, update, finish, pickImage, openImages, imageStatus, release } = data;
+  const { node, look, src, role, dark, editing, update, finish, pickImage, openImages, imageStatus, release, reportFit } = data;
   const { id } = node;
   const { width, height, roughness, strokeWidth } = look;
   const connectable = isConnectable && !editing;
@@ -199,15 +197,28 @@ export const NodeCard = memo(function NodeCard({ data, selected, isConnectable, 
     if (!fitting) return;
     setFitting(null);
     // offsetHeight is in flow units: zoom and the card's own rotation do not scale it.
-    update(id, { height: Math.min(fitHeightLimit, Math.ceil(measure.current.offsetHeight)) });
-  }, [fitting, id, update]);
-  function fitHeight() {
+    const measured = Math.min(fitHeightLimit, Math.ceil(measure.current.offsetHeight));
+    if (fitting.auto) reportFit?.(id, measured);
+    else update(id, { height: measured });
+  }, [fitting, id, update, reportFit]);
+  function fitHeight(auto = false) {
     const shown = image.current;
     // The image's natural height at the card's width; while editing its drawn height is capped.
     const imageHeight = !shown ? 0 : shown.naturalWidth
       ? shown.offsetWidth * shown.naturalHeight / shown.naturalWidth : shown.offsetHeight;
-    setFitting({ imageHeight });
+    setFitting({ imageHeight, auto });
   }
+  // A height an AI asked to fit (FCV-059) is measured once the card's fonts and image have loaded, and sent
+  // to the server rather than saved as this tab's own change, so two open tabs cannot conflict over it.
+  const fitAsked = look.fit === true && !editing && Boolean(reportFit);
+  useEffect(() => {
+    if (!fitAsked) return undefined;
+    let live = true;
+    const loaded = image.current?.decode?.().catch(() => {}) ?? Promise.resolve();
+    Promise.all([document.fonts.ready, loaded]).then(() => { if (live) fitHeight(true); });
+    return () => { live = false; };
+    // Measured once per pending mark; the board that comes back from the server no longer has it.
+  }, [fitAsked, node.body, node.title, width]);
   const inlineProps = editing ? {
     onClick: stop, onDoubleClick: stop, onContextMenu: stop, onKeyDown: finishWith(finish),
   } : undefined;
@@ -254,7 +265,7 @@ export const NodeCard = memo(function NodeCard({ data, selected, isConnectable, 
           <InlineActions>
             <ToolButton label={src ? t("대표 이미지 변경") : t("대표 이미지 추가")} icon="image" onClick={() => pickImage(id)} />
             <ToolButton label={t("이미지 고르기")} icon="images" onClick={() => openImages(id)} />
-            <ToolButton label={t("높이 맞춤")} icon="fitHeight" onClick={fitHeight} />
+            <ToolButton label={t("높이 맞춤")} icon="fitHeight" onClick={() => fitHeight()} />
             {release && (
               // Dragging a node to its container's edge grows the container, so leaving it is a button (FCV-053).
               <ToolButton label={t("컨테이너에서 빼기")} icon="release" onClick={() => release(id)} />

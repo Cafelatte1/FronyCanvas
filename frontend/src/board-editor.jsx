@@ -278,6 +278,20 @@ function BoardWorkspace({
   const update = useCallback((id, patch) => {
     edit((document) => updateElement(document, id, patch));
   }, [edit]);
+  // Heights measured for nodes an AI asked to fit (FCV-059), sent together a moment after the last one; the
+  // server's write then comes back like any change made elsewhere.
+  const fits = useRef({ heights: {}, timer: null });
+  useEffect(() => () => clearTimeout(fits.current.timer), []);
+  const reportFit = useCallback((id, height) => {
+    const pending = fits.current;
+    pending.heights[id] = height;
+    clearTimeout(pending.timer);
+    pending.timer = setTimeout(() => {
+      const heights = pending.heights;
+      pending.heights = {};
+      request(`${path}/fit`, "PUT", { heights }).catch(() => {});
+    }, 150);
+  }, [path]);
   // Releases a node beside its container, level with where it was drawn.
   const releaseNode = useCallback((id) => {
     edit((document) => {
@@ -446,12 +460,12 @@ function BoardWorkspace({
           src: imageSrc(board, projectPath, node.image, { thumb: true }),
           role: nodeKind(board, node.id), dark, editing, editAt: editing ? editStart.current : null, update, finish: finishEditing, pickImage, openImages,
           alone: selection.items.length === 1 && !selection.links.length,
-          imageStatus: imageStatus(imageSets[node.id]), release: parent ? releaseNode : undefined,
+          imageStatus: imageStatus(imageSets[node.id]), release: parent ? releaseNode : undefined, reportFit,
         },
       };
     });
     return [...containers, ...cards];
-  }, [board, live, selection.items, selection.links.length, colorMode, editingId, update, finishEditing, pickImage, openImages, releaseNode, imageSets, projectPath]);
+  }, [board, live, selection.items, selection.links.length, colorMode, editingId, update, finishEditing, pickImage, openImages, releaseNode, reportFit, imageSets, projectPath]);
 
   // Fetch the selection's stored images ahead, so a copy can put them inline at once.
   useEffect(() => {

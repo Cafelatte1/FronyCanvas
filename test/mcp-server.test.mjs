@@ -343,6 +343,36 @@ test("an edit on an older revision applies to the canvas as it is now unless it 
   }
 });
 
+test("a height an AI asks to fit is a guess until the open tab reports the measured one, applied only while still asked (FCV-059)", async () => {
+  const { project, canvas } = await seededCanvas();
+  const client = await connect();
+  const ids = { project_id: project.id, canvas_id: canvas.id };
+  const fit = (heights) => fetch(`${api}/${project.id}/canvases/${canvas.id}/fit`, {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ heights }),
+  });
+  try {
+    const read = await call(client, "read_canvas", ids);
+    const asked = await call(client, "edit_canvas", { ...ids, revision: read.value.revision, changes: { update_nodes: [{ id: "intro", fit_height: true }] } });
+    assert.equal(asked.value.frames[0].fit_pending, true);
+    assert.equal((await call(client, "read_canvas", { ...ids, bodies: [] })).value.nodes[0].fit_pending, true);
+    const history = (await rest(`/${project.id}/canvases/${canvas.id}/history`)).entries.length;
+    assert.equal((await fit({ intro: 312.4 })).status, 204);
+    const measured = await call(client, "read_canvas", { ...ids, bodies: [] });
+    assert.equal(measured.value.nodes[0].height, 313);
+    assert.equal(measured.value.nodes[0].fit_pending, undefined);
+    // A second tab's report, once the mark is gone, writes nothing.
+    assert.equal((await fit({ intro: 500 })).status, 204);
+    assert.equal((await call(client, "read_canvas", { ...ids, known_revision: measured.value.revision })).value.unchanged, true);
+    assert.ok((await rest(`/${project.id}/canvases/${canvas.id}/history`)).entries.length <= history + 1);
+    for (const bad of [{}, { intro: "tall" }, { "../x": 10 }, { intro: -1 }]) assert.equal((await fit(bad)).status, 400);
+    assert.equal((await fetch(`${api}/${project.id}/canvases/${canvas.id}/fit`, {
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ heights: [1] }),
+    })).status, 400);
+  } finally {
+    await client.close();
+  }
+});
+
 test("an element the owner is editing is locked against MCP writes, shown in reads, and free once released (FCV-042)", async () => {
   const { project, canvas } = await seededCanvas();
   const client = await connect();
