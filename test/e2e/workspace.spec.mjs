@@ -2102,6 +2102,31 @@ test("while the owner types in a node, an MCP edit adds a long node beside it an
   }
 });
 
+test("focus in 선택 정보 locks its element only while it stays there (FCV-042)", async ({ page, request }, info) => {
+  const name = `Panel lock ${info.project.name}`;
+  const { project, canvas } = await liveCanvas(request, name, [node("a", "한 장면"), node("b", "다음 장면")]);
+  await open(page, name, "Board");
+  const client = new Client({ name: "e2e", version: "1.0.0" });
+  await client.connect(new StreamableHTTPClientTransport(new URL("http://127.0.0.1:5512/mcp"), {
+    requestInit: { headers: { Authorization: `Bearer ${mockTokens.key}` } },
+  }));
+  const lockedNodes = async () => JSON.parse((await client.callTool({ name: "read_canvas", arguments: { project_id: project.id, canvas_id: canvas.id, bodies: [] } })).content[0].text)
+    .nodes.filter((item) => item.locked_by).map((item) => item.id);
+  try {
+    await page.locator('[data-item-id="a"]').click();
+    await panelOf(page).getByRole("textbox", { name: "제목" }).click();
+    await expect.poll(lockedNodes).toEqual(["a"]);
+    // Esc leaves the field; another node picked with one click is selected, not edited.
+    await page.keyboard.press("Escape");
+    await page.locator('[data-item-id="b"]').click();
+    await expect.poll(lockedNodes).toEqual([]);
+    await page.waitForTimeout(500);
+    expect(await lockedNodes()).toEqual([]);
+  } finally {
+    await client.close();
+  }
+});
+
 test("a node's title stops at 50 characters and its body at 3000, with the count shown while editing (FCV-044)", async ({ page, request }, info) => {
   const name = `Limits ${info.project.name}`;
   const { path } = await liveCanvas(request, name, [node("a", "한 장면")]);
