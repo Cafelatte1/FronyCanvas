@@ -884,6 +884,48 @@ test("a legacy clipboard with an inline image pastes, stores the image and keeps
   await expect.poll(() => image.evaluate((element) => element.complete && element.naturalWidth)).toBe(96);
 });
 
+test("the final image shows whole between title and body, and its menu turns it into a thumbnail beside the title and back (FCV-069)", async ({ page, request }, info) => {
+  const name = "Image view " + info.project.name;
+  const wide = await noiseImage(200, 80);
+  const { project, canvas, stored } = await canvasWith(request, name, boardV2({
+    nodes: [node("cover", "표지", { image: "pic", body: "비 오는 밤의 산장" })], start: "cover",
+    layout: { cover: { x: 80, y: 80, width: 260, height: 420 } },
+    files: { pic: { mimeType: "image/png", name: "wide.png", dataURL: "data:image/png;base64," + wide.toString("base64") } },
+  }));
+  await open(page, project, canvas);
+  const card = page.locator(".scene-card");
+  const large = card.locator(".scene-image img");
+  await expect(large).toBeVisible();
+  await expect.poll(() => large.evaluate((image) => image.complete && image.naturalWidth)).toBeGreaterThan(0);
+  // Between the title and the body, at the image's own ratio, never cropped.
+  const [title, picture, body] = await Promise.all([card.locator(".scene-title"), large, card.locator(".canvas-markdown")].map((item) => item.boundingBox()));
+  expect(picture.y).toBeGreaterThan(title.y + title.height);
+  expect(body.y).toBeGreaterThan(picture.y + picture.height - 1);
+  expect(await large.evaluate((image) => getComputedStyle(image).objectFit)).toBe("contain");
+  expect(Math.abs(picture.width / picture.height - 200 / 80)).toBeLessThan(0.1);
+
+  const menu = card.getByRole("group", { name: "이미지 보기" });
+  await large.hover();
+  await expect(menu).toBeVisible();
+  // A double-click on the menu neither opens 이미지 작업 nor starts editing.
+  await menu.getByRole("button", { name: "크게" }).dblclick();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByRole("textbox", { name: "노드 제목" })).toHaveCount(0);
+  await menu.getByRole("button", { name: "썸네일" }).click();
+  const thumb = card.locator(".scene-card-head .scene-thumb img");
+  await expect(thumb).toBeVisible();
+  await expect(card.locator(".scene-image")).toHaveCount(0);
+  const [small, heading] = await Promise.all([thumb.boundingBox(), card.locator(".scene-title").boundingBox()]);
+  expect(small.x + small.width).toBeLessThanOrEqual(heading.x);
+  expect(small.height).toBeLessThan(60);
+  await expect.poll(async () => (await stored()).layout.cover.imageView).toBe("thumb");
+
+  await thumb.hover();
+  await card.getByRole("group", { name: "이미지 보기" }).getByRole("button", { name: "크게" }).click();
+  await expect(card.locator(".scene-image img")).toBeVisible();
+  await expect.poll(async () => (await stored()).layout.cover.imageView).toBeUndefined();
+});
+
 test("a JSON export carries its images inline and imports back into another project", async ({ page, request }, info) => {
   const name = "Image export " + info.project.name;
   const png = await noisePng;

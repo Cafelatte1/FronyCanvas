@@ -184,7 +184,7 @@ export function validateBoardV1(board) {
 // `dx` and `dy` place a node inside its container (FCV-053).
 const nodeLayoutFields = new Set([
   "x", "y", "width", "height", "fill", "stroke", "color", "fontSize", "fontFamily", "textAlign", "roughness", "strokeWidth", "angle",
-  "titleSize", "bodySize", "dx", "dy", "fit",
+  "titleSize", "bodySize", "dx", "dy", "fit", "imageView",
 ]);
 const containerLayoutFields = new Set(["x", "y", "width", "fill", "stroke", "color"]);
 const edgeLayoutFields = new Set(["color"]);
@@ -231,6 +231,8 @@ function validateLayoutEntry(entry, fields) {
       bodySize: () => number(value, 1, 10_000),
       // A height an AI asked to fit to the text, which the next open tab measures (FCV-059).
       fit: () => value === true,
+      // The final image as a thumbnail beside the title; absent, it shows large under the title (FCV-069).
+      imageView: () => value === "thumb",
       strokeWidth: () => number(value, 0, 1000),
       roughness: () => number(value, 0, 2),
       fontFamily: () => ["handwritten", "sans", "mono"].includes(value),

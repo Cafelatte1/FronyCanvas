@@ -328,7 +328,7 @@ export function applyChanges(original, changes) {
       if (change.height !== undefined) fail(`${path}.fit_height`, "give height or fit_height, not both");
       if (change.fit_height) {
         // A guess now, from the text at the card's width; the next open tab measures it (FCV-059).
-        const guess = estimateHeight(board.nodes.find((item) => item.id === id), geometryView(board, id).width);
+        const guess = estimateHeight(board.nodes.find((item) => item.id === id), geometryView(board, id).width, board.layout[id]?.imageView === "thumb");
         board = setGeometry(setFrame(board, id, { height: guess }), id, { fit: true });
       } else if (board.layout[id]?.fit) {
         const { fit, ...rest } = board.layout[id];
