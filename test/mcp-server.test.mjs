@@ -288,7 +288,7 @@ test("an edit on an older revision applies to the canvas as it is now unless it 
     await browserSave(project, canvas, withNode("intro", { body: "비 오는 밤, 산장에" }));
     await browserSave(project, canvas, withNode("intro", { body: "비 오는 밤, 산장에 불이 꺼졌다" }));
     const added = await call(client, "edit_canvas", {
-      ...ids, revision: read.value.revision, changes: { add_nodes: [{ ref: "n", title: "새 장면", body: "긴 본문".repeat(800), x: 600, y: 40, width: 400, height: 600 }] },
+      ...ids, revision: read.value.revision, changes: { add_nodes: [{ ref: "n", title: "새 장면", body: "긴 본문".repeat(750), x: 600, y: 40, width: 400, height: 600 }] },
     });
     assert.equal(added.isError, false, JSON.stringify(added.value));
     assert.deepEqual(added.value.changed_since_read, [{ id: "intro", parts: ["body"] }]);
@@ -366,6 +366,33 @@ test("an element the owner is editing is locked against MCP writes, shown in rea
     const free = await call(client, "edit_canvas", { ...ids, revision: read.value.revision, changes: { update_nodes: [{ id: "intro", title: "새 제목" }] } });
     assert.equal(free.isError, false, JSON.stringify(free.value));
     assert.equal((await call(client, "read_canvas", { ...ids, bodies: [] })).value.nodes[0].locked_by, undefined);
+  } finally {
+    await client.close();
+  }
+});
+
+test("titles, types and prop keys take 50 characters and a body 3000; an older longer body may shrink but not grow (FCV-044)", async () => {
+  const project = await rest("", "POST", { name: "길이 제한" });
+  const canvas = await rest(`/${project.id}/canvases`, "POST", {
+    name: "1막", board: { ...emptyBoard(), nodes: [{ id: "old", title: "예전 노드", body: "가".repeat(3500), props: [] }] },
+  });
+  const client = await connect();
+  const ids = { project_id: project.id, canvas_id: canvas.id };
+  try {
+    const { revision } = (await call(client, "read_canvas", { ...ids, bodies: [] })).value;
+    const refused = async (changes) => (await call(client, "edit_canvas", { ...ids, revision, changes })).value;
+    assert.match((await refused({ add_nodes: [{ title: "제".repeat(51) }] })).message, /add_nodes\[0\]\.title has more than 50 characters/);
+    assert.match((await refused({ add_nodes: [{ title: "t", type: "유".repeat(51) }] })).message, /type has more than 50/);
+    assert.match((await refused({ add_nodes: [{ title: "t", props: [{ key: "키".repeat(51), value: "v" }] }] })).message, /key has more than 50/);
+    assert.equal((await refused({ add_nodes: [{ title: "t", body: "본".repeat(3001) }] })).code, "invalid_arguments");
+    const many = "가".repeat(3500);
+    const longer = await refused({ update_nodes: [{ id: "old", edits: [{ old_text: many, new_text: many + "나" }] }] });
+    assert.equal(longer.code, "text_too_long");
+    assert.match(longer.message, /3501 characters, more than 3000; split the text over several nodes/);
+    const shorter = await refused({ update_nodes: [{ id: "old", edits: [{ old_text: many, new_text: "가".repeat(3200) }] }] });
+    assert.equal(shorter.code, undefined, JSON.stringify(shorter));
+    const fits = await refused({ add_nodes: [{ title: "제".repeat(50), body: "본".repeat(3000) }] });
+    assert.equal(fits.code, undefined, JSON.stringify(fits));
   } finally {
     await client.close();
   }

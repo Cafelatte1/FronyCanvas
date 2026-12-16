@@ -1,6 +1,7 @@
 import React, { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Handle, NodeResizer, Position } from "@xyflow/react";
 import { kindChips, safeColor } from "./board-model.js";
+import { textLimits } from "../../shared/board-graph.js";
 import { BoardIcon } from "./board-icons.jsx";
 import { MarkdownText } from "./markdown.jsx";
 import { sketchFontFamily } from "./sketch-fonts.js";
@@ -115,7 +116,7 @@ function CardContent({ node, role, src, imageStatus, editing, update, firstEdit,
       <div className="scene-card-head">
         {editing ? (
           <textarea className="node-inline-title nodrag nopan" ref={firstEdit} aria-label="노드 제목" rows={1}
-            value={node.title} maxLength={500} placeholder="제목 없는 노드"
+            value={node.title} maxLength={textLimits.title} placeholder="제목 없는 노드"
             onChange={(event) => update(id, { title: event.target.value.replace(/\s*\n\s*/g, " ") })}
             onKeyDown={(event) => {
               // A title is one line: Enter adds no break (Cmd/Ctrl+Enter still ends editing).
@@ -137,7 +138,7 @@ function CardContent({ node, role, src, imageStatus, editing, update, firstEdit,
       {imageStatus && <p className="scene-image-status" title="두 번 클릭해 이미지 고르기">{imageStatus}</p>}
       {editing ? (
         <textarea className="node-inline-body nodrag nopan nowheel" aria-label="노드 설명 (Markdown)"
-          placeholder="노드 설명" value={node.body} maxLength={500000}
+          placeholder="노드 설명" value={node.body} maxLength={textLimits.body}
           onChange={(event) => update(id, { body: event.target.value })} />
       ) : node.body && (
         <CanvasMarkdown>{node.body}</CanvasMarkdown>
@@ -212,6 +213,12 @@ export const NodeCard = memo(function NodeCard({ data, selected, isConnectable }
             </div>
           )}
         </article>
+        {editing && (
+          // Typed or pasted past the limit is cut off by the field, so the count shows how close it is (FCV-044).
+          <p className={`node-body-count${node.body.length >= textLimits.body ? " is-full" : ""}`} aria-live="polite">
+            본문 {node.body.length.toLocaleString("ko-KR")} / {textLimits.body.toLocaleString("ko-KR")}자
+          </p>
+        )}
         {editing && (
           <InlineActions>
             <button type="button" className="board-tool icon-tool"

@@ -4,7 +4,7 @@
 // path, so nothing is written.
 import {
   addContainer, addEdge, addNode, containerOf, containerPadding, containerSize, elementFrame, newId, nodeSize, outline,
-  placeInContainer, propsError, releaseFromContainer, removeElements, setEnd, setGeometry, setStart, updateContent,
+  placeInContainer, propsError, releaseFromContainer, removeElements, setEnd, setGeometry, setStart, textLimits, updateContent,
 } from "../shared/board-graph.js";
 
 export class ChangeError extends Error {
@@ -220,7 +220,12 @@ export function applyChanges(original, changes) {
     const fields = contentFields(change, path, ["title", "body"]);
     if (change.edits !== undefined) {
       if (change.body !== undefined) fail(`${path}.edits`, "give body or edits, not both");
-      fields.body = editBody(board.nodes.find((item) => item.id === id).body, change.edits, `${path}.edits`, id, edited);
+      const was = board.nodes.find((item) => item.id === id).body;
+      fields.body = editBody(was, change.edits, `${path}.edits`, id, edited);
+      // An older body past the limit may still shrink; it may not grow (FCV-044).
+      if (fields.body.length > textLimits.body && fields.body.length > was.length) {
+        fail(`${path}.edits`, `the body of node "${id}" would be ${fields.body.length} characters, more than ${textLimits.body}; split the text over several nodes`, "text_too_long");
+      }
       anchored.add(id);
     }
     board = updateContent(board, id, fields);

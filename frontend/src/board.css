@@ -245,6 +245,12 @@
 .scene-card.hand .node-inline-title { font-family: var(--font-sketch); font-weight: 400; }
 .node-inline-title::placeholder { color: var(--muted); }
 .node-inline-body { flex: 1; min-height: calc(var(--scene-body-size) * 1.55 * 2); font-size: var(--scene-body-size); line-height: 1.55; }
+.node-body-count {
+  position: absolute; right: 0; top: 100%; margin: 8px 0 0; padding: 2px 8px; border: 1.5px solid var(--line);
+  border-radius: 999px; background: var(--card); color: var(--muted); font-size: 12px; line-height: 1.4; white-space: nowrap;
+  pointer-events: none;
+}
+.node-body-count.is-full { border-color: var(--danger); color: var(--danger); }
 .node-edit-actions {
   position: absolute; right: 0; bottom: 100%; margin-bottom: 8px;
   display: flex; gap: 3px; padding: 3px; background: var(--card);
