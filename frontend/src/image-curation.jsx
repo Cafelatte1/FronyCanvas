@@ -15,7 +15,8 @@ const fieldLabels = {
   references: t("참조"),
 };
 const wideFields = new Set(["prompt", "negativePrompt"]);
-const stepNames = { 1: "Retrieval", 2: "Refine", 3: t("최종") };
+// The steps as the owner names them (FCV-068); the API and MCP keep calling them retrieval and refine.
+const stepNames = { 1: t("시안"), 2: t("다듬기"), 3: t("최종") };
 const stepMarks = { 1: "①", 2: "②", 3: "③" };
 const sha256 = /^[0-9a-f]{64}$/;
 
@@ -23,7 +24,7 @@ const sha256 = /^[0-9a-f]{64}$/;
 export function imageStatus(set) {
   if (!set?.retrieval.length) return null;
   const { retrieval, picked, refine } = summary(set);
-  return t("Retrieval {retrieval}/{max} · 찜 {picked} · Refine {refine}", { retrieval, max: maxRetrieval, picked, refine });
+  return t("시안 {retrieval}/{max} · 찜 {picked} · 다듬기 {refine}", { retrieval, max: maxRetrieval, picked, refine });
 }
 
 function formatBytes(bytes) {
@@ -271,7 +272,7 @@ export function ImageCuration({ path, projectPath, node, finalSrc, choose, onSet
     else if (step === 2 && set && picks(set).length) {
       const parent = event.target.closest?.("[data-pick]")?.dataset.pick ?? current?.parent ?? current?.file;
       addFiles(files, parent);
-    } else setProblem(step === 2 ? t("먼저 Retrieval에서 찜하세요.") : t("최종 단계에서는 이미지를 넣을 수 없어요. Retrieval이나 Refine에 넣으세요."));
+    } else setProblem(step === 2 ? t("먼저 시안에서 찜하세요.") : t("최종 단계에서는 이미지를 넣을 수 없어요. 시안이나 다듬기에 넣으세요."));
   }
 
   function keyboard(event) {
@@ -337,15 +338,15 @@ export function ImageCuration({ path, projectPath, node, finalSrc, choose, onSet
   if (!set) strip = <p className="curation-muted">{t("불러오는 중…")}</p>;
   else if (step === 1) {
     const full = set.retrieval.length >= maxRetrieval;
-    const hint = t("Retrieval은 {max}장까지예요. 하나를 빼면 더 넣을 수 있어요.", { max: maxRetrieval });
+    const hint = t("시안은 {max}장까지예요. 하나를 빼면 더 넣을 수 있어요.", { max: maxRetrieval });
     strip = (
       <>
         <h4 className="curation-strip-head">
-          Retrieval {set.retrieval.length}/{maxRetrieval}{full && <span> · {hint}</span>}
+          {t("시안 {count}/{max}", { count: set.retrieval.length, max: maxRetrieval })}{full && <span> · {hint}</span>}
         </h4>
         <div className="curation-grid">
           {items.map(tile)}
-          <AddTile label={t("Retrieval 이미지 추가")} full={full} hint={hint} inlineHint={false} onPick={() => pickFiles(null)} />
+          <AddTile label={t("시안 이미지 추가")} full={full} hint={hint} inlineHint={false} onPick={() => pickFiles(null)} />
         </div>
       </>
     );
@@ -360,8 +361,8 @@ export function ImageCuration({ path, projectPath, node, finalSrc, choose, onSet
               <h4>{t("{code}에서 다듬은 {count}/{max}", { code, count: refines.length, max: maxRefine })}</h4>
               <div className="curation-row">
                 {items.filter((item) => item.file === pick.file && !item.parent || item.parent === pick.file).map(tile)}
-                <AddTile label={t("{code}에 Refine 이미지 추가", { code })} full={refines.length >= maxRefine}
-                  hint={t("찜 하나에 Refine은 {max}장까지예요.", { max: maxRefine })} onPick={() => pickFiles(pick.file)} />
+                <AddTile label={t("{code}에 다듬은 이미지 추가", { code })} full={refines.length >= maxRefine}
+                  hint={t("찜 하나에 다듬은 이미지는 {max}장까지예요.", { max: maxRefine })} onPick={() => pickFiles(pick.file)} />
               </div>
             </section>
           );
@@ -369,8 +370,8 @@ export function ImageCuration({ path, projectPath, node, finalSrc, choose, onSet
       </div>
     ) : (
       <div className="curation-empty">
-        <p>{t("아직 찜한 이미지가 없어요. Retrieval에서 {max}장까지 찜하면 여기서 다듬은 이미지를 모아요.", { max: maxPicks })}</p>
-        <button type="button" className="board-tool" onClick={() => goTo(1)}>{t("Retrieval로 가기")}</button>
+        <p>{t("아직 찜한 이미지가 없어요. 시안에서 {max}장까지 찜하면 여기서 다듬은 이미지를 모아요.", { max: maxPicks })}</p>
+        <button type="button" className="board-tool" onClick={() => goTo(1)}>{t("시안으로 가기")}</button>
       </div>
     );
   } else {
@@ -390,8 +391,8 @@ export function ImageCuration({ path, projectPath, node, finalSrc, choose, onSet
       </ul>
     ) : (
       <div className="curation-empty">
-        <p>{t("최종 후보가 없어요. Retrieval에서 찜한 이미지와 Refine 이미지가 여기 모여요.")}</p>
-        <button type="button" className="board-tool" onClick={() => goTo(1)}>{t("Retrieval로 가기")}</button>
+        <p>{t("최종 후보가 없어요. 시안에서 찜한 이미지와 다듬은 이미지가 여기 모여요.")}</p>
+        <button type="button" className="board-tool" onClick={() => goTo(1)}>{t("시안으로 가기")}</button>
       </div>
     );
   }
@@ -401,7 +402,7 @@ export function ImageCuration({ path, projectPath, node, finalSrc, choose, onSet
     : step === 2 ? t("찜한 이미지가 생기면 크게 볼 수 있어요.") : t("최종으로 고를 이미지가 없어요.");
 
   return (
-    <div className="curation" role="dialog" aria-modal="true" aria-label={t("이미지 고르기")} tabIndex={-1} ref={root}
+    <div className="curation" role="dialog" aria-modal="true" aria-label={t("이미지 작업")} tabIndex={-1} ref={root}
       onKeyDown={keyboard}
       onKeyUp={(event) => {
         if (event.code === "Space" && !event.target.closest?.("input,textarea,select,[contenteditable]")) event.preventDefault();
@@ -415,7 +416,7 @@ export function ImageCuration({ path, projectPath, node, finalSrc, choose, onSet
           if (files.length) addFiles(files, addTarget.current);
         }} />
       <header className="curation-head">
-        <h2><span>{node.title || t("제목 없는 노드")}</span> · {t("이미지 고르기")}</h2>
+        <h2><span>{node.title || t("제목 없는 노드")}</span> · {t("이미지 작업")}</h2>
         <nav aria-label={t("단계")} className="curation-steps">
           {[1, 2, 3].map((n) => (
             <React.Fragment key={n}>

@@ -476,7 +476,7 @@ test("image candidate endpoints add, pick, refine and remove, and answer { set, 
   assert.equal(refined.meta[sha(c)].generation.upscale, 2);
 
   const unpick = await refusedWith(await request(`${set}/retrieval/${sha(a)}/picked`, "PUT", { picked: false }), 409, "has_refines");
-  assert.equal(unpick.message, "Refine 이미지를 먼저 빼세요");
+  assert.equal(unpick.message, "다듬은 이미지를 먼저 빼세요");
   await refusedWith(await request(`${set}/retrieval/${sha(a)}`, "DELETE"), 409, "has_refines");
 
   const listed = await (await request(sets)).json();
@@ -494,7 +494,7 @@ test("image candidate endpoints add, pick, refine and remove, and answer { set, 
   assert.equal((await request(`/${project.id}/files/${sha(a)}/meta`)).status, 200);
 });
 
-test("image candidate limits hold through the API: the 21st file, a 3rd pick and a 6th Refine are refused", async () => {
+test("image candidate limits hold through the API: the 21st file, a 3rd pick and a 5th Refine are refused", async () => {
   const { project, set } = await canvasWithNode("Candidate limits");
   const ids = [];
   for (let n = 0; n < 21; n += 1) {
@@ -513,7 +513,7 @@ test("image candidate limits hold through the API: the 21st file, a 3rd pick and
   await refusedWith(await request(`${set}/retrieval/${third}/picked`, "PUT", { picked: true }), 409, "picks_full");
   await refusedWith(await request(`${set}/retrieval/${third}/picked`, "PUT", { picked: "yes" }), 400, "invalid_request");
 
-  for (let n = 0; n < 5; n += 1) {
+  for (let n = 0; n < 4; n += 1) {
     const png = await noisePng(30, 10 + n);
     assert.equal((await request(`${set}/refine/${first}`, "POST", { data: png.toString("base64"), mimeType: "image/png" })).status, 200);
   }

@@ -161,7 +161,7 @@ function CardContent({ node, role, src, imageStatus, editing, update, firstEdit,
       {src && (imageHeight === undefined
         ? <img ref={image} src={src} alt="" draggable={false} />
         : <div className="scene-fit-image" style={{ height: imageHeight }} />)}
-      {imageStatus && <p className="scene-image-status" title={t("두 번 클릭해 이미지 고르기")}>{imageStatus}</p>}
+      {imageStatus && <p className="scene-image-status" title={t("두 번 클릭해 이미지 작업")}>{imageStatus}</p>}
       {editing ? (
         <textarea className="node-inline-body nodrag nopan nowheel" aria-label={t("노드 설명 (Markdown)")} ref={body} onScroll={keepScroll}
           placeholder={t("노드 설명")} value={node.body} maxLength={textLimits.body}
@@ -264,7 +264,7 @@ export const NodeCard = memo(function NodeCard({ data, selected, isConnectable, 
         {(editing || (selected && data.alone && !dragging)) && (
           <InlineActions>
             <ToolButton label={src ? t("대표 이미지 변경") : t("대표 이미지 추가")} icon="image" onClick={() => pickImage(id)} />
-            <ToolButton label={t("이미지 고르기")} icon="images" onClick={() => openImages(id)} />
+            <ToolButton label={t("이미지 작업")} icon="images" onClick={() => openImages(id)} />
             <ToolButton label={t("높이 맞춤")} icon="fitHeight" onClick={() => fitHeight()} />
             {release && (
               // Dragging a node to its container's edge grows the container, so leaving it is a button (FCV-053).
