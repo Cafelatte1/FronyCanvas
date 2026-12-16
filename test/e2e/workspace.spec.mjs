@@ -2018,6 +2018,24 @@ test("switching canvases and back keeps the view, the selection and the undo ste
   await expect(page.getByText("새 장면")).toHaveCount(0);
 });
 
+test("a node an AI adds with a pending fit while the canvas is open lands measured in the open tab (FCV-059)", async ({ page, request }, info) => {
+  const name = `AI fit live ${info.project.name}`;
+  const { write, path } = await liveCanvas(request, name, [node("a", "한 장면")]);
+  await open(page, name, "Board");
+  const lines = Array.from({ length: 18 }, (_, index) => `${index + 1}번째 줄`).join("\n");
+  await write((board) => ({
+    ...board, nodes: [...board.nodes, node("ai", "AI 장면", { body: lines })],
+    layout: { ...board.layout, ai: { x: 60, y: 400, height: 200, fit: true } },
+  }));
+  await expect.poll(async () => (await (await request.get(path)).json()).layout.ai.fit).toBeUndefined();
+  const measured = (await (await request.get(path)).json()).layout.ai.height;
+  expect(measured).toBeGreaterThan(400);
+  await expect(page.locator('[data-item-id="ai"]')).toHaveCSS("height", `${measured}px`);
+  await expect(page.getByText("저장 충돌")).toHaveCount(0);
+  await savedPill(page);
+  await page.screenshot({ path: test.info().outputPath("ai-fit-live.png") });
+});
+
 test("a pan alone saves nothing, so the stored revision stays", async ({ page, request }, info) => {
   const name = `Pan ${info.project.name}`;
   const { path } = await liveCanvas(request, name, [node("a", "한 장면")]);
