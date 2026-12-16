@@ -238,6 +238,27 @@ test("edit_canvas: near refuses x or y with it, a target without a position and 
   assert.throws(() => applyChanges(seeded(), { add_nodes: [{ title: "n", near: { of: "nothing", side: "right" } }] }), (error) => error.path === "add_nodes[0].near.of");
 });
 
+test("edit_canvas: fit_height marks a node to fit its text, with a guess that grows with the text, until a height is set (FCV-059)", () => {
+  const long = "긴 문장이 이어지는 본문입니다. ".repeat(40);
+  const { board: next, created, frames } = applyChanges(seeded(), {
+    add_nodes: [{ ref: "n", title: "길다", body: long, fit_height: true, x: 0, y: 600 }],
+    update_nodes: [{ id: "a", fit_height: true }],
+  });
+  const n = frames.find((item) => item.id === created.n);
+  assert.equal(n.fit_pending, true);
+  assert.ok(n.height > 400 && n.height <= 1000, String(n.height));
+  // A short node keeps at least the default height.
+  assert.equal(frames.find((item) => item.id === "a").height, 165);
+  assert.equal(next.layout[created.n].fit, true);
+  assert.equal(readView(next).nodes.find((item) => item.id === created.n).fit_pending, true);
+  // A height given later, or fit_height: false, ends the mark.
+  assert.equal(applyChanges(next, { update_nodes: [{ id: created.n, height: 300 }] }).board.layout[created.n].fit, undefined);
+  const dropped = applyChanges(next, { update_nodes: [{ id: created.n, fit_height: false }] }).board;
+  assert.equal(dropped.layout[created.n].fit, undefined);
+  assert.equal(elementFrame(dropped, created.n).height, n.height);
+  changeError(() => applyChanges(seeded(), { update_nodes: [{ id: "a", height: 200, fit_height: true }] }), "update_nodes[0].fit_height");
+});
+
 test("edit_canvas: each failing change is named by its path", () => {
   changeError(() => applyChanges(seeded(), { add_nodes: [{ ref: "x", title: "1" }, { ref: "x", title: "2" }] }), "add_nodes[1].ref");
   changeError(() => applyChanges(seeded(), { add_nodes: [{ ref: "a", title: "1" }] }), "add_nodes[0].ref");

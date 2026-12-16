@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { access, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { emptyBoard, validateBoard } from "../shared/board.mjs";
+import { applyMeasuredHeights } from "../shared/board-graph.js";
 import { isSnapshotId, listHistory, readSnapshot, recordWrite, sourceOf } from "./board-history.mjs";
 import { emit, endAll, subscribe } from "./events.mjs";
 import { holdElements } from "./element-locks.mjs";
@@ -528,6 +529,27 @@ app.put("/api/projects/:projectId/canvases/:canvasId", async (req, res) => {
   // Inline images were stored: tell the client their ids, so it can drop the inline copies.
   if (Object.keys(saved.files).length) res.json({ files: saved.files });
   else res.sendStatus(204);
+});
+
+// Heights the open tab measured for nodes an AI asked to fit to their text (FCV-059), `{ heights: { id: px } }`.
+// Applied to the canvas as it is now and only where the mark is still set, so a second tab's report, or one
+// after the owner resized the node, writes nothing.
+app.put("/api/projects/:projectId/canvases/:canvasId/fit", async (req, res) => {
+  const heights = req.body?.heights;
+  const entries = heights && typeof heights === "object" && !Array.isArray(heights) ? Object.entries(heights) : null;
+  if (
+    !entries?.length || entries.length > 500 ||
+    entries.some(([id, height]) => !/^[A-Za-z0-9_-]{1,128}$/.test(id) || !Number.isFinite(height) || height < 0 || height > 100_000)
+  ) fail(400, "높이 목록이 올바르지 않습니다.");
+  const { projectId, canvasId } = req.params;
+  const pending = await withProjectLock(projectId, async () => {
+    const { path } = await canvasMetadata(projectId, canvasId);
+    const { layout } = storedBoard(await boardDocument(path));
+    return entries.some(([id]) => layout[id]?.fit === true);
+  });
+  if (!pending) return res.sendStatus(204);
+  const saved = await writeBoard(projectId, canvasId, (board) => applyMeasuredHeights(board, heights), { source: "browser" });
+  res.set("ETag", saved.etag).sendStatus(204);
 });
 
 // Change events (FCV-025): `board` after every writeBoard, `images` after every candidate sidecar change.
