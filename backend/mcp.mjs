@@ -57,6 +57,7 @@ const errorTable = {
   invalid_set: [false, "list_image_candidates", "The node's stored candidate list is damaged and was not changed."],
   invalid_request: [false, "help", "The request was not valid for this tool."],
   invalid_change: [false, "read_canvas", null],
+  no_free_space: [false, "read_canvas", null],
   text_not_found: [false, "find_text", null],
   text_ambiguous: [false, "find_text", null],
   text_too_long: [false, "edit_canvas", null],
@@ -136,6 +137,7 @@ export function schemaError(schema, value, path = "") {
   if (schema.type && !types.includes(actual) && !(actual === "integer" && types.includes("number"))) {
     return `${path || "arguments"} must be ${types.join(" or ")}`;
   }
+  if (schema.enum && !schema.enum.includes(value)) return `${path} must be one of ${schema.enum.join(", ")}`;
   if (actual === "string") {
     if (schema.minLength !== undefined && value.length < schema.minLength) return `${path} must not be empty`;
     if (schema.maxLength !== undefined && value.length > schema.maxLength) return `${path} has more than ${schema.maxLength} characters`;
@@ -205,13 +207,21 @@ const position = {
   y: coordinate("Top edge in canvas pixels; y grows downward."),
 };
 const size = (min, description) => ({ type: "number", minimum: min, maximum: 10_000, description });
+const near = {
+  ...object({
+    of: elementRef("The node or container to stand beside"),
+    side: { type: "string", enum: ["right", "below", "left", "above"], description: "Which side of it: right and left align top edges, below and above left edges." },
+    gap: { type: "number", minimum: 0, maximum: 2_000, description: "Pixels kept from it and from everything else (default 80)." },
+  }, ["of", "side"]),
+  description: "Instead of x and y: place it beside another element, moving on that way past anything already there. Runs after every x and y of the call, in call order.",
+};
 const nodeGeometry = {
-  ...position,
+  ...position, near,
   width: size(24, "Card width in pixels (default 244)."),
   height: size(20, "Card height in pixels (default 165). It does not grow with the body: a longer body scrolls inside the card."),
 };
 const containerGeometry = {
-  ...position,
+  ...position, near,
   width: size(160, "Width in pixels of an empty container (default 268). One holding nodes sizes itself to them and refuses width."),
 };
 const nodeGeometryNote = " x, y and width are refused for a node that is in a container once the call's changes have run; height is its own.";
@@ -287,6 +297,7 @@ The owner arranges the canvas on purpose (the flow's direction, notes set aside)
 - \`read_canvas\` gives each node and container \`x\`, \`y\`, \`width\` and \`height\`, with \`bodies: []\` too. \`x\` and \`y\` are \`null\` for an element without a stored position: the app puts it right of everything when the canvas is opened, and stores that place only with the owner's next save in the app.
 - A node card is 244 × 165 by default. Its height is stored, never measured: a longer body scrolls inside the card, so give a long body more \`height\`. The owner's 높이 맞춤 button fits a card to its text in the app.
 - A container wraps its nodes: its frame is their bounding box with 12 px around and its header above (56 px, and 20 more per prop row up to 4), so it grows and shrinks as they move. Its nodes take \`x\`, \`y\`, \`width\` and \`height\` like free nodes. Moving a container moves its nodes; one holding nodes takes no \`width\`. A node put in a container without \`x\`, \`y\` goes below its lowest node.
+- To put an element beside another, give \`near: { of, side, gap }\` instead of \`x\`, \`y\`: \`side\` is \`right\`, \`below\`, \`left\` or \`above\` (right and left align top edges, below and above left edges) and \`gap\` defaults to 80. If anything already stands closer than \`gap\` to that place, even something added since you read, the element moves on the same way past it, so it never lands on another; free elements are checked against free nodes and containers, a node in a container against that container's nodes. \`near\` runs after every \`x\`, \`y\` of the call and in call order, so a chain works: n1 \`near\` an existing node, n2 \`near\` n1. Its \`of\` needs a position; \`frames\` in the answer says where each one landed.
 - \`add_nodes\`, \`update_nodes\`, \`add_containers\` and \`update_containers\` take \`x\`, \`y\`, \`width\` (and \`height\` for nodes). They apply after every other change of the call, so one call can add, release or group an element and place it. Leave \`x\`, \`y\` out to let the app place a new element. Keep about 80 px between elements.
 - The \`edit_canvas\` answer lists in \`frames\` (at most 100) the \`id\`, \`x\`, \`y\`, \`width\` and \`height\` of every node and container the call created, moved or resized, containers that grew around their nodes and nodes pushed down included, so you need no read to check where things landed.
 - The \`edit_canvas\` answer lists in \`overlaps\` (at most 50) each pair of free nodes or containers, or of nodes in one container, that overlap after the call but did not before; move one of them unless the owner wants them stacked.

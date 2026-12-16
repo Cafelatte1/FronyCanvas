@@ -163,6 +163,30 @@ function newOverlaps(before, after) {
   return found;
 }
 
+// near (FCV-058): the place beside `target` on `side`, at `gap`, top edges aligned beside it and left edges
+// above or below it; while something in the element's group is closer than `gap` there, the place moves on
+// that way past it. Free elements meet free nodes and containers, a contained node only its container's nodes,
+// as overlaps counts them.
+const nearReach = 1_000_000;
+function nearPlace(board, id, target, side, gap) {
+  const own = geometryView(board, id);
+  const group = (other) => containerOf(board, other)?.id ?? "";
+  const mine = group(id);
+  const obstacles = [...framesOf(board)].filter(([other]) => other !== id && group(other) === mine).map(([, frame]) => frame);
+  let x = side === "right" ? target.x + target.width + gap : side === "left" ? target.x - gap - own.width : target.x;
+  let y = side === "below" ? target.y + target.height + gap : side === "above" ? target.y - gap - own.height : target.y;
+  for (;;) {
+    const zone = { x: x - gap, y: y - gap, width: own.width + 2 * gap, height: own.height + 2 * gap };
+    const blocking = obstacles.filter((frame) => hit(zone, frame));
+    if (!blocking.length) return { x, y };
+    if (side === "right") x = Math.max(...blocking.map((frame) => frame.x + frame.width)) + gap;
+    if (side === "left") x = Math.min(...blocking.map((frame) => frame.x)) - gap - own.width;
+    if (side === "below") y = Math.max(...blocking.map((frame) => frame.y + frame.height)) + gap;
+    if (side === "above") y = Math.min(...blocking.map((frame) => frame.y)) - gap - own.height;
+    if (Math.abs(x) > nearReach || Math.abs(y) > nearReach) return null;
+  }
+}
+
 // Where each element the call created, moved or resized now is, so the AI needs no read to check (FCV-057):
 // containers that grew around their nodes and nodes pushed down by a taller one count as moved.
 const frameLimit = 100;
@@ -223,7 +247,10 @@ export function applyChanges(original, changes) {
     const size = defined({ width, height });
     if (keys === nodeGeometry && Object.keys(size).length) board = setFrame(board, id, size);
     else Object.assign(fields, size);
-    if (Object.keys(fields).length) geometry.push({ id, path, fields });
+    if (change.near !== undefined) {
+      if (fields.x !== undefined || fields.y !== undefined) fail(`${path}.near`, "give near or x and y, not both");
+      geometry.push({ id, path, fields, near: change.near });
+    } else if (Object.keys(fields).length) geometry.push({ id, path, fields });
   };
 
   each("add_nodes", (change, path) => {
@@ -309,9 +336,23 @@ export function applyChanges(original, changes) {
   if (changes.start !== undefined) board = setStart(board, changes.start === null ? null : node(changes.start, "start"));
   (changes.ends?.add ?? []).forEach((value, index) => { board = setEnd(board, node(value, `ends.add[${index}]`), true); });
   (changes.ends?.remove ?? []).forEach((value, index) => { board = setEnd(board, node(value, `ends.remove[${index}]`), false); });
-  // Containers first, so a node given x and y lands there even when its container moves in the same call.
-  const containersFirst = [...geometry.filter(({ id }) => isContainer(id)), ...geometry.filter(({ id }) => isNode(id))];
-  for (const { id, path, fields } of containersFirst) {
+  // Containers first, so a node given x and y lands there even when its container moves in the same call;
+  // then near, in call order, so an element can sit beside one placed earlier in the call (FCV-058).
+  const given = geometry.filter(({ near }) => !near);
+  const containersFirst = [...given.filter(({ id }) => isContainer(id)), ...given.filter(({ id }) => isNode(id))];
+  const beside = ({ id, path, fields, near }) => {
+    const target = endpoint(near.of, `${path}.near.of`);
+    if (target === id) fail(`${path}.near.of`, "an element cannot be placed beside itself");
+    if (containerOf(board, target)?.id === id) fail(`${path}.near.of`, `"${near.of}" is in this container, which moves with it`);
+    const frame = elementFrame(board, target);
+    if (!frame) fail(`${path}.near.of`, `"${near.of}" has no position yet: give it x and y, or list it earlier in this call with its own near`);
+    const at = nearPlace(board, id, frame, near.side, near.gap ?? 80);
+    if (!at) fail(`${path}.near`, `no free place found ${near.side} of "${near.of}"`, "no_free_space");
+    return { id, path, fields: { ...fields, ...at } };
+  };
+  const placing = [...containersFirst, ...geometry.filter(({ near }) => near)];
+  for (const entry of placing) {
+    const { id, path, fields } = entry.near ? beside(entry) : entry;
     const parent = isNode(id) && containerOf(board, id);
     if (parent) {
       // A node moves freely inside its container, which grows or shrinks around it (FCV-053).

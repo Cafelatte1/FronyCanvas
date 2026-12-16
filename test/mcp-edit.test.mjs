@@ -193,6 +193,51 @@ test("edit_canvas: frames gives where every created, moved or resized element la
   assert.deepEqual(applyChanges(seeded(), { update_nodes: [{ id: "a", title: "에이" }] }).frames, []);
 });
 
+test("edit_canvas: near places an element beside another, a chain in call order, aligned by side (FCV-058)", () => {
+  const right = { side: "right" };
+  const chain = applyChanges(seeded(), {
+    // b and the container move out of the way first: x and y apply before near.
+    update_nodes: [{ id: "b", x: 10, y: 900 }], update_containers: [{ id: "box", x: 10, y: 1300 }],
+    add_nodes: [
+      { ref: "n1", title: "하나", near: { of: "a", ...right } },
+      { ref: "n2", title: "둘", near: { of: "n1", ...right, gap: 40 } },
+      { ref: "n3", title: "셋", near: { of: "n2", side: "below" } },
+    ],
+  });
+  const at = (ref) => elementFrame(chain.board, chain.created[ref] ?? ref);
+  assert.deepEqual([at("n1").x, at("n1").y], [10 + 244 + 80, 20]);
+  assert.deepEqual([at("n2").x, at("n2").y], [at("n1").x + 244 + 40, 20]);
+  assert.deepEqual([at("n3").x, at("n3").y], [at("n2").x, 20 + 165 + 80]);
+  const left = applyChanges(seeded(), { add_nodes: [{ ref: "l", title: "왼", near: { of: "a", side: "left" } }, { ref: "u", title: "위", near: { of: "a", side: "above", gap: 0 } }] });
+  assert.deepEqual([elementFrame(left.board, left.created.l).x, elementFrame(left.board, left.created.l).y], [10 - 80 - 244, 20]);
+  assert.deepEqual([elementFrame(left.board, left.created.u).x, elementFrame(left.board, left.created.u).y], [10, 20 - 165]);
+  assert.deepEqual(chain.overlaps, []);
+});
+
+test("edit_canvas: near moves on past whatever stands in the way, an element added since the read too (FCV-058)", () => {
+  // b (x 300) and the container (x 600) stand where a node right of a would go, so it lands past both.
+  const { board: next, created, overlaps, frames } = applyChanges(seeded(), { add_nodes: [{ ref: "n", title: "새", near: { of: "a", side: "right" } }] });
+  const box = elementFrame(next, "box");
+  assert.deepEqual(frames.find((item) => item.id === created.n), { id: created.n, x: box.x + box.width + 80, y: 20, width: 244, height: 165 });
+  assert.deepEqual(overlaps, []);
+  // Inside a container a node meets only its siblings: beside c, the free node a is no obstacle.
+  const inside = applyChanges(seeded(), {
+    add_nodes: [{ ref: "d", title: "D", near: { of: "c", side: "right" } }], place_nodes: [{ node: "d", container: "box" }],
+  });
+  const c = elementFrame(inside.board, "c");
+  assert.deepEqual([elementFrame(inside.board, inside.created.d).x, elementFrame(inside.board, inside.created.d).y], [c.x + c.width + 80, c.y]);
+  assert.ok(elementFrame(inside.board, "box").width > box.width);
+  assert.deepEqual(inside.overlaps, []);
+});
+
+test("edit_canvas: near refuses x or y with it, a target without a position and the element itself (FCV-058)", () => {
+  changeError(() => applyChanges(seeded(), { add_nodes: [{ title: "n", x: 0, near: { of: "a", side: "right" } }] }), "add_nodes[0].near");
+  changeError(() => applyChanges(seeded(), { add_nodes: [{ ref: "p", title: "p" }, { title: "n", near: { of: "p", side: "right" } }] }), "add_nodes[1].near.of");
+  changeError(() => applyChanges(seeded(), { update_nodes: [{ id: "a", near: { of: "a", side: "below" } }] }), "update_nodes[0].near.of");
+  changeError(() => applyChanges(seeded(), { update_containers: [{ id: "box", near: { of: "c", side: "below" } }] }), "update_containers[0].near.of");
+  assert.throws(() => applyChanges(seeded(), { add_nodes: [{ title: "n", near: { of: "nothing", side: "right" } }] }), (error) => error.path === "add_nodes[0].near.of");
+});
+
 test("edit_canvas: each failing change is named by its path", () => {
   changeError(() => applyChanges(seeded(), { add_nodes: [{ ref: "x", title: "1" }, { ref: "x", title: "2" }] }), "add_nodes[1].ref");
   changeError(() => applyChanges(seeded(), { add_nodes: [{ ref: "a", title: "1" }] }), "add_nodes[0].ref");
@@ -382,6 +427,9 @@ test("arguments are checked against each tool's inputSchema and the first proble
   assert.equal(schemaError(edit, { ...base, changes: { update_containers: [{ id: "b", height: 300 }] } }), "changes.update_containers[0].height is not a known argument");
   assert.equal(schemaError(edit, { ...base, changes: { add_nodes: [{ title: "n", x: -12.5, y: 40, height: 400 }] } }), null);
   assert.equal(schemaError(edit, { ...base, changes: { move: [] } }), "changes.move is not a known argument");
+  assert.equal(schemaError(edit, { ...base, changes: { add_nodes: [{ title: "n", near: { of: "a", side: "right", gap: 40 } }] } }), null);
+  assert.match(schemaError(edit, { ...base, changes: { add_containers: [{ title: "g", near: { of: "a", side: "inside" } }] } }), /^changes\.add_containers\[0\]\.near\.side must be one of/);
+  assert.equal(schemaError(edit, { ...base, changes: { update_nodes: [{ id: "a", near: { side: "right" } }] } }), "changes.update_nodes[0].near.of is required");
   const view = toolList.find((tool) => tool.name === "view_image").inputSchema;
   assert.match(schemaError(view, { project_id: "p", file: "abc" }), /^file is not in the right form/);
 });
