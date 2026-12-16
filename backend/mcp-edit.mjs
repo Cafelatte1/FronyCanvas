@@ -206,8 +206,12 @@ export function applyChanges(original, changes) {
   // Positions and sizes apply once every other change has run, to the board as the call leaves it, so a node
   // released or added in the same call can be placed (FCV-039).
   const geometry = [];
+  // A node's width and height apply at once, so a container this call puts it in stacks it at its size (FCV-053).
   const place = (id, change, path, keys) => {
-    const fields = pick(change, keys);
+    const { width, height, ...fields } = pick(change, keys);
+    const size = defined({ width, height });
+    if (keys === nodeGeometry && Object.keys(size).length) board = setFrame(board, id, size);
+    else Object.assign(fields, size);
     if (Object.keys(fields).length) geometry.push({ id, path, fields });
   };
 

@@ -1437,6 +1437,24 @@ test("nodes move freely in a container that wraps them, join it where dropped an
   await expect.poll(shown).toEqual(before);
 });
 
+test("높이 맞춤 on a node in an old stacked container pushes the nodes below it down (FCV-053)", async ({ page, request }, info) => {
+  const lines = Array.from({ length: 24 }, (_, index) => `${index + 1}번째 줄`).join("\n");
+  const board = await canvasWith(request, "Container grow " + info.project.name, boardV2({
+    nodes: [node("a", "위", { body: lines }), node("b", "아래")],
+    containers: [container("box", "상자", ["a", "b"])],
+    layout: { box: { x: 60, y: 60 }, a: { height: 120 }, b: { height: 120 } },
+  }));
+  await open(page, board.project, board.canvas);
+  const box = (id) => page.locator(`[data-item-id="${id}"]`).boundingBox();
+  const [a, b] = [await box("a"), await box("b")];
+  await page.locator('[data-item-id="a"]').click();
+  await button(page.locator('[data-item-id="a"]'), "높이 맞춤").click();
+  await expect.poll(async () => (await box("a")).height).toBeGreaterThan(a.height + 100);
+  const [grownA, movedB] = [await box("a"), await box("b")];
+  expect(movedB.y - b.y).toBeCloseTo(grownA.height - a.height, 0);
+  expect(movedB.y).toBeGreaterThan(grownA.y + grownA.height);
+});
+
 test("deleting a container keeps its nodes, and undo restores both", async ({ page, request }, info) => {
   const board = await canvasWith(request, "Container delete " + info.project.name, boardV2({
     nodes: [node("a", "가"), node("b", "나")],

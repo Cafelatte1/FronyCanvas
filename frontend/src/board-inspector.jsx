@@ -215,7 +215,7 @@ export function BoardInspector({ id, kind, board, update, setStart, setEnd, remo
             <button type="button" className="quiet inspector-image-open" onClick={images.open}>{t("이미지 고르기")}</button>
           </Section>
         )}
-        <Section title={t("재생")}>
+        <Section title={t("시작과 끝")}>
           <label className="board-check">
             <input type="checkbox" checked={board.start === id} onChange={(event) => setStart(id, event.target.checked)} />
             <span>{t("시작 노드")}</span>
