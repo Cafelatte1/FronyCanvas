@@ -591,24 +591,24 @@ function handlers(store) {
     const { path: fromPath, board: source, etag } = await readBoard(project_id, from_canvas_id);
     const preview = copyElements(source, ids, validateBoard(emptyBoard()));
     if (move) checkRemovable(project_id, from_canvas_id, from_revision, source, etag, preview.removable);
+    // The image candidates are read before anything is written, so a damaged set refuses the call whole.
+    const sets = new Map();
+    for (const id of preview.removable) {
+      if (!isNodeId(id) || !source.nodes.some((node) => node.id === id)) continue;
+      const set = await readSet(fromPath, id);
+      if (set.retrieval.length) sets.set(id, set);
+    }
+    const { path: toPath } = await store.withProjectLock(project_id, () => store.canvasMetadata(project_id, to_canvas_id));
     const written = await writeOnLatest(project_id, to_canvas_id, to_revision, (board) => copyElements(source, ids, board, { offset, at }));
     const copied = written.result;
-    const { path: toPath } = await store.withProjectLock(project_id, () => store.canvasMetadata(project_id, to_canvas_id));
-    for (const node of source.nodes) {
-      const copy = copied.ids[node.id];
-      if (!copy || !isNodeId(node.id)) continue;
-      const set = await readSet(fromPath, node.id);
-      if (set.retrieval.length) await updateSet(toPath, copy, () => ({ ...set, node: copy }));
-    }
     let moved = null;
-    if (move) {
-      try {
-        moved = await writeOnLatest(project_id, from_canvas_id, from_revision, (board) => ({ board: removeElements(board, copied.removable) }));
-      } catch (error) {
-        await writeOnLatest(project_id, to_canvas_id, written.revision, (board) => ({ board: removeElements(board, Object.values(copied.ids)) }))
-          .catch((undo) => log("mcp", "move_undo_failed", errorFields(undo), "error"));
-        throw error;
-      }
+    try {
+      for (const [id, set] of sets) await updateSet(toPath, copied.ids[id], () => ({ ...set, node: copied.ids[id] }));
+      if (move) moved = await writeOnLatest(project_id, from_canvas_id, from_revision, (board) => ({ board: removeElements(board, copied.removable) }));
+    } catch (error) {
+      await writeOnLatest(project_id, to_canvas_id, written.revision, (board) => ({ board: removeElements(board, Object.values(copied.ids)) }))
+        .catch((undo) => log("mcp", "move_undo_failed", errorFields(undo), "error"));
+      throw error;
     }
     return text({
       ids: copied.ids, to_revision: written.revision, ...(moved && { from_revision: moved.revision }),

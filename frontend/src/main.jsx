@@ -530,7 +530,11 @@ function App() {
   function showDescription() {
     return run(async () => {
       await saveBeforeLeaving();
-        setActive(null);
+      // An AI may have written the description or renamed things meanwhile (FCV-067, FCV-061).
+      const fresh = await request(base);
+      setProject(fresh);
+      setDraft(fresh.description);
+      setActive(null);
     });
   }
 
