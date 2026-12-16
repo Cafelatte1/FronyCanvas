@@ -52,7 +52,7 @@ export const fitHeightLimit = 1000;
 // A first guess at the height that shows a node's whole text at `width`, for a height an AI asked to fit
 // until a tab measures it (FCV-059): wide letters for Hangul, a line per paragraph at least, Markdown marks
 // counted as text. It errs long rather than short.
-export function estimateHeight(node, width) {
+export function estimateHeight(node, width, thumb = false) {
   const inner = Math.max(40, width - 32);
   const lines = (text, size) => text.split("\n").reduce((total, line) => {
     const units = [...line].reduce((sum, letter) => sum + (letter.charCodeAt(0) > 0x2e7f ? 1 : 0.56), 0);
@@ -60,7 +60,7 @@ export function estimateHeight(node, width) {
   }, 0);
   const title = lines(node.title || " ", 26) * 34;
   const body = node.body ? 14 + lines(node.body, 16) * 25 : 0;
-  return Math.min(fitHeightLimit, Math.max(defaultNodeHeight, Math.ceil(36 + title + body + (node.image ? 160 : 0))));
+  return Math.min(fitHeightLimit, Math.max(defaultNodeHeight, Math.ceil(36 + title + body + (node.image && !thumb ? 160 : 0))));
 }
 
 // Heights a tab measured for nodes still marked to fit, each applied as the card's height, so a contained

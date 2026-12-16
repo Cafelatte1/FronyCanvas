@@ -249,28 +249,35 @@ function renderNode(item, board, index) {
     if (width >= 100) chipMarkup += `<rect x="${width - inset - chipsWidth - chipWidth}" y="22" width="${chipWidth}" height="20" rx="10" fill="${colors.card}" stroke="${end ? colors.end : colors.start}" stroke-width="1.5"/><text x="${width - inset - chipsWidth - chipWidth / 2}" y="36" text-anchor="middle" font-family="${escapeXml(bodyFont)}" font-size="12" fill="${end ? colors.endInk : colors.startInk}">${escapeXml(label)}</text>`;
     chipsWidth += chipWidth + 6;
   }
-  const titleWidth = Math.max(10, innerWidth - chipsWidth - 2);
-  const textPosition = alignment(item, "left", inset, width - inset);
+  const source = imageSource(board, item.fileId);
+  // As a thumbnail the image sits left of the title, at its own ratio like the large one (FCV-069).
+  const thumb = Boolean(source) && item.imageView === "thumb" && innerWidth > 80;
+  const thumbSpace = thumb ? 52 : 0;
+  const titleWidth = Math.max(10, innerWidth - chipsWidth - 2 - thumbSpace);
+  const textPosition = alignment(item, "left", inset + thumbSpace, width - inset);
   const title = lineText(String(item.title || t("노드")), titleWidth, titleSize, 2, handwritten ? sketchCjk : 1);
   const titleMarkup = textLines(title, textPosition.x, 20 + titleSize * 0.9, {
     size: titleSize, color: ink, lineHeight: 1.1, family: handwritten ? sketchFont : family, anchor: textPosition.anchor,
   });
-  const source = imageSource(board, item.fileId);
-  const metaTop = 28 + titleSize * 1.1 * title.length;
+  const thumbMarkup = thumb
+    ? `<image href="${escapeXml(source)}" x="${inset}" y="18" width="44" height="44" preserveAspectRatio="xMinYMin meet"/>`
+    : "";
+  const metaTop = Math.max(28 + titleSize * 1.1 * title.length, thumb ? 70 : 0);
   const chip = item.nodeType ? typeChip(item.nodeType, inset, metaTop - 4) : null;
   const props = item.props.slice(0, visibleProps);
   const propsTop = metaTop + (chip ? 22 : 0);
   const metaMarkup = (chip?.markup ?? "") + propRows(props, inset, propsTop - 4, innerWidth, 18);
   const headBottom = propsTop + props.length * 18 + (chip || props.length ? 6 : 0);
   // A dashed rule parts the title block from the image and body, as on the canvas.
-  const hasBody = Boolean(source || String(item.markdown ?? "").trim());
+  const large = Boolean(source) && !thumb;
+  const hasBody = Boolean(large || String(item.markdown ?? "").trim());
   const dividerMarkup = hasBody
     ? `<line x1="${inset}" x2="${width - inset}" y1="${headBottom}" y2="${headBottom}" stroke="${ink}" stroke-opacity=".35" stroke-width="1.5" stroke-dasharray="4 3"/>`
     : "";
   const imageTop = headBottom + (hasBody ? 9 : 0);
-  const imageHeight = source ? Math.max(0, Math.min(110, height * 0.45)) : 0;
+  const imageHeight = large ? Math.max(0, Math.min(110, height * 0.45)) : 0;
   const imageMarkup = imageHeight > 15
-    ? `<image href="${escapeXml(source)}" x="${inset}" y="${imageTop}" width="${innerWidth}" height="${imageHeight}" preserveAspectRatio="xMidYMid slice" clip-path="url(#image-${index})"/>`
+    ? `<image href="${escapeXml(source)}" x="${inset}" y="${imageTop}" width="${innerWidth}" height="${imageHeight}" preserveAspectRatio="xMidYMid meet" clip-path="url(#image-${index})"/>`
     : "";
   const bodyY = (imageHeight > 15 ? imageTop + imageHeight + 8 : imageTop) + bodySize;
   const lineHeight = bodySize * 1.55;
@@ -290,7 +297,7 @@ function renderNode(item, board, index) {
   const outline = sketchPaths("rect", width, height, {
     id: item.id, stroke: safeColor(item.stroke, colors.ink), strokeWidth, roughness: item.roughness, radius: sceneRadius,
   });
-  const body = `<defs><clipPath id="scene-${index}"><rect width="${width}" height="${height}" rx="${radius}"/></clipPath><clipPath id="image-${index}"><rect x="${inset}" y="${imageTop}" width="${innerWidth}" height="${imageHeight}" rx="8"/></clipPath></defs><rect x="3" y="4" width="${width}" height="${height}" rx="${radius}" fill="${colors.ink}"/><rect width="${width}" height="${height}" rx="${radius}" fill="${escapeXml(sceneFill)}"/><rect width="${width}" height="10" fill="${band}" clip-path="url(#scene-${index})"/>${outline}<g clip-path="url(#scene-${index})">${titleMarkup}${chipMarkup}${metaMarkup}${dividerMarkup}${imageMarkup}${preview}</g>`;
+  const body = `<defs><clipPath id="scene-${index}"><rect width="${width}" height="${height}" rx="${radius}"/></clipPath><clipPath id="image-${index}"><rect x="${inset}" y="${imageTop}" width="${innerWidth}" height="${imageHeight}" rx="8"/></clipPath></defs><rect x="3" y="4" width="${width}" height="${height}" rx="${radius}" fill="${colors.ink}"/><rect width="${width}" height="${height}" rx="${radius}" fill="${escapeXml(sceneFill)}"/><rect width="${width}" height="10" fill="${band}" clip-path="url(#scene-${index})"/>${outline}<g clip-path="url(#scene-${index})">${thumbMarkup}${titleMarkup}${chipMarkup}${metaMarkup}${dividerMarkup}${imageMarkup}${preview}</g>`;
   return `<g transform="translate(${x} ${y}) rotate(${angle} ${width / 2} ${height / 2})">${body}</g>`;
 }
 
