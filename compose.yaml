@@ -8,7 +8,7 @@ services:
         source: "${FRONYCANVAS_DATA_DIR:-${MYCANVAS_DATA_DIR:-./data}}"
         target: /data
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5001/api/projects').then(response => { if (!response.ok) process.exit(1); }).catch(() => process.exit(1))"]
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5001/api/projects', { headers: { 'X-FronyCanvas-Probe': '1' } }).then(response => { if (!response.ok) process.exit(1); }).catch(() => process.exit(1))"]
       interval: 5s
       timeout: 3s
       retries: 6
