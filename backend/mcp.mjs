@@ -22,6 +22,7 @@ import { AuthUnavailable, createVerifier } from "./mcp-auth.mjs";
 import { applyChanges, counts, findText, readView } from "./mcp-edit.mjs";
 import { fingerprint, recall, remember } from "./read-revisions.mjs";
 import { lockedElements } from "./element-locks.mjs";
+import { errorFields, log, newLogId, shortRevision, withLogContext } from "./log.mjs";
 
 export const instructions = "FronyCanvas is the owner's story-planning canvas: projects hold canvases of nodes " +
   "(title, Markdown body, image), containers that order nodes, and edges between them, each with a type and " +
@@ -73,7 +74,7 @@ export function toolError(error, tool) {
   code ??= statusCodes[error?.status];
   if (!code || !errorTable[code]) {
     if (code) return { code, message: "The server refused the request.", retryable: false, next_tool: "help" };
-    console.error(error);
+    log("mcp", "internal_error", errorFields(error), "error");
     return { code: "internal", message: "The server could not read or write its files. Try the same call again.", retryable: true, next_tool: tool ?? "help" };
   }
   const [retryable, next, message] = errorTable[code];
@@ -110,12 +111,14 @@ function refuseLocked(canvas, keys) {
   const hits = [...new Set(keys.map(unitElement).filter((id) => locked.has(id)))];
   if (!hits.length) return;
   const wait = Math.max(...hits.map((id) => locked.get(id)));
+  log("mcp", "refused_locked", { elements: hits, retry_after: wait }, "warn");
   failWith("node_locked", `The owner is editing ${hits.join(", ")} in the app right now, so nothing was saved. Call again in about ${wait} seconds (the lock lasts while they keep editing), or leave those elements out of this call; changes to other elements can go now.`, {
     locked: hits.map((id) => ({ id, locked_by: "owner", retry_after: locked.get(id) })), retry_after: wait,
   });
 }
 
 function conflictWith(conflicts) {
+  log("mcp", "refused_conflict", { conflicts: conflicts.map(({ id, parts }) => `${id ?? "start"}:${parts.join("+")}`) }, "warn");
   const list = conflicts.map(({ id, parts }) => `${id ?? "start"} (${parts.join(", ")})`).join("; ");
   failWith("edit_conflict", `Since your revision someone else (the owner in the app, or another AI) changed what this edit also changes: ${list}. Nothing was saved. Read those elements again (read_canvas with bodies: [their ids], or find_text), redo the change on what they hold now, then call again with the new revision.`, { conflicts });
 }
@@ -480,6 +483,9 @@ function handlers(store) {
       return result.board;
     }, { source: "mcp" });
     remember(canvas, toRevision(saved.etag), () => outcome.after);
+    if (outcome.since.length) {
+      log("mcp", "rebased", { project: projectId, canvas: canvasId, base: shortRevision(revision), since: outcome.since.length, anchored: outcome.result.anchored?.size ?? 0 });
+    }
     const changedSince = byElement(outcome.since);
     return { revision: toRevision(saved.etag), result: outcome.result, ...(changedSince.length && { changed_since_read: changedSince }) };
   }
@@ -670,19 +676,33 @@ export function buildServer(store, caller = "local") {
   const run = handlers(store);
   const byName = new Map(tools.map((tool) => [tool.name, tool]));
   server.setRequestHandler(ListToolsRequestSchema, () => ({ tools }));
-  server.setRequestHandler(CallToolRequestSchema, async (request) => {
+  // One `mcp` line per tool call (FCV-043): the tool, its outcome code, how long it took and, for an edit, how
+  // many changes of each kind it carried; the call's id and caller ride along on the lines it causes.
+  server.setRequestHandler(CallToolRequestSchema, (request) => withLogContext({ call: newLogId(), caller, tool: request.params.name }, async () => {
     const { name, arguments: args = {} } = request.params;
+    const started = performance.now();
     const tool = byName.get(name);
-    if (!tool) return errorResult({ code: "unknown_tool", message: `There is no tool "${name}". Call help for the list.` }, name);
-    const problem = schemaError(tool.inputSchema, args);
-    if (problem) return errorResult({ code: "invalid_arguments", message: `${problem}. See the tool's inputSchema.` }, name);
-    console.log(`FronyCanvas MCP: ${caller} called ${name}`);
-    try {
-      return await run[name](args);
-    } catch (error) {
-      return errorResult(error, name);
+    const problem = tool && schemaError(tool.inputSchema, args);
+    let result;
+    if (!tool) result = errorResult({ code: "unknown_tool", message: `There is no tool "${name}". Call help for the list.` }, name);
+    else if (problem) result = errorResult({ code: "invalid_arguments", message: `${problem}. See the tool's inputSchema.` }, name);
+    else {
+      try {
+        result = await run[name](args);
+      } catch (error) {
+        result = errorResult(error, name);
+      }
     }
-  });
+    const outcome = result.isError ? JSON.parse(result.content[0].text).code : "ok";
+    const changes = name === "edit_canvas" && typeof args.changes === "object" && args.changes !== null
+      ? Object.fromEntries(Object.entries(args.changes).map(([kind, value]) => [kind, Array.isArray(value) ? value.length : 1])) : undefined;
+    log("mcp", "call", {
+      project: typeof args.project_id === "string" ? args.project_id : undefined,
+      canvas: typeof args.canvas_id === "string" ? args.canvas_id : undefined,
+      outcome, ms: Math.round(performance.now() - started), changes,
+    }, result.isError && outcome === "internal" ? "error" : result.isError ? "warn" : "info");
+    return result;
+  }));
   return server;
 }
 
@@ -723,10 +743,11 @@ export function mcpApp({ auth, store, verifier = createVerifier(auth) }) {
       verdict = await verifier.verifyToken(token);
     } catch (error) {
       if (!(error instanceof AuthUnavailable)) return next(error);
-      console.error(`FronyCanvas MCP: ${error.message}; answering 503`);
+      log("auth", "unavailable", { error: error.message }, "error");
       return reject(res, 503, { code: "auth_unavailable", message: "The sign-in service cannot be reached. Try again shortly.", retryable: true }, { "Retry-After": "5" });
     }
     if (!verdict) {
+      log("auth", "unauthorized", { token: token ? "inactive" : "missing" }, "warn");
       return reject(res, 401, { code: "unauthorized", message: "Send 'Authorization: Bearer <token>'.", retryable: false }, {
         "WWW-Authenticate": `Bearer resource_metadata="${auth.metadataUrl}"`,
       });
@@ -757,7 +778,7 @@ export function mcpApp({ auth, store, verifier = createVerifier(auth) }) {
   app.use((error, _req, res, _next) => {
     if (error.type === "entity.too.large") return reject(res, 413, { jsonrpc: "2.0", error: { code: -32600, message: "Request too large." }, id: null });
     if (error.type === "entity.parse.failed") return reject(res, 400, { jsonrpc: "2.0", error: { code: -32700, message: "Parse error." }, id: null });
-    console.error(error);
+    log("mcp", "http_error", errorFields(error), "error");
     if (!res.headersSent) reject(res, 500, { jsonrpc: "2.0", error: { code: -32603, message: "Internal error." }, id: null });
   });
   return app;
@@ -769,7 +790,7 @@ export function startMcp({ port, host, auth, store }) {
   return new Promise((resolve, reject) => {
     const server = app.listen(port, host, (error) => {
       if (error) return reject(error);
-      console.log(`FronyCanvas MCP is listening on ${host}:${server.address().port}`);
+      log("server", "listening", { message: `FronyCanvas MCP is listening on ${host}:${server.address().port}`, host, port: server.address().port });
       resolve(server);
     });
   });

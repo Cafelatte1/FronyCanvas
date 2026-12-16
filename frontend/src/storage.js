@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { loadBoard } from "./board-model.js";
+import { canvasFields, report } from "./client-log.js";
 
 // `data` is sent as JSON, or as it is when it is a Blob (a zip backup), with the type in `headers`.
 export async function request(path, method = "GET", data, { details = false, headers } = {}) {
@@ -24,8 +25,8 @@ export async function request(path, method = "GET", data, { details = false, hea
 // `onStored(files)` hears which inline images a save stored, as { key: id } (FCV-023); `onSettled()`
 // runs after every flush that saved everything, so the live reload can look again (FCV-025).
 // `rebase(base, theirs)` merges what this tab changed since `base` onto `theirs`, the board stored elsewhere
-// meanwhile, swaps it in and answers { board, changed } (changed: it differs from theirs), or null when both
-// changed the same thing (FCV-041). A save refused as stale takes the stored board in that way and saves again;
+// meanwhile, swaps it in and answers { board, changed } (changed: it differs from theirs), or { board: null,
+// conflicts } with the unit keys both changed (FCV-041). A save refused as stale takes the stored board in that way and saves again;
 // only a real conflict stops saving and offers the 복구본.
 export function useCanvasSave(path, initialBoard, initialEtag, onStored, onSettled, rebase) {
   const pending = useRef(null);
@@ -71,6 +72,7 @@ export function useCanvasSave(path, initialBoard, initialEtag, onStored, onSettl
         pull.current = true;
         return;
       }
+      report("save_failed", { ...canvasFields(path), status: failure.status ?? 0, code: failure.code ?? "network" });
       if ([404, 409, 412, 428].includes(failure.status)) block(failure);
       else {
         setError(failure.message);
@@ -86,7 +88,11 @@ export function useCanvasSave(path, initialBoard, initialEtag, onStored, onSettl
       if (etag === revision.current) return;
       const theirs = loadBoard(data);
       const merged = rebase(lastSaved.current, theirs);
-      if (!merged) throw Object.assign(new Error("conflict"), { status: 412 });
+      if (!merged.board) {
+        report("merge_conflict", { ...canvasFields(path), units: merged.conflicts });
+        throw Object.assign(new Error("conflict"), { status: 412 });
+      }
+      report("merge", { ...canvasFields(path), local_changes: merged.changed, pending: Boolean(pending.current) });
       lastSaved.current = theirs;
       revision.current = etag;
       pending.current = merged.changed ? merged.board : null;

@@ -11,6 +11,7 @@ import { downloadProject, exampleProject } from "./project-files.js";
 import { ActionMenu } from "./action-menu.jsx";
 import { HistoryDialog } from "./history-dialog.jsx";
 import { useLiveBoard } from "./live-board.js";
+import { installClientLog } from "./client-log.js";
 import "./style.css";
 
 const themeOptions = [
@@ -745,4 +746,5 @@ function App() {
   );
 }
 
+installClientLog();
 createRoot(document.getElementById("root")).render(<App />);

@@ -3,6 +3,7 @@
 // Fail closed: no token or `active:false` is a 401; FronyAuth unreachable, slow or answering anything but
 // 200 is `AuthUnavailable` (a 503), never a pass and never a 401.
 import { createHash } from "node:crypto";
+import { log as writeLog } from "./log.mjs";
 
 export const authVariables = ["FRONY_AUTH_URL", "FRONY_SERVICE_KEY", "FRONY_AUTH_ISSUER", "FRONYCANVAS_MCP_RESOURCE"];
 const activeTtl = 60_000;
@@ -43,7 +44,13 @@ export function authConfig(env) {
 // `verifyToken(token)` resolves to { caller, type } for an active token or null for a missing or inactive
 // one, and rejects with AuthUnavailable when FronyAuth cannot give a verdict. Verdicts are cached by
 // sha256(token): active ones at most 60 s and never past `expires_at`, inactive ones 5 s.
-export function createVerifier({ authUrl, serviceKey, timeoutMs = 2000, now = Date.now, log = console }) {
+// `log` takes a message and optional fields; the default writes the server's JSON log (FCV-043).
+const authLog = {
+  log: (message, fields) => writeLog("auth", fields?.event ?? "note", { ...fields, event: undefined, message }),
+  error: (message, fields) => writeLog("auth", fields?.event ?? "error", { ...fields, event: undefined, message }, "error"),
+};
+
+export function createVerifier({ authUrl, serviceKey, timeoutMs = 2000, now = Date.now, log = authLog }) {
   const cache = new Map();
   // Expired verdicts are dropped whenever the cache grows past 1000, so random tokens cannot fill memory.
   const remember = (key, entry, at) => {
@@ -78,7 +85,7 @@ export function createVerifier({ authUrl, serviceKey, timeoutMs = 2000, now = Da
     cache.delete(key);
     const response = await introspect(token);
     if (response.status === 401) {
-      log.error("FronyCanvas MCP: FronyAuth refused the service key (introspect answered 401). Check FRONY_SERVICE_KEY.");
+      log.error("FronyCanvas MCP: FronyAuth refused the service key (introspect answered 401). Check FRONY_SERVICE_KEY.", { event: "service_key_refused" });
       throw new AuthUnavailable("FronyAuth refused the service key");
     }
     if (response.status !== 200) throw new AuthUnavailable(`FronyAuth answered ${response.status}`);
@@ -96,7 +103,7 @@ export function createVerifier({ authUrl, serviceKey, timeoutMs = 2000, now = Da
     const expires = result.expires_at ? Date.parse(result.expires_at) : NaN;
     const until = Math.min(at + activeTtl, Number.isFinite(expires) ? expires : Infinity);
     if (until > at) remember(key, { verdict, until }, at);
-    log.log(`FronyCanvas MCP: token accepted for ${verdict.caller}`);
+    log.log(`FronyCanvas MCP: token accepted for ${verdict.caller}`, { event: "token_accepted", caller: verdict.caller });
     return verdict;
   }
 

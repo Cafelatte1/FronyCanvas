@@ -19,6 +19,8 @@ let child;
 let dataDir;
 let api;
 let mcp;
+// Everything the server wrote to stdout: its JSON log (FCV-043).
+let output = "";
 
 before(async () => {
   mock = await startMockIntrospect();
@@ -34,8 +36,7 @@ before(async () => {
     stdio: ["ignore", "pipe", "pipe"],
   });
   child.stderr.on("data", (chunk) => process.stderr.write(chunk));
-  // Keep reading stdout after start-up: the MCP listener logs callers, and a closed pipe would end the server.
-  let output = "";
+  // Keep reading stdout after start-up: the server logs every request and call there.
   await new Promise((resolve, reject) => {
     child.once("exit", () => reject(new Error("the test server exited")));
     child.stdout.on("data", (chunk) => {
@@ -393,6 +394,33 @@ test("titles, types and prop keys take 50 characters and a body 3000; an older l
     assert.equal(shorter.code, undefined, JSON.stringify(shorter));
     const fits = await refused({ add_nodes: [{ title: "제".repeat(50), body: "본".repeat(3000) }] });
     assert.equal(fits.code, undefined, JSON.stringify(fits));
+  } finally {
+    await client.close();
+  }
+});
+
+test("a tool call and the write it causes are one JSON log line each, tied by the call id, with no content (FCV-043)", async () => {
+  const { project, canvas } = await seededCanvas();
+  const client = await connect();
+  try {
+    const { revision } = (await call(client, "read_canvas", { project_id: project.id, canvas_id: canvas.id, bodies: [] })).value;
+    const from = output.length;
+    const secret = `비밀 본문 ${Date.now()}`;
+    await call(client, "edit_canvas", { project_id: project.id, canvas_id: canvas.id, revision, changes: { add_nodes: [{ title: "로그 제목", body: secret }] } });
+    await call(client, "edit_canvas", { project_id: project.id, canvas_id: canvas.id, revision: "0".repeat(64), changes: { remove: ["intro"] } });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const lines = output.slice(from).split("\n").flatMap((line) => {
+      try { return [JSON.parse(line)]; } catch { return []; }
+    });
+    const calls = lines.filter((line) => line.module === "mcp" && line.event === "call" && line.tool === "edit_canvas");
+    assert.deepEqual(calls.map(({ outcome, project: p, canvas: c, changes }) => [outcome, p, c, changes]), [
+      ["ok", project.id, canvas.id, { add_nodes: 1 }], ["stale_revision", project.id, canvas.id, { remove: 1 }],
+    ]);
+    assert.ok(calls.every((line) => line.caller && /^[0-9a-f]{8}$/.test(line.call) && Number.isInteger(line.ms) && line.at && line.level));
+    const write = lines.find((line) => line.module === "board" && line.event === "write");
+    assert.deepEqual([write.call, write.tool, write.source, write.nodes, write.to.length], [calls[0].call, "edit_canvas", "mcp", 2, 12]);
+    assert.equal(lines.find((line) => line.module === "board" && line.event === "write_refused").code, "stale_revision");
+    assert.ok(!output.includes(secret) && !output.includes("로그 제목"));
   } finally {
     await client.close();
   }
