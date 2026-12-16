@@ -2174,6 +2174,39 @@ test("a double-click starts editing where it landed: on the body line clicked, o
   expect(start).toBeLessThan(4);
 });
 
+test("a node selected alone shows its toolbar, whose buttons work without editing and name themselves at once (FCV-054)", async ({ page, request }, info) => {
+  const name = `Toolbar ${info.project.name}`;
+  const lines = Array.from({ length: 30 }, (_, index) => `${index + 1}번째 줄`).join("\n");
+  const { stored } = await canvasWith(request, name, boardV2({
+    nodes: [node("a", "긴 장면", { body: lines }), node("b", "다른 장면")],
+    layout: { a: { x: 80, y: 140, height: 200 }, b: { x: 440, y: 140 } },
+  }));
+  await open(page, name, "Board");
+  const card = page.locator('[data-item-id="a"]');
+  const fit = card.getByRole("button", { name: "높이 맞춤" });
+  await expect(fit).toHaveCount(0);
+  await card.click();
+  await expect(fit).toBeVisible();
+  await expect(card.getByRole("button", { name: "이미지 고르기" })).toBeVisible();
+  await expect(card.getByRole("textbox")).toHaveCount(0);
+
+  // The name shows as a tooltip in the interface font, not as the browser's late title.
+  await expect(fit).not.toHaveAttribute("title", /./);
+  await fit.hover();
+  await expect.poll(() => fit.evaluate((element) => {
+    const tip = getComputedStyle(element, "::after");
+    return [tip.content, tip.opacity, /Gowun Dodum/.test(tip.fontFamily)];
+  }), { timeout: 1000 }).toEqual(['"높이 맞춤"', "1", true]);
+
+  await fit.click();
+  await expect.poll(async () => (await stored()).layout.a.height).toBeGreaterThan(200);
+  await expect(card.getByRole("textbox")).toHaveCount(0);
+
+  // With a second element selected there is no single node to act on.
+  await page.locator('[data-item-id="b"]').click({ modifiers: ["Shift"] });
+  await expect(fit).toHaveCount(0);
+});
+
 test("focus in 선택 정보 locks its element only while it stays there (FCV-042)", async ({ page, request }, info) => {
   const name = `Panel lock ${info.project.name}`;
   const { project, canvas } = await liveCanvas(request, name, [node("a", "한 장면"), node("b", "다음 장면")]);
