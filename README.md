@@ -33,7 +33,7 @@ Open [http://127.0.0.1:5000](http://127.0.0.1:5000). Pass `stop`, `status` or `l
 
 ## Working with an AI (MCP)
 
-With the MCP listener on, Claude (claude.ai on the web and phone, Claude Desktop or Claude Code) can list your projects, read a canvas, search its text, make many changes in one edit, curate a node's images and restore an earlier version. It cannot upload images, change a project's description or delete projects and canvases.
+With the MCP listener on, Claude (claude.ai on the web and phone, Claude Desktop or Claude Code) can list, create and rename your projects and canvases, read a canvas, search its text, make many changes in one edit, copy or move nodes to another canvas, write a project's description, curate a node's images and restore an earlier version. It cannot upload images or delete projects and canvases.
 
 - **Edits merge.** You and the AI can work on the same canvas at once. Changes combine element by element and field by field; only when both of you changed the same field of the same element does the second edit stop, and nothing is lost.
 - **What you are editing is yours.** The node you are typing in, or the element whose details you are changing, is locked against AI edits until your last change is saved. The AI is told to try again a few seconds later.
