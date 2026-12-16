@@ -2,7 +2,9 @@
 
 A story-planning canvas that you and an AI edit together. Write each scene as a node with a title, a Markdown body and an image, gather nodes in containers, connect them into branches, and let Claude read and change the same canvas while you work on it.
 
-<!-- demo: docs/demo.gif -->
+![Connecting scenes, grouping two of them in a container, then Claude adding the next three scenes over MCP while the canvas is open](docs/demo.gif)
+
+<sub>Two branches drawn by hand, grouped into a container, then Claude adds the next three scenes over MCP and they appear in the open tab.</sub>
 
 FronyCanvas is local-first and made for one person: it runs on your own computer or home server, with no accounts and no hosted service.
 
