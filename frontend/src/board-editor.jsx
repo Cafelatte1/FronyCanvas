@@ -358,7 +358,17 @@ function BoardWorkspace({
   const panel = useRef(null);
   useEffect(() => { setPanelFocus(Boolean(panel.current?.contains(document.activeElement))); }, [selection]);
   const panelTarget = selection.items.length + selection.links.length === 1 ? [...selection.items, ...selection.links] : [];
-  useEditLocks(path, editingId ? [editingId] : panelFocus ? panelTarget : []);
+  const editTarget = editingId ? [editingId] : panelFocus ? panelTarget : [];
+  // What was just edited stays locked until its last change is saved, or an AI write landing in that moment
+  // would meet the owner's pending save as a conflict (FCV-045); leaving editing saves at once.
+  const lastTarget = useRef([]);
+  if (editTarget.length) lastTarget.current = editTarget;
+  const unsaved = save.status !== "저장됨";
+  useEditLocks(path, editTarget.length ? editTarget : unsaved ? lastTarget.current : [], unsaved);
+  const editing = editTarget.length > 0;
+  useEffect(() => {
+    if (!editing) save.flush().catch(() => {});
+  }, [editing, save.flush]);
   useEffect(() => {
     if (!notice) return undefined;
     const timer = setTimeout(() => setNotice(""), 4000);

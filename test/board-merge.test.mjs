@@ -88,3 +88,54 @@ test("a reordered choice survives a merge and counts as a change; both sides reo
   assert.deepEqual(mergeOnto(three, moveEdge(three, "e2", -1))(fourFirst).conflicts, ["choices:a"]);
   assert.equal(mergeOnto(three, fourFirst)(fourFirst).conflicts.length, 0);
 });
+
+// Stress (FCV-045): random edits on both sides of a random board. Whatever the mix, a merge never throws, keeps
+// every unit only one side changed, and refuses only when both changed the same unit differently.
+test("random concurrent edits merge without loss, and conflict only where both sides changed the same unit", () => {
+  let seed = 41;
+  const random = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+  const pick = (list) => list[Math.floor(random() * list.length)];
+  const randomEdit = (board, side, step) => {
+    const ids = board.nodes.map((item) => item.id);
+    const roll = random();
+    if (roll < 0.25) return updateContent(board, pick(ids), { title: `${side}${step}` });
+    if (roll < 0.45) return updateContent(board, pick(ids), { body: `${side} body ${step}` });
+    if (roll < 0.6) return setGeometry(board, pick(ids), { x: step * 10, y: step * 7 });
+    if (roll < 0.75) return addNode(board, node(`${side}-${step}`));
+    if (roll < 0.85) {
+      const [from, to] = [pick(ids), pick(ids)];
+      return from === to || board.edges.some((edge) => edge.from === from && edge.to === to) ? board
+        : addEdge(board, { id: `${side}-e${step}`, from, to, title: "", props: [] });
+    }
+    if (roll < 0.95 && ids.length > 3) return removeElements(board, [pick(ids)]);
+    return placeInContainer(board, pick(ids), "box", 0);
+  };
+  const tally = { merged: 0, conflict: 0, invalid: 0 };
+  for (let round = 0; round < 300; round += 1) {
+    let mine = base;
+    let theirs = base;
+    for (let step = 0; step < 1 + Math.floor(random() * 4); step += 1) {
+      mine = randomEdit(mine, "m", `${round}-${step}`);
+      theirs = randomEdit(theirs, "t", `${round}-${step}`);
+    }
+    const [was, ours, others] = [base, mine, theirs].map(boardUnits);
+    const result = mergeOnto(base, theirs)(mine);
+    const clash = changedUnits(was, ours).filter((key) => ours.get(key) !== others.get(key) && others.get(key) !== was.get(key));
+    if (clash.length) {
+      assert.equal(result.board, null, `round ${round}: both changed ${clash}`);
+      tally.conflict += 1;
+      continue;
+    }
+    if (!result.board) {
+      assert.deepEqual(result.conflicts, [""], `round ${round}: refused without a shared unit`);
+      tally.invalid += 1;
+      continue;
+    }
+    const merged = boardUnits(result.board);
+    for (const key of changedUnits(was, ours)) if (!key.startsWith("parent:")) assert.equal(merged.get(key), ours.get(key), `round ${round}: lost my ${key}`);
+    for (const key of changedUnits(was, others)) if (!key.startsWith("parent:")) assert.equal(merged.get(key), others.get(key), `round ${round}: lost their ${key}`);
+    tally.merged += 1;
+  }
+  // The mix exercised every outcome, not only one.
+  assert.ok(tally.merged > 50 && tally.conflict > 20 && tally.invalid > 0, JSON.stringify(tally));
+});

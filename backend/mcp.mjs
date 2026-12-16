@@ -110,7 +110,8 @@ function refuseLocked(canvas, keys) {
   const locked = lockedElements(canvas);
   const hits = [...new Set(keys.map(unitElement).filter((id) => locked.has(id)))];
   if (!hits.length) return;
-  const wait = Math.max(...hits.map((id) => locked.get(id)));
+  // The lock lasts as long as the owner edits, often a moment: a short wait is the better hint (FCV-045).
+  const wait = Math.min(5, Math.max(...hits.map((id) => locked.get(id))));
   log("mcp", "refused_locked", { elements: hits, retry_after: wait }, "warn");
   failWith("node_locked", `The owner is editing ${hits.join(", ")} in the app right now, so nothing was saved. Call again in about ${wait} seconds (the lock lasts while they keep editing), or leave those elements out of this call; changes to other elements can go now.`, {
     locked: hits.map((id) => ({ id, locked_by: "owner", retry_after: locked.get(id) })), retry_after: wait,
