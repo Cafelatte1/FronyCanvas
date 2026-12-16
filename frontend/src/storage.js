@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { loadBoard } from "./board-model.js";
 
 // `data` is sent as JSON, or as it is when it is a Blob (a zip backup), with the type in `headers`.
 export async function request(path, method = "GET", data, { details = false, headers } = {}) {
@@ -22,62 +23,100 @@ export async function request(path, method = "GET", data, { details = false, hea
 
 // `onStored(files)` hears which inline images a save stored, as { key: id } (FCV-023); `onSettled()`
 // runs after every flush that saved everything, so the live reload can look again (FCV-025).
-export function useCanvasSave(path, initialBoard, initialEtag, onStored, onSettled) {
+// `rebase(base, theirs)` merges what this tab changed since `base` onto `theirs`, the board stored elsewhere
+// meanwhile, swaps it in and answers { board, changed } (changed: it differs from theirs), or null when both
+// changed the same thing (FCV-041). A save refused as stale takes the stored board in that way and saves again;
+// only a real conflict stops saving and offers the 복구본.
+export function useCanvasSave(path, initialBoard, initialEtag, onStored, onSettled, rebase) {
   const pending = useRef(null);
   const inFlight = useRef(null);
   const timer = useRef(null);
   const lastSaved = useRef(initialBoard);
   const revision = useRef(initialEtag);
   const blocked = useRef(null);
+  // Set when the stored board is to be taken in before the next save.
+  const pull = useRef(false);
   const [status, setStatus] = useState("저장됨");
   const [error, setError] = useState("");
   const [conflict, setConflict] = useState(false);
 
+  const block = useCallback((failure) => {
+    blocked.current = failure;
+    setConflict(true);
+    setError(failure.status === 412
+      ? "다른 곳(다른 탭이나 AI)에서 같은 부분을 먼저 저장했어요. 내 편집 내용을 복구본으로 저장할 수 있어요."
+      : "원본에 저장할 수 없어요. 내 편집 내용을 복구본으로 보관하세요.");
+    setStatus("저장 충돌");
+  }, []);
+
+  const save = useCallback(async (attempt) => {
+    const change = pending.current;
+    pending.current = null;
+    try {
+      if (change !== lastSaved.current) {
+        const saved = await request(path, "PUT", change, {
+          details: true,
+          headers: { "X-FronyCanvas-Source": "browser", ...(revision.current && { "If-Match": revision.current }) },
+        });
+        revision.current = saved.etag;
+        lastSaved.current = change;
+        if (saved.data?.files) onStored?.(saved.data.files);
+      }
+      setError("");
+    } catch (failure) {
+      pending.current ??= change;
+      // Stored elsewhere meanwhile: take that in and save again, a few times at most.
+      if (failure.status === 412 && rebase && attempt.count < 3) {
+        attempt.count += 1;
+        pull.current = true;
+        return;
+      }
+      if ([404, 409, 412, 428].includes(failure.status)) block(failure);
+      else {
+        setError(failure.message);
+        setStatus("저장 실패");
+      }
+      throw failure;
+    }
+  }, [path, onStored, rebase, block]);
+
+  const absorb = useCallback(async () => {
+    try {
+      const { data, etag } = await request(path, "GET", undefined, { details: true });
+      if (etag === revision.current) return;
+      const theirs = loadBoard(data);
+      const merged = rebase(lastSaved.current, theirs);
+      if (!merged) throw Object.assign(new Error("conflict"), { status: 412 });
+      lastSaved.current = theirs;
+      revision.current = etag;
+      pending.current = merged.changed ? merged.board : null;
+    } catch (failure) {
+      if ([404, 409, 412].includes(failure.status)) block(failure);
+      else {
+        setError(failure.message);
+        setStatus("저장 실패");
+      }
+      throw failure;
+    }
+  }, [path, rebase, block]);
+
   const flush = useCallback(async () => {
     clearTimeout(timer.current);
     if (blocked.current) throw blocked.current;
-    while (pending.current || inFlight.current) {
+    const attempt = { count: 0 };
+    while (pending.current || inFlight.current || pull.current) {
       if (inFlight.current) {
         await inFlight.current;
         continue;
       }
-      const change = pending.current;
-      pending.current = null;
-      inFlight.current = Promise.resolve().then(async () => {
-        try {
-          if (change !== lastSaved.current) {
-            const saved = await request(path, "PUT", change, {
-              details: true,
-              headers: { "X-FronyCanvas-Source": "browser", ...(revision.current && { "If-Match": revision.current }) },
-            });
-            revision.current = saved.etag;
-            lastSaved.current = change;
-            if (saved.data?.files) onStored?.(saved.data.files);
-          }
-          setError("");
-        } catch (failure) {
-          pending.current ??= change;
-          if ([404, 409, 412, 428].includes(failure.status)) {
-            blocked.current = failure;
-            setConflict(true);
-            setError(failure.status === 412
-              ? "다른 곳(다른 탭이나 AI)에서 먼저 저장했어요. 내 편집 내용을 복구본으로 저장할 수 있어요."
-              : "원본에 저장할 수 없어요. 내 편집 내용을 복구본으로 보관하세요.");
-            setStatus("저장 충돌");
-          } else {
-            setError(failure.message);
-            setStatus("저장 실패");
-          }
-          throw failure;
-        } finally {
-          inFlight.current = null;
-        }
-      });
+      const step = pull.current ? absorb : () => save(attempt);
+      pull.current = false;
+      inFlight.current = Promise.resolve().then(step).finally(() => { inFlight.current = null; });
       await inFlight.current;
     }
     setStatus("저장됨");
     onSettled?.();
-  }, [path, onStored, onSettled]);
+  }, [save, absorb, onSettled]);
 
   useEffect(() => {
     function warn(event) {
@@ -101,9 +140,16 @@ export function useCanvasSave(path, initialBoard, initialEtag, onStored, onSettl
     timer.current = setTimeout(() => flush().catch(() => {}), 500);
   }, [flush]);
 
+  // Takes in what was stored elsewhere while this tab cannot reload, keeping its own changes (FCV-041).
+  const takeRemote = useCallback(() => {
+    if (blocked.current || !rebase) return;
+    pull.current = true;
+    flush().catch(() => {});
+  }, [flush, rebase]);
+
   // Nothing waits to be saved, is being saved or is held back by a conflict.
-  const isIdle = useCallback(() => !pending.current && !inFlight.current && !blocked.current, []);
+  const isIdle = useCallback(() => !pending.current && !inFlight.current && !pull.current && !blocked.current, []);
   const currentRevision = useCallback(() => revision.current, []);
 
-  return { onChange, flush, status, error, conflict, isIdle, currentRevision };
+  return { onChange, flush, takeRemote, status, error, conflict, isIdle, currentRevision };
 }

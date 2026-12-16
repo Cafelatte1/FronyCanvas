@@ -98,7 +98,7 @@ async function dropImage(page, x, y, data = pixel) {
   }, { x, y, data });
 }
 
-test("a stale tab keeps its own edits without replacing the original", async ({ page, context, request }, testInfo) => {
+test("a tab mid-edit takes in another tab's save, and only the same field changed on both sides goes to a 복구본", async ({ page, context, request }, testInfo) => {
   const name = `Concurrent save ${testInfo.project.name}`;
   const created = await request.post("/api/projects", { data: { name } });
   const project = await created.json();
@@ -111,21 +111,37 @@ test("a stale tab keeps its own edits without replacing the original", async ({ 
   await open(page, name, canvas.name);
   await open(other, name, canvas.name);
 
-  // The second tab is mid-edit, so the first tab's save does not reload it (FCV-025): it stays stale.
+  const getTitles = async (path) => (await (await request.get(path)).json()).nodes.map(i => i.title);
+  // The second tab is mid-edit, so the first tab's save does not reload it (FCV-025): it is merged in, and the
+  // second tab's own edit saves on top (FCV-041).
   await other.locator('[data-item-id="seed"]').dblclick();
   const title = other.getByRole("textbox", { name: "노드 제목" });
   await expect(title).toBeFocused();
   await addNode(page, "first tab", 100);
-  await expect.poll(async () => (await (await request.get(canvasPath)).json()).nodes.some(i => i.title === "first tab")).toBe(true);
+  await expect.poll(async () => getTitles(canvasPath)).toEqual(["seed", "first tab"]);
+  await expect(other.locator(".scene-title", { hasText: "first tab" })).toBeVisible();
+  await expect(title).toBeFocused();
   await title.fill("second tab");
-  await expect(other.getByText(/다른 곳\(다른 탭이나 AI\)에서 먼저 저장/)).toBeVisible();
+  await expect.poll(async () => getTitles(canvasPath)).toEqual(["second tab", "first tab"]);
+  await savedPill(other);
+
+  // While the second tab cannot reach the server, the first renames the same node: that title conflicts.
+  await other.route("**/canvases/*", (route) => route.request().method() === "PUT" ? route.abort() : route.continue());
+  await title.fill("second again");
+  await expect(button(other, "다시 저장")).toBeVisible();
+  await page.locator('[data-item-id="seed"]').dblclick();
+  await page.getByRole("textbox", { name: "노드 제목" }).fill("first again");
+  await page.keyboard.press("Escape");
+  await expect.poll(async () => getTitles(canvasPath)).toEqual(["first again", "first tab"]);
+  await other.unroute("**/canvases/*");
+  await button(other, "다시 저장").click();
+  await expect(other.getByText(/다른 곳\(다른 탭이나 AI\)에서 같은 부분을 먼저 저장/)).toBeVisible();
   await button(other, "복구본으로 저장").click();
   await expect(other.getByRole("heading", { name: "Shared canvas (복구본)" })).toBeVisible();
   const copy = (await (await request.get(base)).json()).canvases.find(c => c.name.includes("복구본"));
   expect(copy.id).not.toBe(canvas.id);
-  const getTitles = async (path) => (await (await request.get(path)).json()).nodes.map(i => i.title);
-  expect(await getTitles(canvasPath)).toEqual(["seed", "first tab"]);
-  expect(await getTitles(base + "/canvases/" + copy.id)).toEqual(["second tab"]);
+  expect(await getTitles(canvasPath)).toEqual(["first again", "first tab"]);
+  expect(await getTitles(base + "/canvases/" + copy.id)).toEqual(["second again", "first tab"]);
 });
 
 test("onboarding, branching preview, whole-project recovery and trash", async ({ page }, info) => {
@@ -1962,7 +1978,7 @@ test("an outside write shows up in an idle tab without a page reload, keeping it
   await expect(page.locator('[data-item-id]')).toHaveCount(3);
 });
 
-test("an outside write while typing leaves the typed text, and the next save meets the conflict flow", async ({ page, request }, info) => {
+test("an outside write while typing shows at once, keeps the typed text, and later saves and undo keep it (FCV-041)", async ({ page, request }, info) => {
   const name = `Outside typing ${info.project.name}`;
   const { path, write } = await liveCanvas(request, name, [node("a", "한 장면")]);
   await open(page, name, "Board");
@@ -1973,14 +1989,23 @@ test("an outside write while typing leaves the typed text, and the next save mee
   await savedPill(page);
   await expect.poll(async () => (await (await request.get(path)).json()).nodes[0].body).toBe("타이핑 중");
 
-  await write((board) => ({ ...board, nodes: [...board.nodes, node("ai", "AI가 쓴 노드")] }));
-  await page.waitForTimeout(800);
-  await expect(page.locator('[data-item-id="ai"]')).toHaveCount(0);
+  await write((board) => ({ ...board, nodes: [...board.nodes, node("ai", "AI가 쓴 노드")], layout: { ...board.layout, ai: { x: 60, y: 420 } } }));
+  await expect(page.locator('[data-item-id="ai"]')).toContainText("AI가 쓴 노드");
+  await expect(body).toBeFocused();
   await expect(body).toHaveValue("타이핑 중");
   await body.pressSequentially(" 계속");
-  await expect(page.getByText("다른 곳(다른 탭이나 AI)에서 먼저 저장했어요. 내 편집 내용을 복구본으로 저장할 수 있어요.")).toBeVisible();
   await expect(body).toHaveValue("타이핑 중 계속");
-  await expect(button(page, "복구본으로 저장")).toBeVisible();
+  await savedPill(page);
+  const bodies = async () => (await (await request.get(path)).json()).nodes.map((item) => [item.id, item.body]);
+  await expect.poll(bodies).toEqual([["a", "타이핑 중 계속"], ["ai", ""]]);
+
+  // The undo steps took the outside node in too: undoing the typing leaves it on the canvas and stored.
+  await page.keyboard.press("Escape");
+  await tool(page, "실행 취소").click();
+  await expect(page.locator('[data-item-id="a"]')).not.toContainText("타이핑 중 계속");
+  await expect(page.locator('[data-item-id="ai"]')).toContainText("AI가 쓴 노드");
+  await savedPill(page);
+  await expect.poll(async () => (await bodies()).map(([id]) => id)).toEqual(["a", "ai"]);
 });
 
 // An edit over MCP (FCV-021) on 5512, as claude.ai would make it, with a bearer the mock introspection accepts.

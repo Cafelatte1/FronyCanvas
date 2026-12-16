@@ -17,6 +17,9 @@ export class ChangeError extends Error {
 }
 
 const fail = (path, message, code) => { throw new ChangeError(path, message, code); };
+// An id the canvas does not hold: `missing` lets the caller tell an AI's mistake from an element someone
+// removed since the AI read the canvas (FCV-041).
+const absent = (path, message, id) => { throw Object.assign(new ChangeError(path, message), { missing: id }); };
 
 // Body edits (FCV-037): each old_text must occur exactly once, overlaps counted, in the body as the earlier
 // edits left it, so a wrong or too short old_text is refused instead of changing the wrong place. The answer
@@ -165,6 +168,9 @@ export function applyChanges(original, changes) {
   const refs = new Map();
   const created = {};
   const edited = [];
+  // Nodes whose body changed only through `edits`: those find their place by content, so they still apply
+  // when someone else changed the same body since the AI read it (FCV-041).
+  const anchored = new Set();
 
   const define = (ref, id, path) => {
     if (ref === undefined) return;
@@ -180,17 +186,18 @@ export function applyChanges(original, changes) {
   const isContainer = (id) => has(board.containers, id);
   const node = (value, path) => {
     const id = resolve(value);
-    if (!isNode(id)) fail(path, isContainer(id) ? `"${value}" is a container, not a node` : `no node "${value}" on this canvas`);
+    if (isContainer(id)) fail(path, `"${value}" is a container, not a node`);
+    if (!isNode(id)) absent(path, `no node "${value}" on this canvas`, id);
     return id;
   };
   const container = (value, path) => {
     const id = resolve(value);
-    if (!isContainer(id)) fail(path, `no container "${value}" on this canvas`);
+    if (!isContainer(id)) absent(path, `no container "${value}" on this canvas`, id);
     return id;
   };
   const endpoint = (value, path) => {
     const id = resolve(value);
-    if (!isNode(id) && !isContainer(id)) fail(path, `no node or container "${value}" on this canvas`);
+    if (!isNode(id) && !isContainer(id)) absent(path, `no node or container "${value}" on this canvas`, id);
     return id;
   };
   const each = (name, action) => (changes[name] ?? []).forEach((change, index) => action(change, `${name}[${index}]`));
@@ -214,6 +221,7 @@ export function applyChanges(original, changes) {
     if (change.edits !== undefined) {
       if (change.body !== undefined) fail(`${path}.edits`, "give body or edits, not both");
       fields.body = editBody(board.nodes.find((item) => item.id === id).body, change.edits, `${path}.edits`, id, edited);
+      anchored.add(id);
     }
     board = updateContent(board, id, fields);
     place(id, change, path, nodeGeometry);
@@ -263,7 +271,7 @@ export function applyChanges(original, changes) {
   });
   each("update_edges", (change, path) => {
     const id = resolve(change.id);
-    if (!has(board.edges, id)) fail(`${path}.id`, `no edge "${change.id}" on this canvas`);
+    if (!has(board.edges, id)) absent(`${path}.id`, `no edge "${change.id}" on this canvas`, id);
     const fields = contentFields(change, path, ["title"]);
     if (change.directed !== undefined) fields.directed = change.directed ? undefined : false;
     board = updateContent(board, id, fields);
@@ -271,7 +279,7 @@ export function applyChanges(original, changes) {
   if (changes.remove?.length) {
     const ids = changes.remove.map((value, index) => {
       const id = resolve(value);
-      if (!isNode(id) && !isContainer(id) && !has(board.edges, id)) fail(`remove[${index}]`, `no node, container or edge "${value}" on this canvas`);
+      if (!isNode(id) && !isContainer(id) && !has(board.edges, id)) absent(`remove[${index}]`, `no node, container or edge "${value}" on this canvas`, id);
       return id;
     });
     board = removeElements(board, ids);
@@ -292,7 +300,8 @@ export function applyChanges(original, changes) {
       fail(`${path}.${at.x === undefined ? "x" : "y"}`, `"${id}" has no position yet, so give x and y together`);
     }
   }
-  return { board, created, edited, overlaps: newOverlaps(original, board) };
+  for (const change of changes.update_nodes ?? []) if (change.body !== undefined) anchored.delete(resolve(change.id));
+  return { board, created, edited, anchored, overlaps: newOverlaps(original, board) };
 }
 
 // find_text (FCV-037): the exact text, letter case ignored, in node titles, bodies and props values and in

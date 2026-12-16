@@ -9,6 +9,7 @@ import sharp from "sharp";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { emptyBoard } from "../shared/board.mjs";
+import { removeElements } from "../shared/board-graph.js";
 import { mockServiceKey, mockTokens, startMockIntrospect } from "./mock-introspect.mjs";
 
 const resource = "https://canvas.frony.app/mcp";
@@ -222,8 +223,12 @@ test("a full flow: list, read, one edit with refs, read again, one history entry
     const stored = await rest(`/${project.id}/canvases/${canvas.id}`);
     for (const id of Object.values(created)) assert.equal(stored.layout[id], undefined);
 
-    // A stale revision writes nothing.
-    const stale = await call(client, "edit_canvas", { project_id: project.id, canvas_id: canvas.id, revision: first.value.revision, changes: { remove: [created.c] } });
+    // On the first revision, removing a node added since conflicts with that addition and writes nothing;
+    // a revision the server never handed out is stale.
+    const clash = await call(client, "edit_canvas", { project_id: project.id, canvas_id: canvas.id, revision: first.value.revision, changes: { remove: [created.c] } });
+    assert.deepEqual([clash.isError, clash.value.code, clash.value.retryable, clash.value.next_tool], [true, "edit_conflict", true, "read_canvas"]);
+    assert.deepEqual(clash.value.conflicts.find((item) => item.id === created.c).parts.sort(), ["body", "exists", "props", "title"]);
+    const stale = await call(client, "edit_canvas", { project_id: project.id, canvas_id: canvas.id, revision: "0".repeat(64), changes: { remove: [created.c] } });
     assert.deepEqual([stale.isError, stale.value.code, stale.value.retryable, stale.value.next_tool], [true, "stale_revision", true, "read_canvas"]);
     // A failing change writes nothing either, and names its path.
     const failing = await call(client, "edit_canvas", {
@@ -248,6 +253,81 @@ test("a full flow: list, read, one edit with refs, read again, one history entry
     assert.deepEqual(rows.find((item) => item.id === broken.id), { id: broken.id, name: "망가진", damaged: true });
     const damaged = await call(client, "read_canvas", { project_id: project.id, canvas_id: broken.id });
     assert.deepEqual([damaged.value.code, damaged.value.next_tool], ["invalid_board", "list_canvas_versions"]);
+  } finally {
+    await client.close();
+  }
+});
+
+// Saves the canvas the way the open tab does: the whole board, on the revision it last read.
+async function browserSave(project, canvas, transform) {
+  const path = `${api}/${project.id}/canvases/${canvas.id}`;
+  const got = await fetch(path);
+  const board = transform(await got.json());
+  const put = await fetch(path, {
+    method: "PUT", body: JSON.stringify(board),
+    headers: { "Content-Type": "application/json", "If-Match": got.headers.get("ETag"), "X-FronyCanvas-Source": "browser" },
+  });
+  assert.ok(put.ok, `PUT ${put.status} ${await put.text()}`);
+}
+const withNode = (id, change) => (board) => ({ ...board, nodes: board.nodes.map((node) => node.id === id ? { ...node, ...change } : node) });
+
+test("an edit on an older revision applies to the canvas as it is now unless it changes what changed since (FCV-041)", async () => {
+  const { project, canvas } = await seededCanvas();
+  const client = await connect();
+  const ids = { project_id: project.id, canvas_id: canvas.id };
+  try {
+    const setup = await call(client, "read_canvas", ids);
+    const made = await call(client, "edit_canvas", {
+      ...ids, revision: setup.value.revision,
+      changes: { add_nodes: [{ ref: "side", title: "곁가지" }, { ref: "a", title: "가" }, { ref: "b", title: "나" }], add_containers: [{ ref: "box", title: "묶음", children: ["a", "b"] }] },
+    });
+    const { side, a, b, box } = made.value.created;
+    const read = await call(client, "read_canvas", { ...ids, bodies: [] });
+
+    // The owner types in "intro" meanwhile, twice: the AI's new node lands beside it, on the latest body.
+    await browserSave(project, canvas, withNode("intro", { body: "비 오는 밤, 산장에" }));
+    await browserSave(project, canvas, withNode("intro", { body: "비 오는 밤, 산장에 불이 꺼졌다" }));
+    const added = await call(client, "edit_canvas", {
+      ...ids, revision: read.value.revision, changes: { add_nodes: [{ ref: "n", title: "새 장면", body: "긴 본문".repeat(800), x: 600, y: 40, width: 400, height: 600 }] },
+    });
+    assert.equal(added.isError, false, JSON.stringify(added.value));
+    assert.deepEqual(added.value.changed_since_read, [{ id: "intro", parts: ["body"] }]);
+    let stored = await rest(`/${project.id}/canvases/${canvas.id}`);
+    assert.equal(stored.nodes.find((node) => node.id === "intro").body, "비 오는 밤, 산장에 불이 꺼졌다");
+    assert.deepEqual(stored.layout[added.value.created.n], { x: 600, y: 40, width: 400, height: 600 });
+
+    // Body edits find their place in the body as it is now, so the owner's typing does not stop them.
+    const edited = await call(client, "edit_canvas", {
+      ...ids, revision: read.value.revision, changes: { update_nodes: [{ id: "intro", edits: [{ old_text: "불이 꺼졌다", new_text: "불이 켜졌다" }] }] },
+    });
+    assert.equal(edited.isError, false, JSON.stringify(edited.value));
+    stored = await rest(`/${project.id}/canvases/${canvas.id}`);
+    assert.equal(stored.nodes.find((node) => node.id === "intro").body, "비 오는 밤, 산장에 불이 켜졌다");
+
+    // The same part of the same element changed on both sides: refused, named, nothing written.
+    await browserSave(project, canvas, withNode("intro", { title: "프롤로그" }));
+    const before = await call(client, "read_canvas", { ...ids, bodies: [] });
+    const titled = await call(client, "edit_canvas", { ...ids, revision: read.value.revision, changes: { update_nodes: [{ id: "intro", title: "서막" }] } });
+    assert.deepEqual([titled.value.code, titled.value.conflicts], ["edit_conflict", [{ id: "intro", parts: ["title"] }]]);
+    // A drag changes geometry only, so it does not stop a title change on the same node.
+    await browserSave(project, canvas, (board) => ({ ...board, layout: { ...board.layout, [side]: { x: 900, y: 900 } } }));
+    const renamed = await call(client, "edit_canvas", { ...ids, revision: before.value.revision, changes: { update_nodes: [{ id: side, title: "샛길" }] } });
+    assert.equal(renamed.isError, false, JSON.stringify(renamed.value));
+    assert.deepEqual(renamed.value.changed_since_read, [{ id: side, parts: ["geometry"] }]);
+
+    // Both sides reorder the same container: its node order conflicts.
+    const order = await call(client, "read_canvas", { ...ids, bodies: [] });
+    await browserSave(project, canvas, (board) => ({ ...board, containers: board.containers.map((item) => item.id === box ? { ...item, nodes: [b, a] } : item) }));
+    const moved = await call(client, "edit_canvas", { ...ids, revision: order.value.revision, changes: { place_nodes: [{ node: b, container: box, index: 0 }, { node: side, container: box }] } });
+    assert.deepEqual([moved.value.code, moved.value.conflicts], ["edit_conflict", [{ id: box, parts: ["nodes"] }]]);
+
+    // An element removed since the read is a conflict on its existence, not a mistake in the call.
+    const gone = await call(client, "read_canvas", { ...ids, bodies: [] });
+    await browserSave(project, canvas, (board) => removeElements(board, [side]));
+    const linked = await call(client, "edit_canvas", { ...ids, revision: gone.value.revision, changes: { add_edges: [{ from: "intro", to: side }] } });
+    assert.deepEqual([linked.value.code, linked.value.conflicts, linked.value.next_tool], ["edit_conflict", [{ id: side, parts: ["exists"] }], "read_canvas"]);
+    const after = await call(client, "read_canvas", { ...ids, bodies: [] });
+    assert.equal(after.value.edges.length, 0);
   } finally {
     await client.close();
   }
