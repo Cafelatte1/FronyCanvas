@@ -279,6 +279,7 @@ FronyCanvas is the owner's story-planning canvas. Everything belongs to one pers
 - Nodes and containers have a place and size on the canvas (see **Layout**); styling such as colours exists only in the app. An open tab reloads by itself after your edit.
 
 ## Tools
+This guide is for FronyCanvas ${packageInfo.version}. If a tool named here is missing from your tool list, or its description disagrees with this guide, the client is holding an older list: carry on with the tools you have and tell the person to reconnect FronyCanvas (Claude Code: open the \`/mcp\` menu, choose FronyCanvas, then Reconnect; claude.ai and Claude Desktop: Settings → Connectors). This guide is always current.
 - \`list_projects\`: every project and canvas with ids and counts. Start here; never ask the person for an id. A canvas marked \`legacy\` (an old drawing not yet opened in the app) or \`damaged\` has no counts and cannot be read here.
 - \`read_project\`: a project's description, its \`revision\`, and canvases.
 - \`edit_project_description\`: change a project's description, by edits or whole.
@@ -385,7 +386,14 @@ const tools = [
       project_id: projectId,
       revision: string("The revision read_project or your last edit_project_description returned.", { pattern: "^[0-9a-f]{64}$", maxLength: 64 }),
       description: { type: "string", maxLength: descriptionLimit, description: "The whole new description in Markdown, at most 20,000 characters; not together with edits." },
-      edits: { ...bodyEdits, description: "Replace parts of the description instead of sending it whole; not together with description. Applied in order: each old_text must occur exactly once as the earlier edits left it." },
+      edits: {
+        ...bodyEdits,
+        description: "Replace parts of the description instead of sending it whole; not together with description. Applied in order: each old_text must occur exactly once as the earlier edits left it.",
+        items: object({
+          old_text: { ...bodyEdits.items.properties.old_text, description: "Text now in the description, exactly as read_project shows it." },
+          new_text: bodyEdits.items.properties.new_text,
+        }, ["old_text", "new_text"]),
+      },
     }, ["project_id", "revision"]),
     annotations: { readOnlyHint: false, destructiveHint: true },
   },
