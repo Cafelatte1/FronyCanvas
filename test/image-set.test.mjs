@@ -43,23 +43,23 @@ test("addRetrieval appends without changing the input and refuses duplicates, ba
   assert.equal(retrievalCode(full, file(99)), null);
 });
 
-test("setPicked allows two picks, refuses a third and an unknown file, and is a no-op when unchanged", () => {
-  let set = filled(3);
+test("setPicked focuses up to four, refuses a fifth and an unknown file, and is a no-op when unchanged (FCV-070)", () => {
+  let set = filled(5);
   set = setPicked(set, file(1), true);
   assert.equal(setPicked(set, file(1), true), set);
-  set = setPicked(set, file(3), true);
-  assert.equal(maxPicks, 2);
-  refused(() => setPicked(set, file(2), true), 409, "picks_full");
+  for (const n of [2, 3, 5]) set = setPicked(set, file(n), true);
+  assert.equal(maxPicks, 4);
+  refused(() => setPicked(set, file(4), true), 409, "picks_full");
   refused(() => setPicked(set, file(9), true), 400, "unknown_file");
   refused(() => setPicked(set, file(1), "yes"), 400, "invalid_request");
   set = setPicked(set, file(1), false);
-  assert.deepEqual(set.retrieval.map((item) => item.picked), [false, false, true]);
-  assert.deepEqual(summary(setPicked(set, file(2), true)), { retrieval: 3, picked: 2, refine: 0 });
+  assert.deepEqual(set.retrieval.map((item) => item.picked), [false, true, true, false, true]);
+  assert.deepEqual(summary(setPicked(set, file(4), true)), { retrieval: 5, picked: 4, refine: 0 });
 });
 
-test("addRefine needs a picked parent, holds four unique files per pick and refuses the fifth (FCV-068)", () => {
+test("addRefine links up to four unique files to any Retrieval image and refuses the fifth (FCV-068, FCV-070)", () => {
   let set = setPicked(filled(2), file(2), true);
-  refused(() => addRefine(set, file(1), file(50), at), 409, "not_picked");
+  assert.equal(addRefine(set, file(1), file(50), at).refine[file(1)].length, 1);
   refused(() => addRefine(set, file(9), file(50), at), 400, "unknown_file");
   refused(() => addRefine(set, file(2), file(2), at), 409, "duplicate");
   for (let n = 1; n <= maxRefine; n += 1) set = addRefine(set, file(2), file(100 + n), at);
@@ -75,10 +75,10 @@ test("addRefine needs a picked parent, holds four unique files per pick and refu
   assert.throws(() => validateImageSet({ ...older, refine: { [file(2)]: [...older.refine[file(2)], { file: file(106), addedAt: at }] } }));
 });
 
-test("a pick with Refine images can be neither unpicked nor removed until they are gone", () => {
+test("an image with Refine images can lose its focus but not be removed until they are gone (FCV-070)", () => {
   let set = setPicked(filled(3), file(2), true);
   set = addRefine(set, file(2), file(40), at);
-  refused(() => setPicked(set, file(2), false), 409, "has_refines");
+  assert.deepEqual(setPicked(set, file(2), false).refine[file(2)].map((item) => item.file), [file(40)]);
   refused(() => removeRetrieval(set, file(2)), 409, "has_refines");
   assert.throws(() => removeRetrieval(set, file(2)), { message: "다듬은 이미지를 먼저 빼세요" });
   refused(() => removeRefine(set, file(2), file(41)), 400, "unknown_file");
@@ -92,15 +92,18 @@ test("a pick with Refine images can be neither unpicked nor removed until they a
   assert.equal(removeRetrieval(setPicked(set, file(3), true), file(3)).retrieval.length, 1);
 });
 
-test("finalCandidates, locate and lineage name picks and their Refine images in order", () => {
+test("finalCandidates, locate and lineage name every image, Refine images after their own, focus or not (FCV-070)", () => {
   let set = filled(12);
-  set = setPicked(setPicked(set, file(11), true), file(4), true);
+  set = setPicked(set, file(11), true);
   set = addRefine(addRefine(set, file(4), file(80), at), file(4), file(81), at);
   set = addRefine(set, file(11), file(90), at);
-  assert.deepEqual(finalCandidates(set).map(({ code, parentCode }) => [code, parentCode]), [
-    ["R-04", null], ["R1-1", "R-04"], ["R1-2", "R-04"], ["R-11", null], ["R2-1", "R-11"],
-  ]);
-  assert.equal(lineage(set, file(81)), "R-04 → R1-2");
+  const listed = finalCandidates(set).map(({ code, parentCode }) => [code, parentCode]);
+  assert.equal(listed.length, 15);
+  assert.deepEqual(listed.slice(3, 6), [["R-04", null], ["R-04-1", "R-04"], ["R-04-2", "R-04"]]);
+  assert.deepEqual(listed.slice(12, 14), [["R-11", null], ["R-11-1", "R-11"]]);
+  // A code does not move when the focus does.
+  assert.equal(locate(setPicked(set, file(11), false), file(90)).code, "R-11-1");
+  assert.equal(lineage(set, file(81)), "R-04 → R-04-2");
   assert.equal(lineage(set, file(4)), "R-04");
   assert.equal(lineage(set, file(7)), "R-07");
   assert.equal(lineage(set, file(99)), null);
@@ -123,8 +126,8 @@ test("validateImageSet keeps a stored set and refuses any broken limit or shape"
     { ...set, retrieval: [{ ...set.retrieval[0], addedAt: "yesterday" }] },
     { ...set, retrieval: [{ ...set.retrieval[0], file: "abc" }] },
     { ...filled(21 - 1), retrieval: [...filled(20).retrieval, { file: file(77), addedAt: at }] },
-    { ...set, retrieval: set.retrieval.map((item) => ({ ...item, picked: true })) },
-    { ...set, refine: { [file(2)]: [{ file: file(30), addedAt: at }] } },
+    { ...filled(5), retrieval: filled(5).retrieval.map((item) => ({ ...item, picked: true })) },
+    { ...set, refine: { [file(9)]: [{ file: file(30), addedAt: at }] } },
     { ...set, refine: { [file(1)]: [{ file: file(30), addedAt: at }, { file: file(30), addedAt: at }] } },
     { ...set, refine: { [file(1)]: Array.from({ length: 6 }, (_, n) => ({ file: file(300 + n), addedAt: at })) } },
     { ...set, refine: [] },

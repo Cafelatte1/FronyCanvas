@@ -248,11 +248,11 @@ test("a zip backup restores a node's image and its 이미지 작업 candidates",
   await expect(card.locator(".scene-card img")).toHaveAttribute("src", new RegExp(`/files/${files[0]}/thumb$`));
   await expect(card.locator(".scene-card img")).toHaveJSProperty("complete", true);
   expect(await card.locator(".scene-card img").evaluate((img) => img.naturalWidth)).toBeGreaterThan(0);
-  await expect(card.locator(".scene-image-status")).toHaveText("시안 3/20 · 찜 1 · 다듬기 1");
+  await expect(card.locator(".scene-image-status")).toHaveText("시안 3/20 · 포커스 1 · 다듬기 1");
   await card.click({ button: "right" });
   await page.getByRole("menuitem", { name: "이미지 작업" }).click();
   const view = page.getByRole("dialog", { name: "이미지 작업" });
-  for (const code of ["R-01", "R-02", "R-03"]) await expect(button(view, `${code} 보기`)).toBeVisible();
+  for (const code of ["R-01", "R-02", "R-03"]) await expect(button(view, `${code} 포커스`)).toBeVisible();
 });
 
 test("a theme and canvas file saved under the MyCanvas name still load", async ({ page, request }, info) => {
@@ -1139,16 +1139,14 @@ for (const theme of ["light", "dark"]) {
       expect(response.status()).toBe(200);
       added.push((await response.json()).set.retrieval.at(-1).file);
     }
+    // Nothing refined yet, so 다듬기 shows as a step not reached; 시안 shows as done once 다듬기 is open.
     for (const file of added.slice(0, 2)) await request.put(`${set}/retrieval/${file}/picked`, { data: { picked: true } });
-    expect((await request.post(`${set}/refine/${added[0]}`, { data: await candidateUpload(80, 50) })).status()).toBe(200);
     await page.locator('[data-item-id="middle"]').click({ button: "right" });
     await page.getByRole("menuitem", { name: "이미지 작업" }).click();
     const view = page.getByRole("dialog", { name: "이미지 작업" });
     await expect(view.getByText("모델")).toBeVisible();
     const before = await contrastOf(page, [
       ["step link current", ".curation-step[aria-current=step]"],
-      ["step link done", ".curation-step.is-done:not([aria-current])"],
-      ["step link done detail", ".curation-step.is-done:not([aria-current]) .curation-step-detail"],
       ["step link open", ".curation-step:not(.is-done):not([aria-current])"],
       ["step link open detail", ".curation-step:not(.is-done):not([aria-current]) .curation-step-detail"],
       ["close button", ".curation-close"],
@@ -1178,11 +1176,14 @@ for (const theme of ["light", "dark"]) {
     await page.keyboard.press("2");
     await expect(view.locator(".curation-tag.tag-final")).toBeVisible();
     const after = await contrastOf(page, [
+      ["step link done", ".curation-step.is-done:not([aria-current])"],
+      ["step link done detail", ".curation-step.is-done:not([aria-current]) .curation-step-detail"],
       ["final tag", ".curation-tag.tag-final"],
       ["compare tag", ".curation-tag.tag-compare"],
       ["compare chip", ".curation-chip"],
       ["chosen final button", ".curation-final.is-final"],
       ["refine group heading", ".curation-group h4"],
+      ["final mark", ".curation-final-status"],
       ["notice", ".curation-notice"],
     ]);
     info.annotations.push({ type: "image view contrast", description: JSON.stringify({ ...before, ...after }) });
@@ -1645,7 +1646,7 @@ test("a directed connection shows an arrow and a relation none", async ({ page, 
   await expect(arrow("연결")).not.toHaveAttribute("marker-end", /./);
 });
 
-test("image candidates: add, pick with P, refine, choose a final with F, and it all persists", async ({ page, request }, info) => {
+test("image candidates: add, focus with a click or P, refine any draft, choose any image as the final, and it all persists (FCV-070)", async ({ page, request }, info) => {
   const fixture = await canvasWith(request, `Image candidates ${info.project.name}`, boardV2({
     nodes: [node("cabin", "산장 발견")], layout: { cabin: { x: 80, y: 60, width: 260, height: 320 } },
   }));
@@ -1656,23 +1657,31 @@ test("image candidates: add, pick with P, refine, choose a final with F, and it 
   await expect(view).toBeFocused();
   const step = (name) => view.getByRole("navigation", { name: "단계" }).getByRole("button", { name: new RegExp(name) });
   await expect(step("시안")).toHaveAttribute("aria-current", "step");
+  await expect(view.getByRole("navigation", { name: "단계" }).getByRole("button")).toHaveCount(2);
 
   const pngs = await Promise.all([[96, 64], [64, 96], [80, 80]].map(([w, h]) => noiseImage(w, h)));
   const [retrieval] = await Promise.all([page.waitForEvent("filechooser"), button(view, "시안 이미지 추가").click()]);
   await retrieval.setFiles(pngs.map((buffer, index) => ({ name: `noise-${index + 1}.png`, mimeType: "image/png", buffer })));
-  for (const code of ["R-01", "R-02", "R-03"]) await expect(button(view, `${code} 보기`)).toBeVisible();
-  await expect(step("시안")).toContainText("3/20 · 찜 0/2");
+  for (const code of ["R-01", "R-02", "R-03"]) await expect(button(view, `${code} 포커스`)).toBeVisible();
+  await expect(step("시안")).toContainText("3/20 · 포커스 0/4");
+  // Tiles are 4:5 and show the whole image.
+  const tileImage = view.locator('[data-file] img').first();
+  const tileBox = await tileImage.boundingBox();
+  expect(Math.abs(tileBox.width / tileBox.height - 4 / 5)).toBeLessThan(0.02);
+  expect(await tileImage.evaluate((image) => getComputedStyle(image).objectFit)).toBe("contain");
 
-  await button(view, "R-01 보기").click();
+  // A click focuses a draft and shows it; P lets the shown one go or focuses it again.
+  await button(view, "R-01 포커스").click();
+  await expect(button(view, "R-01 포커스")).toHaveAttribute("aria-pressed", "true");
+  await button(view, "R-03 포커스").click();
+  await expect(step("시안")).toContainText("포커스 2/4");
   await page.keyboard.press("p");
-  await expect(view.locator('[data-file] .tag-pick')).toHaveCount(1);
-  await button(view, "R-03 보기").click();
+  await expect(step("시안")).toContainText("포커스 1/4");
   await page.keyboard.press("p");
-  await expect(step("시안")).toContainText("찜 2/2");
-  await button(view, "R-02 보기").click();
-  await page.keyboard.press("p");
-  await expect(view.getByRole("alert")).toContainText("찜은 2장까지");
+  await expect(step("시안")).toContainText("포커스 2/4");
+  await expect(view.locator("[data-file] .tag-pick")).toHaveCount(2);
 
+  // 다듬기: each focused draft on the left, what was refined from it to its right.
   await page.keyboard.press("2");
   await expect(step("다듬기")).toHaveAttribute("aria-current", "step");
   const refines = await Promise.all([[120, 80], [80, 120]].map(([w, h]) => noiseImage(w, h)));
@@ -1680,30 +1689,32 @@ test("image candidates: add, pick with P, refine, choose a final with F, and it 
   await refine.setFiles(refines.map((buffer, index) => ({ name: `refine-${index + 1}.png`, mimeType: "image/png", buffer })));
   await expect(view.getByText("R-01에서 다듬은 2/4")).toBeVisible();
   await expect(view.getByText("R-03에서 다듬은 0/4")).toBeVisible();
+  const row = view.getByRole("region", { name: "R-01에서 다듬은 이미지" });
+  const [draftBox, refinedBox] = [await button(row, "R-01 보기").boundingBox(), await button(row, "R-01-1 보기").boundingBox()];
+  expect(refinedBox.x).toBeGreaterThan(draftBox.x + draftBox.width);
+  expect(Math.abs(refinedBox.y - draftBox.y)).toBeLessThan(2);
 
-  // Unpicking a pick that has Refine images is refused with the message.
+  // Letting the focus go keeps what was refined from it, still shown in 다듬기.
   await page.keyboard.press("1");
-  await button(view, "R-01 보기").click();
-  await page.keyboard.press("p");
-  await expect(view.getByRole("alert")).toHaveText("다듬은 이미지를 먼저 빼세요");
-  await expect(step("시안")).toContainText("찜 2/2");
-
+  await expect(button(view, "R-01 포커스")).toContainText("+2");
+  await button(view, "R-01 포커스").click();
+  await expect(step("시안")).toContainText("포커스 1/4");
   await page.keyboard.press("2");
-  await button(view, "R1-2 보기").click();
+  await expect(row).toContainText("R-01에서 다듬은 2/4 · 포커스 밖");
+
+  // Any image can be the final one; here a refined one.
+  await button(view, "R-01-2 보기").click();
   await page.keyboard.press("f");
-  await expect(step("최종")).toContainText("R1-2");
-  await page.keyboard.press("3");
-  await expect(step("최종")).toHaveAttribute("aria-current", "step");
-  await expect(view.getByRole("listitem", { name: "R1-2" }).getByRole("button", { name: "★ 최종" })).toHaveAttribute("aria-pressed", "true");
-  await expect(view.locator(".curation-lineage-line")).toHaveText("R-01 → R1-2");
-  await expect(view.locator(".curation-figure figcaption")).toContainText("R-01 → R1-2");
+  await expect(view.locator(".curation-final-status")).toContainText("R-01-2");
+  await expect(view.locator(".curation-lineage-line")).toHaveText("R-01 → R-01-2");
+  await expect(view.locator(".curation-figure figcaption")).toContainText("R-01 → R-01-2");
   await button(view, "닫기").click();
   await expect(view).toHaveCount(0);
 
   const finalId = sha256(refines[1]);
   const card = page.locator('[data-item-id="cabin"]');
   await expect(card.locator(".scene-card img")).toHaveAttribute("src", new RegExp(`/files/${finalId}/thumb$`));
-  await expect(card.locator(".scene-image-status")).toHaveText("시안 3/20 · 찜 2 · 다듬기 2");
+  await expect(card.locator(".scene-image-status")).toHaveText("시안 3/20 · 포커스 1 · 다듬기 2");
   await savedPill(page);
   expect((await fixture.stored()).nodes[0].image).toBe(finalId);
   // Undo takes the final back off the card.
@@ -1715,11 +1726,11 @@ test("image candidates: add, pick with P, refine, choose a final with F, and it 
   await page.reload();
   await open(page, fixture.project, fixture.canvas);
   await expect(card.locator(".scene-card img")).toHaveAttribute("src", new RegExp(`/files/${finalId}/thumb$`));
-  await expect(card.locator(".scene-image-status")).toHaveText("시안 3/20 · 찜 2 · 다듬기 2");
+  await expect(card.locator(".scene-image-status")).toHaveText("시안 3/20 · 포커스 1 · 다듬기 2");
   await card.locator(".scene-card img").dblclick();
-  await expect(step("시안")).toContainText("3/20 · 찜 2/2");
+  await expect(step("시안")).toContainText("3/20 · 포커스 1/4");
   await expect(step("다듬기")).toContainText("2");
-  await expect(step("최종")).toContainText("R1-2");
+  await expect(view.locator(".curation-final-status")).toContainText("R-01-2");
   await page.keyboard.press("Escape");
   await expect(view).toHaveCount(0);
 });
@@ -1750,10 +1761,10 @@ test("the add tiles turn off at the 시안 and 다듬기 limits (FCV-068)", asyn
   await expect(view.locator(".curation-strip-head")).toContainText("시안은 20장까지예요");
   await page.keyboard.press("2");
   await expect(button(view, "R-01에 다듬은 이미지 추가")).toBeDisabled();
-  await expect(view.getByText("찜 하나에 다듬은 이미지는 4장까지예요.")).toBeVisible();
+  await expect(view.getByText("시안 하나에 다듬은 이미지는 4장까지예요.")).toBeVisible();
 });
 
-test("the image view opens from the card's edit actions, takes dropped files and keeps a Retrieval final in 최종", async ({ page, request }, info) => {
+test("the image view opens from the card's edit actions, takes dropped files and makes a draft the final", async ({ page, request }, info) => {
   const fixture = await canvasWith(request, `Image drop ${info.project.name}`, boardV2({
     nodes: [node("cabin", "산장 발견", { body: "불빛" })], layout: { cabin: { x: 80, y: 60, width: 260, height: 260 } },
   }));
@@ -1770,11 +1781,11 @@ test("the image view opens from the card's edit actions, takes dropped files and
     const target = element.querySelector(".curation-stage");
     for (const type of ["dragover", "drop"]) target.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer }));
   }, png.toString("base64"));
-  await expect(button(view, "R-01 보기")).toBeVisible();
-  // An unpicked Retrieval image can be the final too, and 최종 shows it under its own code.
+  await expect(button(view, "R-01 포커스")).toBeVisible();
+  // A draft nobody focused can be the final too, under its own code.
   await page.keyboard.press("f");
-  await page.keyboard.press("3");
-  await expect(view.getByRole("listitem", { name: "R-01" }).getByRole("button", { name: "★ 최종" })).toBeVisible();
+  await expect(view.locator(".curation-final-status")).toContainText("R-01");
+  await expect(view.locator(".curation-figure").getByRole("button", { name: "★ 최종" })).toHaveAttribute("aria-pressed", "true");
   await expect(view.locator(".curation-lineage-line")).toHaveText("R-01");
   await page.keyboard.press("Escape");
   await expect(page.locator(".react-flow__node")).toHaveCount(1);
@@ -2633,12 +2644,12 @@ test("with 이미지 작업 open, a draft added through the API appears without 
 
   const set = `/api/projects/${project.id}/canvases/${canvas.id}/images/a`;
   expect((await request.post(`${set}/retrieval`, { data: await candidateUpload(90, 60) })).status()).toBe(200);
-  await expect(view.getByRole("button", { name: "R-01 보기" })).toBeVisible();
+  await expect(view.getByRole("button", { name: "R-01 포커스" })).toBeVisible();
   expect((await request.post(`${set}/retrieval`, { data: await candidateUpload(60, 90) })).status()).toBe(200);
   await expect(view.locator(".curation-tile")).toHaveCount(2);
   expect(await page.evaluate(() => window.__samePage)).toBe(true);
   await view.locator(".curation-close").click();
-  await expect(page.locator('[data-item-id="a"] .scene-image-status')).toHaveText("시안 2/20 · 찜 0 · 다듬기 0");
+  await expect(page.locator('[data-item-id="a"] .scene-image-status')).toHaveText("시안 2/20 · 포커스 0 · 다듬기 0");
 });
 
 test("a write made while the event stream was down shows up once it reconnects", async ({ page, request }, info) => {

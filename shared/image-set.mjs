@@ -1,12 +1,13 @@
-// A node's image candidates (FCV-024): up to 20 Retrieval images (the app's 시안, Drafts), up to 2 of them
-// picked, and up to 4 Refine images (다듬기) per pick, a generator's batch (FCV-068). Stored beside the canvas
-// as images/<nodeId>.json; the final image is not here but `node.image` in board.json. Pure, so the server and
-// the client share it.
+// A node's image candidates (FCV-024): up to 20 Retrieval images (the app's 시안, Drafts), each with up to 4
+// Refine images (다듬기) linked to it, a generator's batch (FCV-068). Up to 4 Retrieval images are `picked`,
+// which the app calls 포커스: they lead its 다듬기 view and tell a generator what to refine, but gate nothing,
+// and any image can be the final one (FCV-070). Stored beside the canvas as images/<nodeId>.json; the final
+// image is not here but `node.image` in board.json. Pure, so the server and the client share it.
 export const IMAGE_SET_SCHEMA = 1;
 export const maxRetrieval = 20;
-export const maxPicks = 2;
+export const maxPicks = 4;
 export const maxRefine = 4;
-// A pick saved before the limit was 4 may hold 5: it still loads, and takes no more.
+// A set saved before the limit was 4 may hold 5 under one image: it still loads, and takes no more.
 const storedRefineLimit = 5;
 
 const sha256 = /^[0-9a-f]{64}$/;
@@ -41,10 +42,9 @@ export function validateImageSet(set) {
     return { file: item.file, addedAt: item.addedAt, picked: item.picked === true };
   });
   if (retrieval.length > maxRetrieval || retrieval.filter((item) => item.picked).length > maxPicks) invalid();
-  const picked = new Set(retrieval.filter((item) => item.picked).map((item) => item.file));
   const refine = {};
   for (const [parent, list] of Object.entries(set.refine)) {
-    if (!picked.has(parent) || !Array.isArray(list) || list.length > storedRefineLimit) invalid();
+    if (!seen.has(parent) || !Array.isArray(list) || list.length > storedRefineLimit) invalid();
     const files = new Set();
     refine[parent] = list.map((item) => {
       if (!record(item) || !isFile(item.file) || !isTime(item.addedAt) || files.has(item.file)) invalid();
@@ -89,18 +89,17 @@ export function setPicked(set, file, picked) {
   const item = retrievalItem(set, file);
   if (item.picked === picked) return set;
   if (picked && set.retrieval.filter((entry) => entry.picked).length >= maxPicks) {
-    fail(409, "picks_full", `찜은 ${maxPicks}장까지 할 수 있습니다. 다른 찜을 먼저 빼세요.`);
+    fail(409, "picks_full", `포커스는 ${maxPicks}장까지 할 수 있습니다. 다른 포커스를 먼저 푸세요.`);
   }
-  if (!picked && refinesOf(set, file).length) fail(409, "has_refines", "다듬은 이미지를 먼저 빼세요");
   return { ...set, retrieval: set.retrieval.map((entry) => entry.file === file ? { ...entry, picked } : entry) };
 }
 
 export function addRefine(set, parent, file, at = now()) {
-  if (!retrievalItem(set, parent).picked) fail(409, "not_picked", "찜한 시안에만 다듬은 이미지를 넣을 수 있습니다.");
+  retrievalItem(set, parent);
   checkFile(file);
   const list = refinesOf(set, parent);
   if (file === parent || list.some((item) => item.file === file)) fail(409, "duplicate", "이미 이 다듬기 묶음에 있는 이미지입니다.");
-  if (list.length >= maxRefine) fail(409, "refine_full", `찜 하나에 다듬은 이미지는 ${maxRefine}장까지 넣을 수 있습니다.`);
+  if (list.length >= maxRefine) fail(409, "refine_full", `시안 하나에 다듬은 이미지는 ${maxRefine}장까지 넣을 수 있습니다.`);
   return { ...set, refine: { ...set.refine, [parent]: [...list, { file, addedAt: at }] } };
 }
 
@@ -116,22 +115,23 @@ export function removeRefine(set, parent, file) {
 
 export const picks = (set) => set.retrieval.filter((item) => item.picked);
 
-// The codes the view shows: Retrieval images R-01… by position, Refine images R<pick>-<n> by the
-// pick's position among the picks (R1-3 is the third Refine of the first pick).
+// The codes the view shows: Retrieval images R-01… by position, Refine images after their image and their
+// own position (R-04-3 is the third Refine of R-04), so a code never changes with the picks (FCV-070).
 export function retrievalCode(set, file) {
   const index = set.retrieval.findIndex((item) => item.file === file);
   return index < 0 ? null : `R-${String(index + 1).padStart(2, "0")}`;
 }
 
-// The final choices in order: each pick followed by its Refine images, as
-// { file, code, parent, parentCode } (parent is null for a pick).
+// Every image in order, each Retrieval image followed by its Refine images, as
+// { file, code, parent, parentCode } (parent is null for a Retrieval image); any of them can be the final one.
 export function finalCandidates(set) {
-  return picks(set).flatMap((pick, index) => [
-    { file: pick.file, code: retrievalCode(set, pick.file), parent: null, parentCode: null },
-    ...refinesOf(set, pick.file).map((item, n) => ({
-      file: item.file, code: `R${index + 1}-${n + 1}`, parent: pick.file, parentCode: retrievalCode(set, pick.file),
-    })),
-  ]);
+  return set.retrieval.flatMap((item) => {
+    const code = retrievalCode(set, item.file);
+    return [
+      { file: item.file, code, parent: null, parentCode: null },
+      ...refinesOf(set, item.file).map((refined, n) => ({ file: refined.file, code: `${code}-${n + 1}`, parent: item.file, parentCode: code })),
+    ];
+  });
 }
 
 // Where a file sits in the set: { code, parent, parentCode }, or null when the set does not hold it.
@@ -143,7 +143,7 @@ export function locate(set, file) {
   return code ? { file, code, parent: null, parentCode: null } : null;
 }
 
-// The lineage of a file as shown: "R-04 → R1-3", or the Retrieval code alone.
+// The lineage of a file as shown: "R-04 → R-04-3", or the Retrieval code alone.
 export function lineage(set, file) {
   const place = locate(set, file);
   if (!place) return null;

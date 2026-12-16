@@ -466,25 +466,27 @@ test("image candidate endpoints add, pick, refine and remove, and answer { set, 
   await refusedWith(await request(`${set}/retrieval`, "POST", { file: "f".repeat(64) }), 404, "file_not_found");
   await refusedWith(await request(`${set}/retrieval`, "POST", { file: "nope" }), 400, "unknown_file");
 
-  await refusedWith(await request(`${set}/refine/${sha(a)}`, "POST", { data: c.toString("base64"), mimeType: "image/png" }), 409, "not_picked");
+  await refusedWith(await request(`${set}/refine/${"e".repeat(64)}`, "POST", { data: c.toString("base64"), mimeType: "image/png" }), 400, "unknown_file");
   // The refused upload was not stored.
   assert.equal((await request(`/${project.id}/files/${sha(c)}/meta`)).status, 404);
-  const picked = await (await request(`${set}/retrieval/${sha(a)}/picked`, "PUT", { picked: true })).json();
-  assert.equal(picked.set.retrieval[0].picked, true);
+  // Any draft takes refined images, focused or not (FCV-070).
   const refined = await (await request(`${set}/refine/${sha(a)}`, "POST", { data: c.toString("base64"), mimeType: "image/png", generation: { upscale: 2 } })).json();
   assert.deepEqual(refined.set.refine, { [sha(a)]: [{ file: sha(c), addedAt: refined.set.refine[sha(a)][0].addedAt }] });
   assert.equal(refined.meta[sha(c)].generation.upscale, 2);
+  const picked = await (await request(`${set}/retrieval/${sha(a)}/picked`, "PUT", { picked: true })).json();
+  assert.equal(picked.set.retrieval[0].picked, true);
+  const unpicked = await (await request(`${set}/retrieval/${sha(a)}/picked`, "PUT", { picked: false })).json();
+  assert.deepEqual([unpicked.set.retrieval[0].picked, unpicked.set.refine[sha(a)].length], [false, 1]);
 
-  const unpick = await refusedWith(await request(`${set}/retrieval/${sha(a)}/picked`, "PUT", { picked: false }), 409, "has_refines");
-  assert.equal(unpick.message, "다듬은 이미지를 먼저 빼세요");
-  await refusedWith(await request(`${set}/retrieval/${sha(a)}`, "DELETE"), 409, "has_refines");
+  const removing = await refusedWith(await request(`${set}/retrieval/${sha(a)}`, "DELETE"), 409, "has_refines");
+  assert.equal(removing.message, "다듬은 이미지를 먼저 빼세요");
 
   const listed = await (await request(sets)).json();
   assert.deepEqual(Object.keys(listed.sets), ["scene-1"]);
   assert.equal(listed.sets["scene-1"].retrieval.length, 2);
 
   const sidecar = join(dataDir, "projects", project.id, "canvases", canvas.id, "images", "scene-1.json");
-  assert.deepEqual(JSON.parse(await readFile(sidecar, "utf8")), refined.set);
+  assert.deepEqual(JSON.parse(await readFile(sidecar, "utf8")), unpicked.set);
 
   assert.deepEqual((await (await request(`${set}/refine/${sha(a)}/${sha(c)}`, "DELETE")).json()).set.refine, {});
   await refusedWith(await request(`${set}/refine/${sha(a)}/${sha(c)}`, "DELETE"), 400, "unknown_file");
@@ -494,7 +496,7 @@ test("image candidate endpoints add, pick, refine and remove, and answer { set, 
   assert.equal((await request(`/${project.id}/files/${sha(a)}/meta`)).status, 200);
 });
 
-test("image candidate limits hold through the API: the 21st file, a 3rd pick and a 5th Refine are refused", async () => {
+test("image candidate limits hold through the API: the 21st file, a 5th focus and a 5th Refine are refused", async () => {
   const { project, set } = await canvasWithNode("Candidate limits");
   const ids = [];
   for (let n = 0; n < 21; n += 1) {
@@ -508,10 +510,10 @@ test("image candidate limits hold through the API: the 21st file, a 3rd pick and
   const { set: full } = await (await request(set)).json();
   assert.equal(full.retrieval.length, 20);
 
-  const [first, second, third] = full.retrieval.map((item) => item.file);
-  for (const file of [first, second]) assert.equal((await request(`${set}/retrieval/${file}/picked`, "PUT", { picked: true })).status, 200);
-  await refusedWith(await request(`${set}/retrieval/${third}/picked`, "PUT", { picked: true }), 409, "picks_full");
-  await refusedWith(await request(`${set}/retrieval/${third}/picked`, "PUT", { picked: "yes" }), 400, "invalid_request");
+  const [first, , , , fifth] = full.retrieval.map((item) => item.file);
+  for (const { file } of full.retrieval.slice(0, 4)) assert.equal((await request(`${set}/retrieval/${file}/picked`, "PUT", { picked: true })).status, 200);
+  await refusedWith(await request(`${set}/retrieval/${fifth}/picked`, "PUT", { picked: true }), 409, "picks_full");
+  await refusedWith(await request(`${set}/retrieval/${fifth}/picked`, "PUT", { picked: "yes" }), 400, "invalid_request");
 
   for (let n = 0; n < 4; n += 1) {
     const png = await noisePng(30, 10 + n);

@@ -740,11 +740,13 @@ test("create_canvas, image candidates, view_image and set_final_image", async ()
       [["R-01", files[0], false, 320, 320], ["R-02", files[1], false, 240, 240], ["R-03", files[2], false, 200, 200]]);
     assert.equal(listed.value.final, null);
 
-    for (const file of files.slice(0, 2)) {
-      assert.equal((await call(client, "pick_image_candidate", { project_id: project.id, canvas_id: canvas.id, node_id: "intro", file, picked: true })).isError, false);
+    // Up to four are focused (FCV-070); the fifth is picks_full, covered in image-set.test.mjs.
+    let focused;
+    for (const file of files) {
+      focused = await call(client, "pick_image_candidate", { project_id: project.id, canvas_id: canvas.id, node_id: "intro", file, picked: true });
+      assert.equal(focused.isError, false);
     }
-    const full = await call(client, "pick_image_candidate", { project_id: project.id, canvas_id: canvas.id, node_id: "intro", file: files[2], picked: true });
-    assert.deepEqual([full.value.code, full.value.next_tool], ["picks_full", "pick_image_candidate"]);
+    assert.deepEqual(focused.value.picks.map(({ code }) => code), ["R-01", "R-02", "R-03"]);
 
     const image = await client.callTool({ name: "view_image", arguments: { project_id: project.id, file: files[1] } });
     assert.equal(image.content[0].type, "image");
@@ -761,7 +763,7 @@ test("create_canvas, image candidates, view_image and set_final_image", async ()
     assert.equal((await rest(`/${project.id}/canvases/${canvas.id}`)).nodes[0].image, files[1]);
     const after = await call(client, "read_canvas", { project_id: project.id, canvas_id: canvas.id });
     assert.equal(after.value.revision, final.value.revision);
-    assert.deepEqual(after.value.images.intro, { retrieval: 3, picks: 2, refine: 0, final: { file: files[1], code: "R-02" } });
+    assert.deepEqual(after.value.images.intro, { retrieval: 3, picks: 3, refine: 0, final: { file: files[1], code: "R-02" } });
   } finally {
     await client.close();
   }

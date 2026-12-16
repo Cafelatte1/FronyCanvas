@@ -15,16 +15,16 @@ const fieldLabels = {
   references: t("참조"),
 };
 const wideFields = new Set(["prompt", "negativePrompt"]);
-// The steps as the owner names them (FCV-068); the API and MCP keep calling them retrieval and refine.
-const stepNames = { 1: t("시안"), 2: t("다듬기"), 3: t("최종") };
-const stepMarks = { 1: "①", 2: "②", 3: "③" };
-const sha256 = /^[0-9a-f]{64}$/;
+// The steps as the owner names them (FCV-068); the API and MCP keep calling them retrieval and refine, and a
+// focus `picked`. Any image can be the final one, so 최종 is a mark rather than a step (FCV-070).
+const stepNames = { 1: t("시안"), 2: t("다듬기") };
+const stepMarks = { 1: "①", 2: "②" };
 
-// The card's compact line: "Retrieval 12/20 · 찜 2 · Refine 7", or null without candidates.
+// The card's compact line: "시안 12/20 · 포커스 2 · 다듬기 7", or null without candidates.
 export function imageStatus(set) {
   if (!set?.retrieval.length) return null;
   const { retrieval, picked, refine } = summary(set);
-  return t("시안 {retrieval}/{max} · 찜 {picked} · 다듬기 {refine}", { retrieval, max: maxRetrieval, picked, refine });
+  return t("시안 {retrieval}/{max} · 포커스 {picked} · 다듬기 {refine}", { retrieval, max: maxRetrieval, picked, refine });
 }
 
 function formatBytes(bytes) {
@@ -96,15 +96,20 @@ function MetaPanel({ item, info, set }) {
   );
 }
 
-function Tile({ item, src, current, compared, final, onSelect }) {
+// A 4:5 tile. On 시안 a click focuses the image (or lets it go) and shows it; on 다듬기 it only shows it.
+function Tile({ item, src, current, compared, final, focusing, onSelect }) {
   return (
-    <button type="button" className={`curation-tile${current ? " is-current" : ""}${compared ? " is-compared" : ""}${final ? " is-final" : ""}`}
-      aria-label={t("{code} 보기", { code: item.code })} aria-current={current ? "true" : undefined} data-file={item.file}
-      onClick={() => onSelect(item.file)}>
+    <button type="button" className={`curation-tile${current ? " is-current" : ""}${compared ? " is-compared" : ""}${final ? " is-final" : ""}${item.picked ? " is-focused" : ""}`}
+      aria-label={focusing ? t("{code} 포커스", { code: item.code }) : t("{code} 보기", { code: item.code })}
+      aria-pressed={focusing ? item.picked : undefined} aria-current={current ? "true" : undefined} data-file={item.file}
+      onClick={() => onSelect(item)}>
       <img src={src} alt="" draggable={false} />
-      <span className="curation-tile-code">{item.code}</span>
+      <span className="curation-tile-code">
+        {item.code}
+        {item.refines > 0 && <span className="curation-tile-links" title={t("다듬은 이미지 {count}장", { count: item.refines })}> +{item.refines}</span>}
+      </span>
       <span className="curation-tags">
-        {item.picked && <span className="curation-tag tag-pick">{t("찜")}</span>}
+        {item.picked && <span className="curation-tag tag-pick">{t("포커스")}</span>}
         {final && <span className="curation-tag tag-final">{t("★ 최종")}</span>}
         {compared && <span className="curation-tag tag-compare">{t("비교")}</span>}
       </span>
@@ -125,9 +130,10 @@ function AddTile({ label, full, hint, inlineHint = true, onPick }) {
   );
 }
 
-// The full-screen view for one node's candidates (FCV-024, mockup B): Retrieval → Refine → 최종.
+// The full-screen view for one node's candidates (FCV-024): 시안, where up to four are focused, and 다듬기, where
+// each focused image leads a row of the images refined from it (FCV-070). Any image can be made the final one.
 // `refresh` changes when the node's set changed elsewhere (an `images` event, FCV-025), to load it again.
-export function ImageCuration({ path, projectPath, node, finalSrc, choose, onSet, close, refresh }) {
+export function ImageCuration({ path, projectPath, node, choose, onSet, close, refresh }) {
   const base = `${path}/images/${node.id}`;
   const finalId = node.image;
   const root = useRef(null);
@@ -156,40 +162,24 @@ export function ImageCuration({ path, projectPath, node, finalSrc, choose, onSet
     request(base).then((answer) => { if (live) apply(answer); }).catch((error) => { if (live) setProblem(error.message); });
     return () => { live = false; };
   }, [base, refresh]);
-  // The final may sit outside the set (chosen before, or its pick removed since): fetch its metadata too.
-  useEffect(() => {
-    if (!finalId || !sha256.test(finalId) || meta[finalId] || !set) return;
-    let live = true;
-    request(`${projectPath}/files/${finalId}/meta`).then((info) => {
-      if (live) setMeta((previous) => ({ ...previous, [finalId]: info }));
-    }).catch(() => {});
-    return () => { live = false; };
-  }, [finalId, meta, projectPath, set]);
 
-  const items = useMemo(() => {
-    if (!set) return [];
-    if (step === 1) {
-      return set.retrieval.filter((item) => filter === "all" || item.picked)
-        .map((item) => ({ file: item.file, code: retrievalCode(set, item.file), picked: item.picked, parent: null, parentCode: null }));
-    }
-    const list = finalCandidates(set).map((item) => ({ ...item, picked: !item.parent }));
-    // A final outside the picks and their Refine images (an unpicked Retrieval image, or one chosen before) still shows.
-    if (step === 3 && finalId && !list.some((item) => item.file === finalId)) {
-      const place = locate(set, finalId);
-      list.unshift(place ? { ...place, picked: false }
-        : { file: finalId, code: t("지금 이미지"), picked: false, parent: null, parentCode: null, outside: true });
-    }
-    return list;
-  }, [set, step, filter, finalId]);
+  // Every image with its code, whether it is focused and how many images were refined from it.
+  const all = useMemo(() => !set ? [] : finalCandidates(set).map((item) => ({
+    ...item,
+    picked: !item.parent && Boolean(set.retrieval.find((entry) => entry.file === item.file)?.picked),
+    refines: item.parent ? 0 : set.refine[item.file]?.length ?? 0,
+  })), [set]);
+  // 다듬기 rows: the focused images, then any other image something was refined from.
+  const groups = useMemo(() => !set ? [] : [
+    ...picks(set), ...set.retrieval.filter((item) => !item.picked && set.refine[item.file]?.length),
+  ], [set]);
+  const items = useMemo(() => step === 1
+    ? all.filter((item) => !item.parent && (filter === "all" || item.picked))
+    : groups.flatMap((group) => all.filter((item) => (item.parent ?? item.file) === group.file)), [all, groups, step, filter]);
 
   const current = items.find((item) => item.file === focus) ?? items[0] ?? null;
-  const known = (file) => {
-    if (!set) return null;
-    const place = locate(set, file);
-    if (place) return { ...place, picked: Boolean(set.retrieval.find((item) => item.file === file)?.picked) && !place.parent };
-    return file === finalId ? { file, code: t("지금 이미지"), picked: false, parent: null, parentCode: null, outside: true } : null;
-  };
-  const srcOf = (item, thumb) => item.outside && finalSrc ? finalSrc : fileUrl(projectPath, item.file, { thumb });
+  const known = (file) => all.find((item) => item.file === file) ?? null;
+  const srcOf = (item, thumb) => fileUrl(projectPath, item.file, { thumb });
 
   const shown = useMemo(() => {
     if (!current) return [];
@@ -200,7 +190,7 @@ export function ImageCuration({ path, projectPath, node, finalSrc, choose, onSet
     else if (pinned.length === 1) pair = [pinned[0], current.file === pinned[0].file ? items.find((item) => item.file !== current.file) : current];
     else pair = [current, items[items.indexOf(current) + 1] ?? items.find((item) => item.file !== current.file)];
     return pair.filter(Boolean);
-  }, [current, layout, compare, items, set]);
+  }, [current, layout, compare, items, all]);
 
   function keepFocus() {
     requestAnimationFrame(() => {
@@ -224,7 +214,7 @@ export function ImageCuration({ path, projectPath, node, finalSrc, choose, onSet
 
   function goTo(next) {
     setStep(next);
-    setFocus(next === 3 ? finalId ?? null : null);
+    setFocus(null);
     setProblem("");
     setNotice("");
   }
@@ -239,7 +229,7 @@ export function ImageCuration({ path, projectPath, node, finalSrc, choose, onSet
   });
 
   function makeFinal(item) {
-    if (!item || item.outside) return;
+    if (!item) return;
     choose(item.file);
     setNotice(t("최종 이미지: {code}", { code: item.code }));
   }
@@ -269,10 +259,10 @@ export function ImageCuration({ path, projectPath, node, finalSrc, choose, onSet
     const files = [...event.dataTransfer.files];
     if (!files.length) return;
     if (step === 1) addFiles(files, null);
-    else if (step === 2 && set && picks(set).length) {
+    else if (groups.length) {
       const parent = event.target.closest?.("[data-pick]")?.dataset.pick ?? current?.parent ?? current?.file;
       addFiles(files, parent);
-    } else setProblem(step === 2 ? t("먼저 시안에서 찜하세요.") : t("최종 단계에서는 이미지를 넣을 수 없어요. 시안이나 다듬기에 넣으세요."));
+    } else setProblem(t("먼저 시안에서 포커스하세요."));
   }
 
   function keyboard(event) {
@@ -284,12 +274,11 @@ export function ImageCuration({ path, projectPath, node, finalSrc, choose, onSet
       case "Escape": close(); break;
       case "ArrowLeft": if (index > 0) setFocus(items[index - 1].file); break;
       case "ArrowRight": if (index >= 0 && index < items.length - 1) setFocus(items[index + 1].file); break;
-      case "KeyP": if (current?.picked !== undefined && !current.parent && !current.outside && !busy) togglePick(current); break;
+      case "KeyP": if (current && !current.parent && !busy) togglePick(current); break;
       case "KeyF": makeFinal(current); break;
       case "Space": if (current) toggleCompare(current); break;
       case "Digit1": goTo(1); break;
       case "Digit2": goTo(2); break;
-      case "Digit3": goTo(3); break;
       default: handled = false;
     }
     if (handled) {
@@ -299,39 +288,38 @@ export function ImageCuration({ path, projectPath, node, finalSrc, choose, onSet
   }
 
   const counts = set ? summary(set) : { retrieval: 0, picked: 0, refine: 0 };
-  const finalCode = finalId ? (set && locate(set, finalId)?.code) ?? t("지금 이미지") : t("미정");
+  const finalCode = finalId ? known(finalId)?.code ?? t("후보 밖 이미지") : t("미정");
   const stepDetail = {
-    1: t("{retrieval}/{max} · 찜 {picked}/{maxPicks}", { retrieval: counts.retrieval, max: maxRetrieval, picked: counts.picked, maxPicks }),
-    2: `${counts.refine}`, 3: finalCode,
+    1: t("{retrieval}/{max} · 포커스 {picked}/{maxPicks}", { retrieval: counts.retrieval, max: maxRetrieval, picked: counts.picked, maxPicks }),
+    2: `${counts.refine}`,
   };
-  const stepDone = { 1: counts.picked > 0, 2: counts.refine > 0, 3: Boolean(finalId) };
-  const pickedList = set ? picks(set) : [];
+  const stepDone = { 1: counts.picked > 0, 2: counts.refine > 0 };
 
   function figureActions(item) {
     const isFinal = item.file === finalId;
     return (
       <>
-        {step === 1 && (
+        {!item.parent && (
           <button type="button" className={`curation-pill${item.picked ? " is-on" : ""}`} aria-pressed={item.picked}
-            disabled={busy} onClick={() => togglePick(item)}>{t("찜")}</button>
+            disabled={busy} onClick={() => togglePick(item)}>{t("포커스")}</button>
         )}
-        {!item.outside && (
-          <button type="button" className="curation-ghost" disabled={busy} onClick={() => remove(item)}>{t("후보에서 빼기")}</button>
-        )}
-        {!item.outside && (
-          <button type="button" className={`curation-final${isFinal ? " is-final" : ""}`} onClick={() => makeFinal(item)}
-            aria-pressed={isFinal}>
-            {isFinal ? t("★ 최종") : step === 3 ? t("이걸 최종으로") : t("최종으로")}
-          </button>
-        )}
+        <button type="button" className="curation-ghost" disabled={busy} onClick={() => remove(item)}>{t("후보에서 빼기")}</button>
+        <button type="button" className={`curation-final${isFinal ? " is-final" : ""}`} onClick={() => makeFinal(item)}
+          aria-pressed={isFinal}>
+          {isFinal ? t("★ 최종") : t("최종으로")}
+        </button>
       </>
     );
   }
 
   const tile = (item) => (
     <Tile key={item.file} item={item} src={srcOf(item, true)} current={item.file === current?.file}
-      compared={compare.includes(item.file)} final={item.file === finalId}
-      onSelect={(file) => { setFocus(file); keepFocus(); }} />
+      compared={compare.includes(item.file)} final={item.file === finalId} focusing={step === 1}
+      onSelect={(chosen) => {
+        setFocus(chosen.file);
+        if (step === 1 && !busy) togglePick(chosen);
+        else keepFocus();
+      }} />
   );
 
   let strip;
@@ -342,7 +330,8 @@ export function ImageCuration({ path, projectPath, node, finalSrc, choose, onSet
     strip = (
       <>
         <h4 className="curation-strip-head">
-          {t("시안 {count}/{max}", { count: set.retrieval.length, max: maxRetrieval })}{full && <span> · {hint}</span>}
+          {t("시안 {count}/{max}", { count: set.retrieval.length, max: maxRetrieval })} · {t("눌러서 {max}장까지 포커스", { max: maxPicks })}
+          {full && <span> · {hint}</span>}
         </h4>
         <div className="curation-grid">
           {items.map(tile)}
@@ -350,19 +339,25 @@ export function ImageCuration({ path, projectPath, node, finalSrc, choose, onSet
         </div>
       </>
     );
-  } else if (step === 2) {
-    strip = pickedList.length ? (
+  } else {
+    strip = groups.length ? (
       <div className="curation-groups">
-        {pickedList.map((pick) => {
-          const code = retrievalCode(set, pick.file);
-          const refines = set.refine[pick.file] ?? [];
+        {groups.map((group) => {
+          const code = retrievalCode(set, group.file);
+          const refines = set.refine[group.file] ?? [];
+          const row = items.filter((item) => (item.parent ?? item.file) === group.file);
           return (
-            <section key={pick.file} className="curation-group" data-pick={pick.file} aria-label={t("{code}에서 다듬은 이미지", { code })}>
-              <h4>{t("{code}에서 다듬은 {count}/{max}", { code, count: refines.length, max: maxRefine })}</h4>
+            <section key={group.file} className="curation-group" data-pick={group.file} aria-label={t("{code}에서 다듬은 이미지", { code })}>
+              <h4>
+                {t("{code}에서 다듬은 {count}/{max}", { code, count: refines.length, max: maxRefine })}
+                {!group.picked && <span> · {t("포커스 밖")}</span>}
+              </h4>
               <div className="curation-row">
-                {items.filter((item) => item.file === pick.file && !item.parent || item.parent === pick.file).map(tile)}
+                {tile(row[0])}
+                <span className="curation-row-arrow" aria-hidden="true">→</span>
+                {row.slice(1).map(tile)}
                 <AddTile label={t("{code}에 다듬은 이미지 추가", { code })} full={refines.length >= maxRefine}
-                  hint={t("찜 하나에 다듬은 이미지는 {max}장까지예요.", { max: maxRefine })} onPick={() => pickFiles(pick.file)} />
+                  hint={t("시안 하나에 다듬은 이미지는 {max}장까지예요.", { max: maxRefine })} onPick={() => pickFiles(group.file)} />
               </div>
             </section>
           );
@@ -370,36 +365,15 @@ export function ImageCuration({ path, projectPath, node, finalSrc, choose, onSet
       </div>
     ) : (
       <div className="curation-empty">
-        <p>{t("아직 찜한 이미지가 없어요. 시안에서 {max}장까지 찜하면 여기서 다듬은 이미지를 모아요.", { max: maxPicks })}</p>
-        <button type="button" className="board-tool" onClick={() => goTo(1)}>{t("시안으로 가기")}</button>
-      </div>
-    );
-  } else {
-    strip = items.length ? (
-      <ul className="curation-finals">
-        {items.map((item) => (
-          <li key={item.file} aria-label={item.code}>
-            {tile(item)}
-            {!item.outside && (
-              <button type="button" className={`curation-final${item.file === finalId ? " is-final" : ""}`}
-                aria-pressed={item.file === finalId} onClick={() => makeFinal(item)}>
-                {item.file === finalId ? t("★ 최종") : t("이걸 최종으로")}
-              </button>
-            )}
-          </li>
-        ))}
-      </ul>
-    ) : (
-      <div className="curation-empty">
-        <p>{t("최종 후보가 없어요. 시안에서 찜한 이미지와 다듬은 이미지가 여기 모여요.")}</p>
+        <p>{t("아직 포커스한 시안이 없어요. 시안에서 {max}장까지 포커스하면 여기서 다듬은 이미지를 모아요.", { max: maxPicks })}</p>
         <button type="button" className="board-tool" onClick={() => goTo(1)}>{t("시안으로 가기")}</button>
       </div>
     );
   }
 
   const emptyStage = !set ? "" : step === 1
-    ? (filter === "picked" ? t("찜한 이미지가 없어요.") : t("아직 이미지가 없어요. 이미지 추가를 누르거나 파일을 끌어다 놓으세요."))
-    : step === 2 ? t("찜한 이미지가 생기면 크게 볼 수 있어요.") : t("최종으로 고를 이미지가 없어요.");
+    ? (filter === "picked" ? t("포커스한 이미지가 없어요.") : t("아직 이미지가 없어요. 이미지 추가를 누르거나 파일을 끌어다 놓으세요."))
+    : t("포커스한 시안이 생기면 크게 볼 수 있어요.");
 
   return (
     <div className="curation" role="dialog" aria-modal="true" aria-label={t("이미지 작업")} tabIndex={-1} ref={root}
@@ -418,7 +392,7 @@ export function ImageCuration({ path, projectPath, node, finalSrc, choose, onSet
       <header className="curation-head">
         <h2><span>{node.title || t("제목 없는 노드")}</span> · {t("이미지 작업")}</h2>
         <nav aria-label={t("단계")} className="curation-steps">
-          {[1, 2, 3].map((n) => (
+          {[1, 2].map((n) => (
             <React.Fragment key={n}>
               {n > 1 && <span className="curation-step-rule" aria-hidden="true" />}
               <button type="button" className={`curation-step${stepDone[n] ? " is-done" : ""}`}
@@ -428,6 +402,7 @@ export function ImageCuration({ path, projectPath, node, finalSrc, choose, onSet
             </React.Fragment>
           ))}
         </nav>
+        <p className={`curation-final-status${finalId ? " is-set" : ""}`}>{t("최종")} <strong>{finalCode}</strong></p>
         <button type="button" className="board-tool curation-close" onClick={close}>{t("닫기")}</button>
       </header>
       <div className="curation-main">
@@ -443,7 +418,7 @@ export function ImageCuration({ path, projectPath, node, finalSrc, choose, onSet
               <button type="button" className={`curation-pill${filter === "all" ? " is-on" : ""}`} aria-pressed={filter === "all"}
                 onClick={() => setFilter("all")}>{t("전체")}</button>
               <button type="button" className={`curation-pill${filter === "picked" ? " is-on" : ""}`} aria-pressed={filter === "picked"}
-                onClick={() => setFilter("picked")}>{t("찜만")}</button>
+                onClick={() => setFilter("picked")}>{t("포커스만")}</button>
             </>}
             {compare.length > 0 && <span className="curation-compare-list">
               <span className="curation-muted">{t("비교")}</span>
@@ -461,21 +436,20 @@ export function ImageCuration({ path, projectPath, node, finalSrc, choose, onSet
                 <figcaption>
                   <strong>{item.code}</strong>
                   <span className="curation-muted">
-                    {step === 3 && !item.outside ? lineage(set, item.file)
-                      : item.parentCode ? t("{code}에서 다듬음", { code: item.parentCode }) : item.outside ? t("후보 밖에서 고른 이미지") : item.picked ? t("찜한 이미지") : ""}
+                    {item.parent ? lineage(set, item.file) : item.picked ? t("포커스한 시안") : ""}
                   </span>
                   <span className="curation-figure-actions">{figureActions(item)}</span>
                 </figcaption>
               </figure>
             )) : <p className="curation-stage-empty curation-muted">{emptyStage}</p>}
           </div>
-          <section className="curation-strip" aria-label={t("{step} 후보", { step: stepNames[step] })}>{strip}</section>
+          <section className={`curation-strip${step === 2 ? " is-rows" : ""}`} aria-label={t("{step} 후보", { step: stepNames[step] })}>{strip}</section>
           <p className="curation-keys">
             <span><kbd>←</kbd> <kbd>→</kbd> {t("이동")}</span>
             <span><kbd>Space</kbd> {t("비교에 넣기")}</span>
-            <span><kbd>P</kbd> {t("찜")}</span>
+            <span><kbd>P</kbd> {t("포커스")}</span>
             <span><kbd>F</kbd> {t("최종")}</span>
-            <span><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> {t("단계 전환")}</span>
+            <span><kbd>1</kbd> <kbd>2</kbd> {t("단계 전환")}</span>
             <span><kbd>Esc</kbd> {t("닫기")}</span>
           </p>
         </section>
