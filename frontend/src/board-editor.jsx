@@ -31,6 +31,9 @@ import "./board.css";
 
 const emptySelection = { items: [], links: [] };
 const defaultViewport = { x: 0, y: 0, zoom: 1 };
+// What each canvas was left with when the owner switched away (FCV-063), by canvas path, for this page's life:
+// the view, the selection and, while the canvas is still at the revision it was left at, the undo steps.
+const leftOpen = new Map();
 const zoomKeys = ["Meta", "Control"];
 // Ctrl+click adds to the selection, Cmd+click on a Mac, where Ctrl+click opens the context menu (FCV-056).
 const multiSelectKey = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "") ? "Meta" : "Control";
@@ -81,11 +84,11 @@ function doubleClickedAt(event, node) {
   return { field: "title", offset: hit && title.contains(hit.node) ? Math.min(hit.offset, node.title.length) : node.title.length };
 }
 
-function useBoardDocument(initial, save) {
+function useBoardDocument(initial, save, steps) {
   const [board, setBoard] = useState(initial);
   const current = useRef(initial);
-  const past = useRef([]);
-  const future = useRef([]);
+  const past = useRef(steps?.past ?? []);
+  const future = useRef(steps?.future ?? []);
   const apply = useCallback((next) => {
     current.current = next;
     setBoard(next);
@@ -142,7 +145,7 @@ function useBoardDocument(initial, save) {
   }, []);
 
   return {
-    board, current, edit, history, replace, rebase, canUndo: past.current.length > 0, canRedo: future.current.length > 0,
+    board, current, edit, history, replace, rebase, past, future, canUndo: past.current.length > 0, canRedo: future.current.length > 0,
   };
 }
 
@@ -234,12 +237,15 @@ function BoardWorkspace({
   const rebaseRemote = useRef(null);
   const save = useCanvasSave(path, active.board, active.etag, useCallback((files) => stored.current?.(files), []),
     useCallback(() => checkRemote.current(), []), useCallback((base, theirs) => rebaseRemote.current(base, theirs), []));
-  const { board, current, edit, history, replace, rebase, canUndo, canRedo } = useBoardDocument(active.board, save.onChange);
+  // Coming back to a canvas finds it as it was left; a reload from a change elsewhere brings its own view.
+  const [returning] = useState(() => active.reloaded ? null : leftOpen.get(path) ?? null);
+  const { board, current, edit, history, replace, rebase, past: pastSteps, future: futureSteps, canUndo, canRedo } = useBoardDocument(
+    active.board, save.onChange, returning?.etag === active.etag ? returning : null);
   stored.current = (files) => replace((document) => withFileRefs(document, files));
   const flow = useReactFlow();
   // A reload keeps what was selected, where it still exists.
   const [selection, setSelection] = useState(() => {
-    const kept = active.selection;
+    const kept = active.selection ?? returning?.selection;
     if (!kept) return emptySelection;
     return {
       items: kept.items.filter((id) => kindOf(active.board, id)),
@@ -409,6 +415,17 @@ function BoardWorkspace({
   useEffect(() => flowStore.subscribe((state, previous) => {
     if (state.transform !== previous.transform) viewChanged();
   }), [flowStore, viewChanged]);
+  // Leaving keeps what coming back should find (FCV-063); the editor has saved by then.
+  const leaving = useRef(null);
+  leaving.current = () => {
+    const [x, y, zoom] = flowStore.getState().transform;
+    leftOpen.set(path, {
+      // Undo steps only on top of what was saved: a change that never saved would leave them on another board.
+      viewport: { x, y, zoom }, selection: selectionRef.current, etag: unsaved ? null : save.currentRevision(),
+      past: pastSteps.current, future: futureSteps.current,
+    });
+  };
+  useEffect(() => () => leaving.current(), []);
   const editing = editTarget.length > 0;
   useEffect(() => {
     if (!editing) save.flush().catch(() => {});
@@ -927,8 +944,8 @@ function BoardWorkspace({
             else setSelection({ items: [], links: [edge.id] });
           }}
           onPaneClick={() => { setSelection(emptySelection); finishEditing(); setExportMenu(false); }}
-          defaultViewport={board.viewport ?? defaultViewport}
-          fitView={!active.reloaded && (Boolean(active.fit) || window.matchMedia("(max-width: 640px)").matches)}
+          defaultViewport={returning?.viewport ?? board.viewport ?? defaultViewport}
+          fitView={!active.reloaded && !returning && (Boolean(active.fit) || window.matchMedia("(max-width: 640px)").matches)}
           fitViewOptions={{ padding: 0.16, maxZoom: 1 }}
           onMoveEnd={(event, viewport) => {
             // A pan or zoom is no revision (FCV-025): the viewport rides along with the next content save.
