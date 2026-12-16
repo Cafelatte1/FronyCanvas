@@ -5,6 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import { emptyBoard, validateBoard } from "../shared/board.mjs";
 import { isSnapshotId, listHistory, readSnapshot, recordWrite, sourceOf } from "./board-history.mjs";
 import { emit, endAll, subscribe } from "./events.mjs";
+import { holdElements } from "./element-locks.mjs";
 import { externalize } from "./externalize.mjs";
 import { fileId, has as hasFile, isFileId, meta as fileMeta, patchMeta, put, read as readFileBytes } from "./file-store.mjs";
 import { readSet, updateSet } from "./image-sets.mjs";
@@ -484,6 +485,21 @@ app.put("/api/projects/:projectId/canvases/:canvasId", async (req, res) => {
 app.get("/api/projects/:projectId/canvases/:canvasId/events", async (req, res) => {
   const { path } = await withProjectLock(req.params.projectId, () => canvasMetadata(req.params.projectId, req.params.canvasId));
   subscribe(path, res);
+});
+
+// What the open tab is editing (FCV-042): `{ ids, seq }` under the tab's own holder id, renewed while it
+// edits and `ids: []` when it stops; MCP writes leave those elements alone.
+const holderId = /^[A-Za-z0-9_-]{8,64}$/;
+app.put("/api/projects/:projectId/canvases/:canvasId/locks/:holder", async (req, res) => {
+  const { ids, seq } = req.body ?? {};
+  if (
+    !holderId.test(req.params.holder) || !Array.isArray(ids) || ids.length > 50 ||
+    ids.some((id) => typeof id !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(id)) ||
+    !Number.isSafeInteger(seq) || seq < 0
+  ) fail(400, "잠글 요소 목록이 올바르지 않습니다.");
+  await withProjectLock(req.params.projectId, () => canvasMetadata(req.params.projectId, req.params.canvasId));
+  holdElements(`${req.params.projectId}/${req.params.canvasId}`, req.params.holder, ids, seq);
+  res.sendStatus(204);
 });
 
 // Edit history (FCV-025): earlier boards kept by writeBoard, newest first.

@@ -32,6 +32,7 @@ paths:
   - "shared/board-merge.js"
   - "frontend/src/storage.js"
   - "test/board-merge.test.mjs"
+  - "frontend/src/board-editor.jsx"
 ---
 # Board, backup and clipboard formats
 - `validateBoard` in `shared/board.mjs` is the one gate for saves, canvas imports, backup restores and clipboard pastes: it accepts v1 (migrated through `migrateBoard`) or v2 and always returns v2 with `type: "fronycanvas-board"` (FCV-017) and empty `decorations`: legacy text, shapes and images become nodes with the same ids, annotation links undirected edges, pen strokes are dropped, so the app, export, clipboard and graph helpers handle only nodes, containers and edges. A stored `board.json` keeps its decorations until its next save, so readers of stored boards that skip `validateBoard` (file GC in `file-store.mjs`, history refs in `board-history.mjs`) still count decoration `fileId`s (FCV-033).
@@ -51,3 +52,4 @@ paths:
 - Every write to an existing canvas's `board.json` goes through `writeBoard` in `backend/index.mjs` (If-Match, `validateBoard`, externalize, snapshot, atomic write, `board` event) with its source from `X-FronyCanvas-Source` (`browser`, `mcp`, else `api`); only canvas creation and project import write a new `board.json` directly (FCV-025).
 - Edit history lives in `canvases/<c>/history/` (snapshots of `board.json` byte for byte and `index.json`, ≤100, kept on the first write, after 10 minutes, on a change of source and before a restore) on this machine only: zip backups leave it out, and the archive allow-list does not change for it (FCV-025).
 - Concurrent writers merge per unit (FCV-041): `shared/board-merge.js` splits a board into element × field-group units (content fields one by one, geometry, style, a container's node order, existence, start, each end; viewport, files and decorations are none). The open tab still PUTs the whole board with If-Match; on a 412, or a remote change while a card is edited or a field has focus, it merges the stored board under its changes since its last save (`mergeOnto`, its undo steps too) and saves again. Only a unit both sides changed, or a merge that fails `validateBoard`, stops saving with 저장 충돌 and the 복구본.
+- While a card is edited in place, or focus is in 선택 정보 with one element selected, the tab locks that element against MCP writes (`useEditLocks` in `frontend/src/live-board.js`) only while the page is visible, releasing it on every change of target and on `pagehide` (FCV-042).

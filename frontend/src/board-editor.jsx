@@ -22,7 +22,7 @@ import { BoardInspector, SelectionTitle, StoryPreview } from "./board-inspector.
 import { FlowOutline } from "./flow-outline.jsx";
 import { request, useCanvasSave } from "./storage.js";
 import { boardUnits, changedUnits, mergeOnto } from "../../shared/board-merge.js";
-import { isIdleFor } from "./live-board.js";
+import { isIdleFor, useEditLocks } from "./live-board.js";
 import { ImageCuration, imageStatus } from "./image-curation.jsx";
 import { ContainerCard, NodeCard } from "./board-item.jsx";
 import "./board.css";
@@ -244,6 +244,8 @@ function BoardWorkspace({
   });
   const [notice, setNotice] = useState(active.reloaded ? reloadedNotice : "");
   const [editingId, setEditingId] = useState(null);
+  // Focus inside 선택 정보: its one selected element is being edited there (FCV-042).
+  const [panelFocus, setPanelFocus] = useState(false);
   const [live, setLive] = useState({});
   const [preview, setPreview] = useState(null);
   const [problem, setProblem] = useState("");
@@ -352,6 +354,8 @@ function BoardWorkspace({
     if (node === curation) setCurationRefresh((count) => count + 1);
   };
   useEffect(() => { void checkRemote.current(); }, [editingId, curation]);
+  const panelTarget = selection.items.length + selection.links.length === 1 ? [...selection.items, ...selection.links] : [];
+  useEditLocks(path, editingId ? [editingId] : panelFocus ? panelTarget : []);
   useEffect(() => {
     if (!notice) return undefined;
     const timer = setTimeout(() => setNotice(""), 4000);
@@ -918,7 +922,9 @@ function BoardWorkspace({
       </div>
 
       {selectedCount > 0 && (!activeId || activeKind) && (
-        <aside className="selection-panel" aria-label="선택 정보" inert={busy ? "" : undefined}>
+        <aside className="selection-panel" aria-label="선택 정보" inert={busy ? "" : undefined}
+          onFocus={() => setPanelFocus(true)}
+          onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setPanelFocus(false); }}>
           <header className="selection-head">
             {activeKind
               ? <SelectionTitle key={activeId} board={board} id={activeId} kind={activeKind} update={update} />
