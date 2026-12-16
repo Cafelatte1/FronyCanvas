@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useState } from "react";
-import { nextChoices, propsError } from "../../shared/board-graph.js";
+import { nextChoices, propsError, textLimits } from "../../shared/board-graph.js";
 import { defaultLinkColor } from "./board-model.js";
 import { imageSrc } from "./image-files.js";
 import { colorsFor } from "./palette.js";
@@ -31,7 +31,7 @@ function TypeField({ value, used, onChange }) {
   return (
     <label className="board-field">
       <span>유형</span>
-      <input type="text" list={list} value={draft} maxLength={60}
+      <input type="text" list={list} value={draft} maxLength={textLimits.type}
         onChange={(event) => {
           setDraft(event.target.value);
           onChange(event.target.value.trim() || undefined);
@@ -63,7 +63,7 @@ function PropsEditor({ props, onChange }) {
     <div className="props-editor">
       {rows.map((row, index) => (
         <div className="prop-edit-row" role="group" aria-label={`속성 ${index + 1}`} key={index}>
-          <input type="text" aria-label="키" placeholder="키" value={row.key} maxLength={120}
+          <input type="text" aria-label="키" placeholder="키" value={row.key} maxLength={textLimits.propKey}
             onChange={(event) => change(rows.with(index, { ...row, key: event.target.value }))} />
           <input type="text" aria-label="값" placeholder="값" value={row.value} maxLength={10000}
             onChange={(event) => change(rows.with(index, { ...row, value: event.target.value }))} />
@@ -164,7 +164,7 @@ export function SelectionTitle({ board, id, kind, update }) {
       <div className="selection-title">
         <span className="selection-kind">{titledKinds[kind]}</span>
         <input type="text" className="selection-title-input" aria-label="제목" value={element.title}
-          placeholder={`제목 없는 ${titledKinds[kind]}`} maxLength={kind === "edge" ? 5000 : 500}
+          placeholder={`제목 없는 ${titledKinds[kind]}`} maxLength={textLimits.title}
           onChange={(event) => update(id, { title: event.target.value })}
           onKeyDown={(event) => {
             if (event.key === "Enter" && !event.nativeEvent.isComposing) event.currentTarget.blur();

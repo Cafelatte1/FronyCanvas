@@ -2071,7 +2071,8 @@ test("while the owner types in a node, an MCP edit adds a long node beside it an
     await savedPill(page);
     await expect.poll(async () => (await tool("read_canvas", { bodies: [] })).nodes.find((item) => item.id === "idea").locked_by).toBe("owner");
 
-    const long = "눈보라가 산장을 덮었다. ".repeat(400);
+    // As long as a body may be (FCV-044).
+    const long = "눈보라가 산장을 덮었다. ".repeat(230).slice(0, 3000);
     const added = await tool("edit_canvas", {
       revision: read.revision, changes: { add_nodes: [{ ref: "n", title: "LLM 대화 연출", body: long, x: 700, y: 80, width: 860, height: 600 }] },
     });
@@ -2099,6 +2100,29 @@ test("while the owner types in a node, an MCP edit adds a long node beside it an
   } finally {
     await client.close();
   }
+});
+
+test("a node's title stops at 50 characters and its body at 3000, with the count shown while editing (FCV-044)", async ({ page, request }, info) => {
+  const name = `Limits ${info.project.name}`;
+  const { path } = await liveCanvas(request, name, [node("a", "한 장면")]);
+  await open(page, name, "Board");
+  await page.locator('[data-item-id="a"]').dblclick();
+  await page.getByRole("textbox", { name: "노드 제목" }).fill("제".repeat(60));
+  await expect(page.getByRole("textbox", { name: "노드 제목" })).toHaveValue("제".repeat(50));
+  const body = page.getByRole("textbox", { name: "노드 설명 (Markdown)" });
+  await body.fill("본".repeat(2000));
+  const count = page.locator(".node-body-count");
+  await expect(count).toHaveText("본문 2,000 / 3,000자");
+  await expect(count).not.toHaveClass(/is-full/);
+  await body.fill("본".repeat(3100));
+  await expect(body).toHaveValue("본".repeat(3000));
+  await expect(count).toHaveText("본문 3,000 / 3,000자");
+  await expect(count).toHaveClass(/is-full/);
+  await page.keyboard.press("Escape");
+  await expect(count).toHaveCount(0);
+  await savedPill(page);
+  const stored = (await (await request.get(path)).json()).nodes[0];
+  expect([stored.title.length, stored.body.length]).toEqual([50, 3000]);
 });
 
 test("변경 이력 lists the version before an outside write and restores it", async ({ page, request }, info) => {
