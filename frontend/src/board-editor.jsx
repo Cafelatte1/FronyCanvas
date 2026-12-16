@@ -442,12 +442,13 @@ function BoardWorkspace({
           kind: "node", node, look: { ...layout, width: at.width, height: at.height },
           src: imageSrc(board, projectPath, node.image, { thumb: true }),
           role: nodeKind(board, node.id), dark, editing, editAt: editing ? editStart.current : null, update, finish: finishEditing, pickImage, openImages,
+          alone: selection.items.length === 1 && !selection.links.length,
           imageStatus: imageStatus(imageSets[node.id]), release: parent ? releaseNode : undefined,
         },
       };
     });
     return [...containers, ...cards];
-  }, [board, live, selection.items, colorMode, editingId, update, finishEditing, pickImage, openImages, releaseNode, imageSets, projectPath]);
+  }, [board, live, selection.items, selection.links.length, colorMode, editingId, update, finishEditing, pickImage, openImages, releaseNode, imageSets, projectPath]);
 
   // Fetch the selection's stored images ahead, so a copy can put them inline at once.
   useEffect(() => {

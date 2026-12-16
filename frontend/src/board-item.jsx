@@ -66,6 +66,16 @@ function InlineActions({ children }) {
   return <div className="node-edit-actions nodrag nopan" onClick={stop}>{children}</div>;
 }
 
+// A toolbar button whose name shows at once as a tooltip in the interface's look, in place of the browser's
+// late `title` (FCV-054).
+function ToolButton({ label, icon, onClick }) {
+  return (
+    <button type="button" className="board-tool icon-tool" aria-label={label} data-tip={label} onClick={onClick}>
+      <BoardIcon icon={icon} size={16} />
+    </button>
+  );
+}
+
 function finishWith(finish) {
   return (event) => {
     if (event.isComposing || event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return;
@@ -166,7 +176,7 @@ function CardContent({ node, role, src, imageStatus, editing, update, firstEdit,
 }
 
 // A story node: an index card with its type chip, first props and Markdown body.
-export const NodeCard = memo(function NodeCard({ data, selected, isConnectable }) {
+export const NodeCard = memo(function NodeCard({ data, selected, isConnectable, dragging }) {
   const { node, look, src, role, dark, editing, update, finish, pickImage, openImages, imageStatus, release } = data;
   const { id } = node;
   const { width, height, roughness, strokeWidth } = look;
@@ -239,19 +249,15 @@ export const NodeCard = memo(function NodeCard({ data, selected, isConnectable }
             {t("본문 {count} / {max}자", { count: node.body.length.toLocaleString(locale), max: textLimits.body.toLocaleString(locale) })}
           </p>
         )}
-        {editing && (
+        {/* Its actions need no typing, so they show for a node selected alone too, not only while editing (FCV-054). */}
+        {(editing || (selected && data.alone && !dragging)) && (
           <InlineActions>
-            <button type="button" className="board-tool icon-tool"
-              aria-label={src ? t("대표 이미지 변경") : t("대표 이미지 추가")} title={src ? t("대표 이미지 변경") : t("대표 이미지 추가")}
-              onClick={() => pickImage(id)}><BoardIcon icon="image" size={16} /></button>
-            <button type="button" className="board-tool icon-tool" aria-label={t("이미지 고르기")} title={t("이미지 고르기")}
-              onClick={() => openImages(id)}><BoardIcon icon="images" size={16} /></button>
-            <button type="button" className="board-tool icon-tool" aria-label={t("높이 맞춤")} title={t("높이 맞춤")}
-              onClick={fitHeight}><BoardIcon icon="fitHeight" size={16} /></button>
+            <ToolButton label={src ? t("대표 이미지 변경") : t("대표 이미지 추가")} icon="image" onClick={() => pickImage(id)} />
+            <ToolButton label={t("이미지 고르기")} icon="images" onClick={() => openImages(id)} />
+            <ToolButton label={t("높이 맞춤")} icon="fitHeight" onClick={fitHeight} />
             {release && (
               // Dragging a node to its container's edge grows the container, so leaving it is a button (FCV-053).
-              <button type="button" className="board-tool icon-tool" aria-label={t("컨테이너에서 빼기")} title={t("컨테이너에서 빼기")}
-                onClick={() => release(id)}><BoardIcon icon="release" size={16} /></button>
+              <ToolButton label={t("컨테이너에서 빼기")} icon="release" onClick={() => release(id)} />
             )}
           </InlineActions>
         )}
