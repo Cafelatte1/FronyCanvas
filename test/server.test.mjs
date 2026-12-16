@@ -143,13 +143,12 @@ test("a zip backup restores boards, candidate sets, files and metadata as they w
     { id: "road", title: "길", body: "", props: [] },
   ] });
   await save(old, { ...emptyBoard(), decorations: [{ id: "pic", type: "image", x: 0, y: 0, width: 30, height: 30, fileId: decoration }] });
-  // Candidates: two picks with Refine images on one node, an unpicked Retrieval on another.
+  // Candidates: three drafts on one node, two of them with Refine images, and a draft on another.
   const sets = `/${project.id}/canvases/${story.id}/images`;
   const add = async (path, png) => (await (await request(path, "POST", { data: png.toString("base64"), mimeType: "image/png", generation: { tool: "Codex CLI" } })).json());
   await request(`${sets}/cabin/retrieval`, "POST", { file: finalId });
   const second = (await add(`${sets}/cabin/retrieval`, await noisePng(40, 40))).set.retrieval[1].file;
   await add(`${sets}/cabin/retrieval`, await noisePng(41, 40));
-  for (const file of [finalId, second]) await request(`${sets}/cabin/retrieval/${file}/picked`, "PUT", { picked: true });
   await add(`${sets}/cabin/refine/${finalId}`, await noisePng(50, 30));
   await add(`${sets}/cabin/refine/${second}`, await noisePng(51, 30));
   await add(`${sets}/road/retrieval`, await noisePng(42, 40));
@@ -180,7 +179,8 @@ test("a zip backup restores boards, candidate sets, files and metadata as they w
   assert.deepEqual(meta.extra, { 장면: "산장", 메모: "고침" });
   assert.equal(meta.history.length, 1);
   const set = (await (await request(`/${restored.id}/canvases/${restored.canvases[0].id}/images/cabin`)).json()).set;
-  assert.deepEqual(set.retrieval.filter((item) => item.picked).map((item) => item.file), [finalId, second]);
+  assert.deepEqual(set.retrieval.slice(0, 2).map((item) => item.file), [finalId, second]);
+  assert.deepEqual(Object.keys(set.refine).sort(), [finalId, second].sort());
   assert.equal((await request(`/${restored.id}/files/${finalId}`)).status, 200);
 });
 
@@ -439,7 +439,7 @@ async function refusedWith(response, status, code) {
   return body;
 }
 
-test("image candidate endpoints add, pick, refine and remove, and answer { set, meta }", async () => {
+test("image candidate endpoints add, refine and remove, and answer { set, meta }", async () => {
   const { project, canvas, sets, set } = await canvasWithNode("Candidates");
   const empty = await (await request(set)).json();
   assert.deepEqual(empty, { set: { schema: 1, node: "scene-1", retrieval: [], refine: {} }, meta: {} });
@@ -454,7 +454,8 @@ test("image candidate endpoints add, pick, refine and remove, and answer { set, 
   const uploaded = await request(`${set}/retrieval`, "POST", { data: a.toString("base64"), mimeType: "image/png", name: "a.png", generation, extra: { 장면: 3 } });
   assert.equal(uploaded.status, 200, await uploaded.clone().text());
   const first = await uploaded.json();
-  assert.deepEqual(first.set.retrieval.map((item) => [item.file, item.picked]), [[sha(a), false]]);
+  assert.deepEqual(first.set.retrieval.map((item) => Object.keys(item)), [["file", "addedAt"]]);
+  assert.equal(first.set.retrieval[0].file, sha(a));
   assert.deepEqual(first.meta[sha(a)].generation, generation);
   assert.deepEqual(first.meta[sha(a)].extra, { 장면: 3 });
 
@@ -469,14 +470,12 @@ test("image candidate endpoints add, pick, refine and remove, and answer { set, 
   await refusedWith(await request(`${set}/refine/${"e".repeat(64)}`, "POST", { data: c.toString("base64"), mimeType: "image/png" }), 400, "unknown_file");
   // The refused upload was not stored.
   assert.equal((await request(`/${project.id}/files/${sha(c)}/meta`)).status, 404);
-  // Any draft takes refined images, focused or not (FCV-070).
+  // Any draft takes refined images (FCV-070).
   const refined = await (await request(`${set}/refine/${sha(a)}`, "POST", { data: c.toString("base64"), mimeType: "image/png", generation: { upscale: 2 } })).json();
   assert.deepEqual(refined.set.refine, { [sha(a)]: [{ file: sha(c), addedAt: refined.set.refine[sha(a)][0].addedAt }] });
   assert.equal(refined.meta[sha(c)].generation.upscale, 2);
-  const picked = await (await request(`${set}/retrieval/${sha(a)}/picked`, "PUT", { picked: true })).json();
-  assert.equal(picked.set.retrieval[0].picked, true);
-  const unpicked = await (await request(`${set}/retrieval/${sha(a)}/picked`, "PUT", { picked: false })).json();
-  assert.deepEqual([unpicked.set.retrieval[0].picked, unpicked.set.refine[sha(a)].length], [false, 1]);
+  // Drafts are no longer focused, so the focus route is gone (FCV-072).
+  assert.equal((await request(`${set}/retrieval/${sha(a)}/picked`, "PUT", { picked: true })).status, 404);
 
   const removing = await refusedWith(await request(`${set}/retrieval/${sha(a)}`, "DELETE"), 409, "has_refines");
   assert.equal(removing.message, "다듬은 이미지를 먼저 빼세요");
@@ -486,7 +485,7 @@ test("image candidate endpoints add, pick, refine and remove, and answer { set, 
   assert.equal(listed.sets["scene-1"].retrieval.length, 2);
 
   const sidecar = join(dataDir, "projects", project.id, "canvases", canvas.id, "images", "scene-1.json");
-  assert.deepEqual(JSON.parse(await readFile(sidecar, "utf8")), unpicked.set);
+  assert.deepEqual(JSON.parse(await readFile(sidecar, "utf8")), refined.set);
 
   assert.deepEqual((await (await request(`${set}/refine/${sha(a)}/${sha(c)}`, "DELETE")).json()).set.refine, {});
   await refusedWith(await request(`${set}/refine/${sha(a)}/${sha(c)}`, "DELETE"), 400, "unknown_file");
@@ -496,7 +495,7 @@ test("image candidate endpoints add, pick, refine and remove, and answer { set, 
   assert.equal((await request(`/${project.id}/files/${sha(a)}/meta`)).status, 200);
 });
 
-test("image candidate limits hold through the API: the 21st file, a 5th focus and a 5th Refine are refused", async () => {
+test("image candidate limits hold through the API: the 21st file and a 5th Refine are refused", async () => {
   const { project, set } = await canvasWithNode("Candidate limits");
   const ids = [];
   for (let n = 0; n < 21; n += 1) {
@@ -510,10 +509,7 @@ test("image candidate limits hold through the API: the 21st file, a 5th focus an
   const { set: full } = await (await request(set)).json();
   assert.equal(full.retrieval.length, 20);
 
-  const [first, , , , fifth] = full.retrieval.map((item) => item.file);
-  for (const { file } of full.retrieval.slice(0, 4)) assert.equal((await request(`${set}/retrieval/${file}/picked`, "PUT", { picked: true })).status, 200);
-  await refusedWith(await request(`${set}/retrieval/${fifth}/picked`, "PUT", { picked: true }), 409, "picks_full");
-  await refusedWith(await request(`${set}/retrieval/${fifth}/picked`, "PUT", { picked: "yes" }), 400, "invalid_request");
+  const [first] = full.retrieval.map((item) => item.file);
 
   for (let n = 0; n < 4; n += 1) {
     const png = await noisePng(30, 10 + n);

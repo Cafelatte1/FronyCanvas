@@ -8,7 +8,7 @@ import { crc32, deflateSync } from "node:zlib";
 import sharp from "sharp";
 import { has, imageSize, list, meta, patchMeta, put, read, unused } from "../backend/file-store.mjs";
 import { readSet, updateSet } from "../backend/image-sets.mjs";
-import { addRefine, addRetrieval, emptySet, setPicked } from "../shared/image-set.mjs";
+import { addRefine, addRetrieval, emptySet } from "../shared/image-set.mjs";
 
 // Header-only fixtures for the header reader. Non-square, so a width/height swap fails. Sizes checked outside this parser: `file` for PNG,
 // JPEG, VP8 and GIF; `sips` and `ffprobe` for VP8L. For VP8X, `sips` read 300x200 from this exact file,
@@ -264,7 +264,7 @@ test("unused counts the files in image candidate sidecars, which outlive their n
     (await put(dir, await encoded["image/png"](w, h), "image/png")).id));
   const canvas = join(dir, "canvases", "c1");
   await mkdir(canvas, { recursive: true });
-  await updateSet(canvas, "gone-node", (set) => addRefine(setPicked(addRetrieval(set, kept), kept, true), kept, refined));
+  await updateSet(canvas, "gone-node", (set) => addRefine(addRetrieval(set, kept), kept, refined));
   // The node is no longer on any board; its sidecar still holds both files.
   assert.deepEqual(await unused(dir, []), [orphan]);
 }));

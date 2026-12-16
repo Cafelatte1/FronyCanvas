@@ -16,7 +16,7 @@ import { startMcp } from "./mcp.mjs";
 import { authConfig } from "./mcp-auth.mjs";
 import { archiveName, buildArchive, description, parseArchive, title } from "./project-archive.mjs";
 import {
-  addRefine, addRetrieval, isNodeId, removeRefine, removeRetrieval, setFiles, setPicked,
+  addRefine, addRetrieval, isNodeId, removeRefine, removeRetrieval, setFiles,
 } from "../shared/image-set.mjs";
 
 const app = express();
@@ -804,9 +804,6 @@ app.post(`${imageSets}/:nodeId/retrieval`, (req, res) =>
 
 app.delete(`${imageSets}/:nodeId/retrieval/:file`, (req, res) =>
   changeSet(req, res, (set) => removeRetrieval(set, req.params.file)));
-
-app.put(`${imageSets}/:nodeId/retrieval/:file/picked`, (req, res) =>
-  changeSet(req, res, (set) => setPicked(set, req.params.file, req.body?.picked)));
 
 app.post(`${imageSets}/:nodeId/refine/:parent`, (req, res) =>
   changeSet(req, res, (set, id) => addRefine(set, req.params.parent, id), req.body ?? {}));

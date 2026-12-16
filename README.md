@@ -74,7 +74,7 @@ A board request is limited to 48 MiB and a project zip to 1 GiB.
 
 ## Image candidates API
 
-Each node can collect image candidates: up to 20 **Retrieval** images (shown as **Drafts**, 시안), up to 4 of them focused (`picked`, 포커스), and up to 4 **Refine** images (**Refine**, 다듬기) linked to any draft. **Image work** on a node, or a double-click on its image, shows the drafts as 4:5 tiles, lines each focused draft up with the images refined from it, and makes any of them the node's **Final** image. FronyCanvas makes no images itself; other tools add them over the local API. `<p>` and `<c>` are the project and canvas ids from the app's URLs or from `GET /api/projects`, and `<node>` is the node's id in the saved board.
+Each node can collect image candidates: up to 20 **Retrieval** images (shown as **Drafts**, 시안) and up to 4 **Refine** images (**Refine**, 다듬기) linked to any draft. **Image work** on a node, or a double-click on its image, lists the drafts as 4:5 tiles, shows the one you click large with its draft and the images refined from it underneath, and makes any of them the node's **Final** image. FronyCanvas makes no images itself; other tools add them over the local API. `<p>` and `<c>` are the project and canvas ids from the app's URLs or from `GET /api/projects`, and `<node>` is the node's id in the saved board.
 
 Upload an image to Retrieval in one call, with what made it in `generation` (known keys only: `model`, `provider`, `tool`, `toolVersion`, `createdAt`, `prompt`, `negativePrompt`, `seed`, `size`, `quality`, `style`, `upscale`, `references`) and anything else in `extra`:
 
@@ -90,19 +90,16 @@ curl -X POST http://127.0.0.1:5000/api/projects/<p>/canvases/<c>/images/<node>/r
 
 `data` is the image file as base64 (PNG, JPEG, WebP or GIF, up to 32 MiB). An image already in the project can be added by id instead: `-d '{"file": "<sha256>"}'`. Every call answers `{ "set": …, "meta": { "<sha256>": … } }`.
 
-Focus a Retrieval image (optional: it only puts it first in 다듬기 and tells a generator what to refine), then add a refined version of it:
+Add a refined version of a Retrieval image:
 
 ```sh
-curl -X PUT http://127.0.0.1:5000/api/projects/<p>/canvases/<c>/images/<node>/retrieval/<sha256>/picked \
-  -H 'Content-Type: application/json' -d '{"picked": true}'
-
 curl -X POST http://127.0.0.1:5000/api/projects/<p>/canvases/<c>/images/<node>/refine/<draft sha256> \
   -H 'Content-Type: application/json' \
   -d '{"data": "iVBORw0KGgo...", "mimeType": "image/png",
        "generation": {"model": "gpt-image-1", "upscale": 2, "references": ["<draft sha256>"]}}'
 ```
 
-`GET …/images/<node>` reads the set; `DELETE …/retrieval/<sha256>` and `DELETE …/refine/<parent>/<sha256>` take an image out of it (the stored file stays). An error answers `{ "code": …, "message": … }`: `retrieval_full`, `picks_full`, `refine_full`, `has_refines` (take the Refine images out before their draft), `duplicate`, `unknown_file`, `file_not_found` or `node_not_found` (save the canvas first).
+`GET …/images/<node>` reads the set; `DELETE …/retrieval/<sha256>` and `DELETE …/refine/<parent>/<sha256>` take an image out of it (the stored file stays). An error answers `{ "code": …, "message": … }`: `retrieval_full`, `refine_full`, `has_refines` (take the Refine images out before their draft), `duplicate`, `unknown_file`, `file_not_found` or `node_not_found` (save the canvas first).
 
 ## Running on a server
 

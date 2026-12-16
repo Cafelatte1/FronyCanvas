@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { strToU8, unzipSync, zipSync } from "fflate";
 import sharp from "sharp";
 import { emptyBoard, validateBoard } from "../shared/board.mjs";
-import { addRefine, addRetrieval, setPicked } from "../shared/image-set.mjs";
+import { addRefine, addRetrieval } from "../shared/image-set.mjs";
 import { patchMeta, put } from "../backend/file-store.mjs";
 import { updateSet } from "../backend/image-sets.mjs";
 import { archiveLimits, archiveName, buildArchive, parseArchive } from "../backend/project-archive.mjs";
@@ -49,7 +49,8 @@ before(async () => {
   await updateSet(first, "cabin", (set) => {
     let next = addRetrieval(set, ids.final, "2026-12-14T09:30:00.000Z");
     next = addRetrieval(next, ids.candidate, "2026-12-14T09:31:00.000Z");
-    next = setPicked(next, ids.final, true);
+    // A focus mark stored before FCV-072 still travels through a backup.
+    next = { ...next, retrieval: next.retrieval.map((item) => item.file === ids.final ? { ...item, picked: true } : item) };
     return addRefine(next, ids.final, ids.refine, "2026-12-14T09:32:00.000Z");
   });
   // A sidecar whose node was deleted stays behind on disk but not in the archive.
