@@ -164,7 +164,7 @@ test("tools/list shows every tool with a description within 2 KB, and the instru
     const { tools } = await client.listTools();
     assert.deepEqual(tools.map((tool) => tool.name), [
       "help", "list_projects", "read_project", "read_canvas", "find_text", "edit_project_description", "copy_nodes", "move_nodes", "create_project", "rename_project", "rename_canvas", "create_canvas", "edit_canvas", "list_image_candidates",
-      "pick_image_candidate", "set_final_image", "view_image", "list_canvas_versions", "restore_canvas_version",
+      "set_final_image", "view_image", "list_canvas_versions", "restore_canvas_version",
     ]);
     for (const tool of tools) assert.ok(Buffer.byteLength(tool.description) <= 2048, `${tool.name}: ${tool.description.length}`);
     const guide = (await client.callTool({ name: "help", arguments: {} })).content[0].text;
@@ -740,17 +740,14 @@ test("create_canvas, image candidates, view_image and set_final_image", async ()
       files.push(answer.set.retrieval.at(-1).file);
     }
     const listed = await call(client, "list_image_candidates", { project_id: project.id, canvas_id: canvas.id, node_id: "intro" });
-    assert.deepEqual(listed.value.retrieval.map((item) => [item.code, item.file, item.picked, item.width, item.generation.seed]),
+    assert.deepEqual(listed.value.retrieval.map((item) => [item.code, item.file, "picked" in item, item.width, item.generation.seed]),
       [["R-01", files[0], false, 320, 320], ["R-02", files[1], false, 240, 240], ["R-03", files[2], false, 200, 200]]);
     assert.equal(listed.value.final, null);
 
-    // Up to four are focused (FCV-070); the fifth is picks_full, covered in image-set.test.mjs.
-    let focused;
-    for (const file of files) {
-      focused = await call(client, "pick_image_candidate", { project_id: project.id, canvas_id: canvas.id, node_id: "intro", file, picked: true });
-      assert.equal(focused.isError, false);
-    }
-    assert.deepEqual(focused.value.picks.map(({ code }) => code), ["R-01", "R-02", "R-03"]);
+    // A client holding the tool list from before FCV-072 learns the focus tool is gone and what to do instead.
+    const removed = await call(client, "pick_image_candidate", { project_id: project.id, canvas_id: canvas.id, node_id: "intro", file: files[0], picked: true });
+    assert.deepEqual([removed.isError, removed.value.code, removed.value.next_tool], [true, "unknown_tool", "help"]);
+    assert.match(removed.value.message, /was removed in 0\.13.*Ask the owner which draft to refine/);
 
     const image = await client.callTool({ name: "view_image", arguments: { project_id: project.id, file: files[1] } });
     assert.equal(image.content[0].type, "image");
@@ -767,7 +764,7 @@ test("create_canvas, image candidates, view_image and set_final_image", async ()
     assert.equal((await rest(`/${project.id}/canvases/${canvas.id}`)).nodes[0].image, files[1]);
     const after = await call(client, "read_canvas", { project_id: project.id, canvas_id: canvas.id });
     assert.equal(after.value.revision, final.value.revision);
-    assert.deepEqual(after.value.images.intro, { retrieval: 3, picks: 3, refine: 0, final: { file: files[1], code: "R-02" } });
+    assert.deepEqual(after.value.images.intro, { retrieval: 3, refine: 0, final: { file: files[1], code: "R-02" } });
   } finally {
     await client.close();
   }

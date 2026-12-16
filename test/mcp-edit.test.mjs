@@ -420,7 +420,6 @@ test("errors map to { code, message, retryable, next_tool } with an English mess
     [{ status: 404, code: "snapshot_not_found" }, "snapshot_not_found", false, "list_canvas_versions"],
     [{ status: 404, code: "file_not_found" }, "file_not_found", false, "list_image_candidates"],
     [{ status: 400, code: "unknown_file" }, "unknown_file", false, "list_image_candidates"],
-    [{ status: 409, code: "picks_full" }, "picks_full", false, "pick_image_candidate"],
     [{ status: 409, code: "has_refines" }, "has_refines", false, "list_image_candidates"],
     [{ status: 400, code: "invalid_set" }, "invalid_set", false, "list_image_candidates"],
     [{ status: 400, code: "invalid_request" }, "invalid_request", false, "help"],
@@ -433,7 +432,7 @@ test("errors map to { code, message, retryable, next_tool } with an English mess
     assert.deepEqual([answer.code, answer.retryable, answer.next_tool], [code, retryable, next], code);
     assert.doesNotMatch(answer.message, /[가-힣]/, code);
   }
-  for (const code of ["picks_full", "has_refines", "refine_full", "retrieval_full", "duplicate"]) {
+  for (const code of ["has_refines", "refine_full", "retrieval_full", "duplicate"]) {
     assert.notEqual(toolError({ code }).message, code);
   }
   const change = toolError(Object.assign(new Error("add_edges[2].to: no node"), { code: "invalid_change" }));

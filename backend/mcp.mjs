@@ -13,7 +13,7 @@ import { emptyBoard, validateBoard } from "../shared/board.mjs";
 import { removeElements, textLimits, updateContent } from "../shared/board-graph.js";
 import { boardUnits, changedUnits, describeUnit, unitElement } from "../shared/board-merge.js";
 import {
-  finalCandidates, isNodeId, locate, retrievalCode, setFiles, setPicked, summary,
+  finalCandidates, isNodeId, locate, retrievalCode, setFiles, summary,
 } from "../shared/image-set.mjs";
 import { isSnapshotId, listHistory, readSnapshot } from "./board-history.mjs";
 import { isFileId, meta as fileMeta, read as readFileBytes } from "./file-store.mjs";
@@ -37,6 +37,11 @@ const descriptionLimit = 20_000;
 
 const statusCodes = { 400: "bad_request", 404: "not_found", 409: "conflict", 412: "stale_revision", 413: "too_large" };
 // code -> [retryable, next tool, English message]; a null message keeps the error's own (built in English here).
+// Tools a client may still list from before they were removed, and what to do instead.
+const removedTools = {
+  pick_image_candidate: "pick_image_candidate was removed in 0.13: drafts are no longer focused or shortlisted. Ask the owner which draft to refine, and call list_image_candidates to see the candidates.",
+};
+
 const errorTable = {
   stale_revision: [true, "read_canvas", "This revision is too old to compare with the canvas now (read over an hour ago, or before the server restarted). Call read_canvas (bodies: [] is enough for the structure) for the current revision, redo the change on what it shows, then call again."],
   edit_conflict: [true, "read_canvas", null],
@@ -49,7 +54,6 @@ const errorTable = {
   snapshot_not_found: [false, "list_canvas_versions", "This canvas has no such version. Call list_canvas_versions for the version ids."],
   file_not_found: [false, "list_image_candidates", "This project has no such image file. Take file ids from list_image_candidates or read_canvas."],
   unknown_file: [false, "list_image_candidates", "That file is not one of this node's image candidates. Call list_image_candidates for the node's files."],
-  picks_full: [false, "pick_image_candidate", "Four candidates are already picked (focused). Unpick one with pick_image_candidate (picked: false) first, then pick this one."],
   has_refines: [false, "list_image_candidates", "This Retrieval image has Refine images, so it cannot be removed until they are; images are removed in the FronyCanvas app. Call list_image_candidates to see them."],
   refine_full: [false, "list_image_candidates", "This Retrieval image already has the most Refine images it can hold."],
   retrieval_full: [false, "list_image_candidates", "This node already has the most Retrieval candidates it can hold."],
@@ -289,7 +293,7 @@ This guide is for FronyCanvas ${packageInfo.version}. If a tool named here is mi
 - \`rename_project\`, \`rename_canvas\`: a new name.
 - \`edit_canvas\`: every content change to a canvas, in one call.
 - \`copy_nodes\`, \`move_nodes\`: nodes and containers to another canvas of the project, with their bodies, images and the edges among them; the answer maps each old id to its new one.
-- \`list_image_candidates\`, \`pick_image_candidate\`, \`set_final_image\`, \`view_image\`: a node's image candidates.
+- \`list_image_candidates\`, \`set_final_image\`, \`view_image\`: a node's image candidates.
 - \`list_canvas_versions\`, \`restore_canvas_version\`: the canvas's edit history.
 - \`help\`: this guide.
 
@@ -329,8 +333,9 @@ A long canvas need not be read whole. \`find_text\` shows where a phrase appears
 
 ## Image candidates
 Outside image generators add candidates to a node through the app's REST API; they cannot be added here.
-- **Retrieval** candidates (the app calls this step 시안, Drafts) are coded R-01, R-02, ... up to 20. Up to four are **picked**, which the app calls 포커스 (focus): the owner's shortlist to refine, shown first in the app's 다듬기 view.
-- Any Retrieval image may get up to four **Refine** images (the app's 다듬기), coded after it: R-04-1, R-04-2, ... Use the app's names when talking to the owner; the tools and fields keep retrieval, refine and picked.
+- **Retrieval** candidates (the app calls them 시안, Drafts) are coded R-01, R-02, ... up to 20, in the order they were added.
+- Any Retrieval image may get up to four **Refine** images (the app's 다듬기), coded after it: R-04-1, R-04-2, ... There is no shortlist: to know which draft to refine, ask the owner. Use the app's names when talking to the owner; the tools and fields keep retrieval and refine.
+- Codes follow the order: taking an image out renumbers the ones after it, so read the candidates again after a removal.
 - The **final** image is the node's \`image\`, chosen with \`set_final_image\` from any of the node's candidates, Retrieval or Refine.
 - \`view_image\` shows a 480 px thumbnail.
 
@@ -441,18 +446,9 @@ const tools = [
   },
   {
     name: "list_image_candidates",
-    description: "Use when the person asks about the pictures or image options for a scene: which candidates exist, which are focused (picked), which is shown, or how one was generated. Needs project_id and canvas_id from list_projects and node_id from read_canvas. Returns the node's Retrieval candidates (R-01, R-02, ...) and Refine images (R-01-1, ...), each with file, picked, addedAt, width, height, its generation details (model, prompt, seed, ...) and extra, plus the node's final image. To look at one, use view_image.",
+    description: "Use when the person asks about the pictures or image options for a scene: which candidates exist, which is shown, or how one was generated. Needs project_id and canvas_id from list_projects and node_id from read_canvas. Returns the node's Retrieval candidates (R-01, R-02, ...) and Refine images (R-01-1, ...), each with file, addedAt, width, height, its generation details (model, prompt, seed, ...) and extra, plus the node's final image. To look at one, use view_image.",
     inputSchema: object({ project_id: projectId, canvas_id: canvasId, node_id: nodeId }, ["project_id", "canvas_id", "node_id"]),
     annotations: { readOnlyHint: true },
-  },
-  {
-    name: "pick_image_candidate",
-    description: "Use when the person wants to focus (포커스, pick, shortlist) or unfocus a draft image for a scene, usually the ones to refine next. Needs node_id from read_canvas and file from list_image_candidates. At most four Retrieval candidates are picked at once; on picks_full unpick one first. Unpicking keeps its Refine images. Does not change which image the scene shows; use set_final_image for that.",
-    inputSchema: object({
-      project_id: projectId, canvas_id: canvasId, node_id: nodeId, file: fileArg,
-      picked: { type: "boolean", description: "true to pick, false to unpick." },
-    }, ["project_id", "canvas_id", "node_id", "file", "picked"]),
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
   },
   {
     name: "set_final_image",
@@ -699,7 +695,7 @@ function handlers(store) {
         if (!set.retrieval.length) continue;
         const tally = summary(set);
         images[node.id] = {
-          retrieval: tally.retrieval, picks: tally.picked, refine: tally.refine,
+          retrieval: tally.retrieval, refine: tally.refine,
           final: node.image ? { file: node.image, code: locate(set, node.image)?.code ?? null } : null,
         };
       }
@@ -755,7 +751,7 @@ function handlers(store) {
       const image = board.nodes.find((node) => node.id === node_id)?.image;
       const retrieval = [];
       for (const item of set.retrieval) {
-        retrieval.push({ code: retrievalCode(set, item.file), file: item.file, picked: item.picked, addedAt: item.addedAt, ...await imageInfo(project_id, item.file) });
+        retrieval.push({ code: retrievalCode(set, item.file), file: item.file, addedAt: item.addedAt, ...await imageInfo(project_id, item.file) });
       }
       const refine = [];
       for (const item of finalCandidates(set).filter((entry) => entry.parent)) {
@@ -765,15 +761,6 @@ function handlers(store) {
       return text({
         node: node_id, retrieval, refine,
         final: image ? { file: image, code: locate(set, image)?.code ?? null } : null,
-      });
-    },
-
-    async pick_image_candidate({ project_id, canvas_id, node_id, file, picked }) {
-      const { canvasPath } = await store.storedNode({ projectId: project_id, canvasId: canvas_id, nodeId: node_id });
-      const set = await updateSet(canvasPath, node_id, async (current) => setPicked(current, file, picked));
-      return text({
-        node: node_id, file, picked,
-        picks: set.retrieval.filter((item) => item.picked).map((item) => ({ code: retrievalCode(set, item.file), file: item.file })),
       });
     },
 
@@ -876,7 +863,7 @@ export function buildServer(store, caller = "local") {
     const tool = byName.get(name);
     const problem = tool && schemaError(tool.inputSchema, args);
     let result;
-    if (!tool) result = errorResult({ code: "unknown_tool", message: `There is no tool "${name}". Call help for the list.` }, name);
+    if (!tool) result = errorResult({ code: "unknown_tool", message: removedTools[name] ?? `There is no tool "${name}". Call help for the list.` }, name);
     else if (problem) result = errorResult({ code: "invalid_arguments", message: `${problem}. See the tool's inputSchema.` }, name);
     else {
       try {

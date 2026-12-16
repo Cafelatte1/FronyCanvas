@@ -9,6 +9,8 @@
   --faint: #8C8275;
   --line: #C9BFAF;
   --hover: #E9E2D4;
+  /* Behind an image being judged, so it stands off the desk (FCV-072). */
+  --stage: #DED6C6;
   --accent: #23395B;
   --accent-hover: #152640;
   --accent-tint: #E4E9F1;
@@ -41,6 +43,7 @@
   --faint: #8F8574;
   --line: #50473C;
   --hover: #3A332C;
+  --stage: #14110E;
   --accent: #A9BFE6;
   --accent-hover: #C4D4F0;
   --accent-tint: #2B3650;

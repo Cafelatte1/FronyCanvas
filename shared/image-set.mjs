@@ -1,11 +1,10 @@
 // A node's image candidates (FCV-024): up to 20 Retrieval images (the app's 시안, Drafts), each with up to 4
-// Refine images (다듬기) linked to it, a generator's batch (FCV-068). Up to 4 Retrieval images are `picked`,
-// which the app calls 포커스: they lead its 다듬기 view and tell a generator what to refine, but gate nothing,
-// and any image can be the final one (FCV-070). Stored beside the canvas as images/<nodeId>.json; the final
+// Refine images (다듬기) linked to it, a generator's batch (FCV-068); any image can be the final one (FCV-070).
+// A Retrieval image saved while the app had 포커스 may carry `picked`: it still loads and is kept as stored, but
+// nothing reads or sets it any more (FCV-072). Stored beside the canvas as images/<nodeId>.json; the final
 // image is not here but `node.image` in board.json. Pure, so the server and the client share it.
 export const IMAGE_SET_SCHEMA = 1;
 export const maxRetrieval = 20;
-export const maxPicks = 4;
 export const maxRefine = 4;
 // A set saved before the limit was 4 may hold 5 under one image: it still loads, and takes no more.
 const storedRefineLimit = 5;
@@ -39,9 +38,9 @@ export function validateImageSet(set) {
     if (!record(item) || !isFile(item.file) || !isTime(item.addedAt) || seen.has(item.file) ||
       (item.picked !== undefined && typeof item.picked !== "boolean")) invalid();
     seen.add(item.file);
-    return { file: item.file, addedAt: item.addedAt, picked: item.picked === true };
+    return item.picked === undefined ? { file: item.file, addedAt: item.addedAt } : { file: item.file, addedAt: item.addedAt, picked: item.picked };
   });
-  if (retrieval.length > maxRetrieval || retrieval.filter((item) => item.picked).length > maxPicks) invalid();
+  if (retrieval.length > maxRetrieval) invalid();
   const refine = {};
   for (const [parent, list] of Object.entries(set.refine)) {
     if (!seen.has(parent) || !Array.isArray(list) || list.length > storedRefineLimit) invalid();
@@ -73,7 +72,7 @@ export function addRetrieval(set, file, at = now()) {
   checkFile(file);
   if (set.retrieval.some((item) => item.file === file)) fail(409, "duplicate", "이미 시안에 있는 이미지입니다.");
   if (set.retrieval.length >= maxRetrieval) fail(409, "retrieval_full", `시안에는 ${maxRetrieval}장까지 넣을 수 있습니다.`);
-  return { ...set, retrieval: [...set.retrieval, { file, addedAt: at, picked: false }] };
+  return { ...set, retrieval: [...set.retrieval, { file, addedAt: at }] };
 }
 
 export function removeRetrieval(set, file) {
@@ -82,16 +81,6 @@ export function removeRetrieval(set, file) {
   const refine = { ...set.refine };
   delete refine[file];
   return { ...set, retrieval: set.retrieval.filter((item) => item.file !== file), refine };
-}
-
-export function setPicked(set, file, picked) {
-  if (typeof picked !== "boolean") fail(400, "invalid_request", "picked에는 true 또는 false를 넣으세요.");
-  const item = retrievalItem(set, file);
-  if (item.picked === picked) return set;
-  if (picked && set.retrieval.filter((entry) => entry.picked).length >= maxPicks) {
-    fail(409, "picks_full", `포커스는 ${maxPicks}장까지 할 수 있습니다. 다른 포커스를 먼저 푸세요.`);
-  }
-  return { ...set, retrieval: set.retrieval.map((entry) => entry.file === file ? { ...entry, picked } : entry) };
 }
 
 export function addRefine(set, parent, file, at = now()) {
@@ -113,10 +102,8 @@ export function removeRefine(set, parent, file) {
   return { ...set, refine };
 }
 
-export const picks = (set) => set.retrieval.filter((item) => item.picked);
-
 // The codes the view shows: Retrieval images R-01… by position, Refine images after their image and their
-// own position (R-04-3 is the third Refine of R-04), so a code never changes with the picks (FCV-070).
+// own position (R-04-3 is the third Refine of R-04).
 export function retrievalCode(set, file) {
   const index = set.retrieval.findIndex((item) => item.file === file);
   return index < 0 ? null : `R-${String(index + 1).padStart(2, "0")}`;
@@ -153,7 +140,6 @@ export function lineage(set, file) {
 export function summary(set) {
   return {
     retrieval: set.retrieval.length,
-    picked: picks(set).length,
     refine: Object.values(set.refine).reduce((total, list) => total + list.length, 0),
   };
 }
