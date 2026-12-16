@@ -2140,8 +2140,11 @@ test("connections both ways between two cards sit apart, their labels too (FCV-0
     layout: { a: { x: 0, y: 0 }, b: { x: 450, y: 0 } },
   }));
   await open(page, board.project, board.canvas);
-  const there = await page.locator('[data-id="ab"] .react-flow__edge-textbg').boundingBox();
-  const back = await page.locator('[data-id="ba"] .react-flow__edge-textbg').boundingBox();
+  // A label's backing rect is sized once its text is measured.
+  const label = (id) => page.locator(`[data-id="${id}"] .react-flow__edge-textbg`);
+  for (const id of ["ab", "ba"]) await expect(label(id)).toBeVisible();
+  const there = await label("ab").boundingBox();
+  const back = await label("ba").boundingBox();
   expect(there.y + there.height <= back.y || back.y + back.height <= there.y, JSON.stringify([there, back])).toBe(true);
   const seen = await edgeVisibility(page);
   expect(Math.min(seen.ab, seen.ba), JSON.stringify(seen)).toBeGreaterThanOrEqual(90);
