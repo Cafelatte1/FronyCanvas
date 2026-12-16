@@ -2140,6 +2140,25 @@ test("leaving edit mode keeps the node locked until its last keystrokes are save
   }
 });
 
+test("a long body opens where it was read when editing starts, and where it was edited when editing ends (FCV-046)", async ({ page, request }, info) => {
+  const name = `Body scroll ${info.project.name}`;
+  const lines = Array.from({ length: 80 }, (_, index) => `${index + 1}번째 줄`).join("\n");
+  const { stored } = await canvasWith(request, name, boardV2({ nodes: [node("a", "긴 장면", { body: lines })], layout: { a: { x: 80, y: 80, height: 260 } } }));
+  await open(page, name, "Board");
+  const ratio = (box) => box.evaluate((element) => element.scrollTop / (element.scrollHeight - element.clientHeight));
+  const read = page.locator('[data-item-id="a"] .canvas-markdown');
+  await read.evaluate((element) => { element.scrollTop = (element.scrollHeight - element.clientHeight) / 2; element.dispatchEvent(new Event("scroll")); });
+  await page.locator('[data-item-id="a"] .scene-title').dblclick();
+  const field = page.getByRole("textbox", { name: "노드 설명 (Markdown)" });
+  await expect.poll(() => ratio(field)).toBeCloseTo(0.5, 1);
+
+  await field.evaluate((element) => { element.scrollTop = element.scrollHeight; element.dispatchEvent(new Event("scroll")); });
+  await page.locator(".react-flow__pane").click({ position: { x: 30, y: 30 } });
+  await expect(field).toHaveCount(0);
+  await expect.poll(() => ratio(read)).toBeGreaterThan(0.95);
+  expect((await stored()).nodes[0].body).toBe(lines);
+});
+
 test("focus in 선택 정보 locks its element only while it stays there (FCV-042)", async ({ page, request }, info) => {
   const name = `Panel lock ${info.project.name}`;
   const { project, canvas } = await liveCanvas(request, name, [node("a", "한 장면"), node("b", "다음 장면")]);

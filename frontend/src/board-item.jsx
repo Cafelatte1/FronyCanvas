@@ -32,7 +32,10 @@ function stop(event) {
   event.stopPropagation();
 }
 
-function CanvasMarkdown({ children }) {
+// How far down a scrolled box is, from 0 to 1.
+const scrollRatio = ({ scrollTop, scrollHeight, clientHeight }) => scrollTop / Math.max(1, scrollHeight - clientHeight);
+
+function CanvasMarkdown({ children, scrollRef, onScroll }) {
   function scrollContent(event) {
     if (event.ctrlKey || event.metaKey || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
     const { scrollTop, scrollHeight, clientHeight } = event.currentTarget;
@@ -41,7 +44,7 @@ function CanvasMarkdown({ children }) {
   }
 
   return (
-    <div className="canvas-markdown" onWheelCapture={scrollContent}>
+    <div className="canvas-markdown" ref={scrollRef} onScroll={onScroll} onWheelCapture={scrollContent}>
       <MarkdownText preserveBlankLines>{children}</MarkdownText>
     </div>
   );
@@ -108,9 +111,17 @@ function FlowHandles({ connectable, children }) {
 
 // A card's face: title, chips, type, props, image and body, as typed while editing or as read otherwise.
 // `imageHeight` stands a block of that height in for the image, so 높이 맞춤 can measure without waiting for it to load.
-function CardContent({ node, role, src, imageStatus, editing, update, firstEdit, image, imageHeight }) {
+// `scroll` keeps how far down the body was read or edited, as a ratio, since the textarea and the rendered text
+// differ in height: entering or leaving editing opens the other at the same place (FCV-046).
+function CardContent({ node, role, src, imageStatus, editing, update, firstEdit, image, imageHeight, scroll }) {
   const { id } = node;
   useGrowingField(firstEdit, editing && node.title);
+  const body = useRef(null);
+  useLayoutEffect(() => {
+    const box = body.current;
+    if (scroll && box) box.scrollTop = scroll.current * (box.scrollHeight - box.clientHeight);
+  }, [editing, scroll]);
+  const keepScroll = scroll ? (event) => { scroll.current = scrollRatio(event.currentTarget); } : undefined;
   return (
     <>
       <div className="scene-card-head">
@@ -137,11 +148,11 @@ function CardContent({ node, role, src, imageStatus, editing, update, firstEdit,
         : <div className="scene-fit-image" style={{ height: imageHeight }} />)}
       {imageStatus && <p className="scene-image-status" title="두 번 클릭해 이미지 고르기">{imageStatus}</p>}
       {editing ? (
-        <textarea className="node-inline-body nodrag nopan nowheel" aria-label="노드 설명 (Markdown)"
+        <textarea className="node-inline-body nodrag nopan nowheel" aria-label="노드 설명 (Markdown)" ref={body} onScroll={keepScroll}
           placeholder="노드 설명" value={node.body} maxLength={textLimits.body}
           onChange={(event) => update(id, { body: event.target.value })} />
       ) : node.body && (
-        <CanvasMarkdown>{node.body}</CanvasMarkdown>
+        <CanvasMarkdown scrollRef={body} onScroll={keepScroll}>{node.body}</CanvasMarkdown>
       )}
     </>
   );
@@ -161,6 +172,7 @@ export const NodeCard = memo(function NodeCard({ data, selected, isConnectable }
     id, stroke, strokeWidth, roughness, radius: sceneRadius,
   }), [width, height, id, stroke, strokeWidth, roughness]);
   const firstEdit = useFirstEdit(editing);
+  const scroll = useRef(0);
   const image = useRef(null);
   const measure = useRef(null);
   // 높이 맞춤 (FCV-032): one render of the card as it reads outside editing, at natural height, then measured.
@@ -205,7 +217,7 @@ export const NodeCard = memo(function NodeCard({ data, selected, isConnectable }
           }}><div className="scene-band" /></div>
           <SketchOutline width={width} height={height} paths={outline} />
           <div className="scene-card-content">
-            <CardContent {...face} editing={editing} firstEdit={firstEdit} image={image} />
+            <CardContent {...face} editing={editing} firstEdit={firstEdit} image={image} scroll={scroll} />
           </div>
           {fitting && (
             <div className="scene-card-content scene-fit-measure" ref={measure} aria-hidden="true">
