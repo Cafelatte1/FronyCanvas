@@ -13,6 +13,9 @@ services:
       FRONYCANVAS_MCP_HOST: 0.0.0.0
       FRONY_AUTH_ISSUER: https://auth.frony.app
       FRONYCANVAS_MCP_RESOURCE: "${FRONYCANVAS_MCP_RESOURCE:-https://canvas.frony.app/mcp}"
+      # Dated log files outside the data folder, kept within the cap (FCV-047).
+      FRONYCANVAS_LOG_DIR: /logs
+      FRONYCANVAS_LOG_MAX_MB: "${FRONYCANVAS_LOG_MAX_MB:-10}"
     ports:
       - "${FRONYCANVAS_UI_BIND:-127.0.0.1}:${FRONYCANVAS_UI_PORT:-8690}:5001"
       - "${FRONYCANVAS_MCP_BIND:-127.0.0.1}:${FRONYCANVAS_MCP_PUBLISHED_PORT:-8691}:5002"
@@ -20,8 +23,13 @@ services:
       - type: bind
         source: "${FRONYCANVAS_DATA_DIR:-/srv/fronycanvas-prod/data}"
         target: /data
+      - type: bind
+        source: "${FRONYCANVAS_LOG_HOST_DIR:-/srv/fronycanvas-prod/logs}"
+        target: /logs
+        bind:
+          create_host_path: true
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5001/api/projects').then(response => { if (!response.ok) process.exit(1); }).catch(() => process.exit(1))"]
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5001/api/projects', { headers: { 'X-FronyCanvas-Probe': '1' } }).then(response => { if (!response.ok) process.exit(1); }).catch(() => process.exit(1))"]
       interval: 10s
       timeout: 3s
       retries: 6

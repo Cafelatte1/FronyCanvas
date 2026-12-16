@@ -306,7 +306,8 @@ function parseBackup(value) {
 
 app.disable("x-powered-by");
 // One `http` line per /api request once it is answered (FCV-043), the ids taken from its path; the request's
-// id rides along on every line it causes. A tab renews its edit lock every 10 s, so only refusals of that are logged.
+// id rides along on every line it causes. A tab renews its edit lock every 10 s and the container's healthcheck
+// asks every few seconds (marked `X-FronyCanvas-Probe`), so only refusals of those are logged.
 const pathIds = /^\/api\/projects\/([0-9a-f-]{36})(?:\/canvases\/([0-9a-f-]{36}))?/;
 app.use((req, res, next) => {
   if (!req.path.startsWith("/api/")) return next();
@@ -314,7 +315,7 @@ app.use((req, res, next) => {
   const [, project, canvas] = req.path.match(pathIds) ?? [];
   const id = newLogId();
   res.on("close", () => {
-    if (req.route?.path?.endsWith("/locks/:holder") && res.statusCode < 400) return;
+    if ((req.route?.path?.endsWith("/locks/:holder") || req.get("X-FronyCanvas-Probe")) && res.statusCode < 400) return;
     const status = res.statusCode;
     log("http", "request", {
       req: id, method: req.method,
