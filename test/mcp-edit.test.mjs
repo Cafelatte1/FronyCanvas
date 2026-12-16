@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { emptyBoard, validateBoard } from "../shared/board.mjs";
 import { applyChanges, findText, readView } from "../backend/mcp-edit.mjs";
+import { elementFrame } from "../shared/board-graph.js";
 import { schemaError, toolError, toolList } from "../backend/mcp.mjs";
 
 const board = (fields) => validateBoard({ ...emptyBoard(), ...fields });
@@ -44,7 +45,10 @@ test("edit_canvas: refs stand for new ids in later changes, and the result valid
   assert.deepEqual(view.edges.find((item) => item.id === created.e), { id: created.e, from: created.group, to: created.n3, title: "간다", props: [], directed: false });
   assert.equal(next.start, created.n1);
   assert.deepEqual(next.ends, [created.n3]);
-  for (const id of Object.values(created)) assert.equal(next.layout[id], undefined);
+  // Free new elements have no layout; nodes put in a container stack there from its anchor (FCV-053).
+  for (const ref of ["n3", "group", "e"]) assert.equal(next.layout[created[ref]], undefined);
+  assert.deepEqual(next.layout[created.n2], { dx: 0, dy: 0 });
+  assert.deepEqual(next.layout[created.n1], { dx: 0, dy: 165 + 12 });
   assert.deepEqual(next.layout.a, { x: 10, y: 20 });
 });
 
@@ -110,18 +114,24 @@ test("edit_canvas: x, y, width and height apply after every other change, to the
   assert.deepEqual(frame(view.nodes.find((item) => item.id === "c")), { x: 900, y: 40, width: 244, height: 200 });
   // A placed element may move along one axis.
   assert.deepEqual(applyChanges(seeded(), { update_nodes: [{ id: "a", y: 500 }] }).board.layout.a, { x: 10, y: 500 });
-  // A contained node keeps the container's place and width but takes its own height.
-  assert.equal(applyChanges(seeded(), { update_nodes: [{ id: "c", height: 300 }] }).board.layout.c.height, 300);
-  // Moving and widening a container moves and widens its nodes.
-  const moved = readView(applyChanges(seeded(), { update_containers: [{ id: "box", x: 0, y: 500, width: 400 }] }).board);
-  assert.deepEqual(frame(moved.nodes.find((item) => item.id === "c")), { x: 12, y: 556, width: 376, height: 200 });
+  // A contained node moves and resizes freely, and its container wraps it wherever it went (FCV-053).
+  const inside = applyChanges(seeded(), { update_nodes: [{ id: "c", x: 700, y: 120, width: 300, height: 300 }] }).board;
+  assert.deepEqual(frame(readView(inside).nodes.find((item) => item.id === "c")), { x: 700, y: 120, width: 300, height: 300 });
+  assert.deepEqual(frame(readView(inside).containers.find((item) => item.id === "box")), { x: 688, y: 64, width: 324, height: 368 });
+  // A container's x and y are its frame's top-left, and its nodes move with it.
+  const moved = readView(applyChanges(inside, { update_containers: [{ id: "box", x: 0, y: 500 }] }).board);
+  assert.deepEqual(frame(moved.containers.find((item) => item.id === "box")), { x: 0, y: 500, width: 324, height: 368 });
+  assert.deepEqual(frame(moved.nodes.find((item) => item.id === "c")), { x: 12, y: 556, width: 300, height: 300 });
+  // Moved together in one call, the node still lands where it was asked.
+  const both = readView(applyChanges(inside, { update_nodes: [{ id: "c", x: 50, y: 900 }], update_containers: [{ id: "box", x: 0, y: 500 }] }).board);
+  assert.deepEqual(frame(both.nodes.find((item) => item.id === "c")), { x: 50, y: 900, width: 300, height: 300 });
 });
 
-test("edit_canvas: a contained node takes no place or width, and an element without a position needs x and y together", () => {
-  changeError(() => applyChanges(seeded(), { update_nodes: [{ id: "c", x: 5, y: 5 }] }), "update_nodes[0].x");
+test("edit_canvas: a container with nodes takes no width, a node in a container without a position no place, and an element without a position needs x and y together (FCV-053)", () => {
+  changeError(() => applyChanges(seeded(), { update_containers: [{ id: "box", width: 500 }] }), "update_containers[0].width");
   changeError(() => applyChanges(seeded(), {
-    add_nodes: [{ ref: "n", title: "n", width: 300 }], place_nodes: [{ node: "n", container: "box" }],
-  }), "add_nodes[0].width");
+    add_containers: [{ ref: "g", title: "g" }], add_nodes: [{ ref: "n", title: "n", x: 5, y: 5 }], place_nodes: [{ node: "n", container: "g" }],
+  }), "add_nodes[0].x");
   changeError(() => applyChanges(seeded(), { add_nodes: [{ ref: "n", title: "n", x: 5 }] }), "add_nodes[0].y");
   changeError(() => applyChanges(seeded(), { add_containers: [{ ref: "g", title: "g", y: 5 }] }), "add_containers[0].x");
   // A node placed and removed in the same call is no error.
@@ -139,6 +149,10 @@ test("edit_canvas: overlaps lists free elements that overlap after the call but 
   const below = applyChanges(seeded(), { update_nodes: [{ id: "b", x: 600, y: 320 }] });
   assert.deepEqual(below.overlaps, []);
   assert.deepEqual(applyChanges(below.board, { place_nodes: [{ node: "a", container: "box" }] }).overlaps, [{ ids: ["box", "b"], titles: ["상자", "B"] }]);
+  // Nodes in one container are checked against each other, never against what is outside it (FCV-053).
+  const two = applyChanges(seeded(), { place_nodes: [{ node: "a", container: "box" }] }).board;
+  const c = elementFrame(two, "c");
+  assert.deepEqual(applyChanges(two, { update_nodes: [{ id: "a", x: c.x + 20, y: c.y + 20 }] }).overlaps, [{ ids: ["a", "c"], titles: ["A", "C"] }]);
 });
 
 test("edit_canvas: each failing change is named by its path", () => {

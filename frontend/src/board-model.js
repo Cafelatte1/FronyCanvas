@@ -1,5 +1,5 @@
 import { validateBoard } from "../../shared/board.mjs";
-import { containerOf, elementFrame, newId, usedFiles } from "../../shared/board-graph.js";
+import { containerOf, elementFrame, newId, setFrame, usedFiles } from "../../shared/board-graph.js";
 import { convertExcalidraw } from "./board-import.js";
 import { colorsFor } from "./palette.js";
 import { k, t } from "./i18n.js";
@@ -96,24 +96,35 @@ export function updateElement(board, id, patch) {
   const withLayout = (fields) => Object.keys(fields).length
     ? { ...board.layout, [id]: apply(board.layout[id] ?? {}, fields) } : board.layout;
 
+  // x, y, width and height are the frame as drawn, in canvas pixels: setFrame turns them into a contained
+  // node's offset or a container's anchor (FCV-053).
+  const frameOf = (layout) => {
+    const frame = {};
+    for (const key of ["x", "y", "width", "height"]) {
+      if (layout[key] === undefined) continue;
+      frame[key] = layout[key];
+      delete layout[key];
+    }
+    return frame;
+  };
   if (board.nodes.some((node) => node.id === id)) {
     const [content, layout] = split(nodeContent);
-    // A contained node's place comes from its container; only its height is its own.
-    if (containerOf(board, id)) for (const key of ["x", "y", "width"]) delete layout[key];
-    return {
+    const frame = frameOf(layout);
+    return setFrame({
       ...board,
       nodes: board.nodes.map((node) => node.id === id ? apply(node, content) : node),
       layout: withLayout(layout),
-    };
+    }, id, frame);
   }
   if (board.containers.some((container) => container.id === id)) {
     const [content, rest] = split(containerContent);
     const layout = Object.fromEntries(Object.entries(rest).filter(([key]) => containerGeometry.has(key)));
-    return {
+    const { height, ...frame } = frameOf(layout);
+    return setFrame({
       ...board,
       containers: board.containers.map((container) => container.id === id ? apply(container, content) : container),
       layout: withLayout(layout),
-    };
+    }, id, frame);
   }
   if (board.edges.some((edge) => edge.id === id)) {
     const { color, ...content } = patch;

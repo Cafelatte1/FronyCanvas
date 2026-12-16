@@ -3,7 +3,7 @@
 //   node:<id>, container:<id>, edge:<id>   the element exists
 //   node:<id>:<field>, …                   one content field each (title, body, type, props, image, from, to, …)
 //   container:<id>:nodes                   which nodes it holds, in order
-//   layout:<id>:geometry                   x, y, width, height
+//   layout:<id>:geometry                   x, y, width, height, and dx, dy in a container
 //   layout:<id>:style                      every other layout field (colours, fonts, …)
 //   parent:<id>                            the container holding a node: derived from the containers, never applied
 //   start, end:<id>                        the start node, and each end node
@@ -14,7 +14,7 @@
 import { validateBoard } from "./board.mjs";
 
 const kinds = { node: "nodes", container: "containers", edge: "edges" };
-const geometry = new Set(["x", "y", "width", "height"]);
+const geometry = new Set(["x", "y", "width", "height", "dx", "dy"]);
 
 // Boards share unchanged element objects between versions, so their units are worked out once per object.
 const cache = new WeakMap();

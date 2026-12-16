@@ -12,21 +12,37 @@ export function newId() {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-// Stacking inside a container, shared with the canvas so released nodes land where they were drawn.
+// A container's frame around its nodes, shared with the canvas so released nodes land where they were drawn.
 export const containerHeader = 56;
 export const containerPropRow = 20;
 export const containerPadding = 12;
 export const stackGap = 12;
 export const defaultNodeHeight = 165;
 
-// Offsets of each child from the container's top-left corner, in `container.nodes` order.
-export function childOffsets(board, container) {
-  let y = containerHeader + containerPropRow * Math.min(container.props?.length ?? 0, 4);
+// The height of a container's title row and up to four prop rows, above its nodes.
+export const containerTop = (container) => containerHeader + containerPropRow * Math.min(container.props?.length ?? 0, 4);
+
+// Nodes sit freely in a container (FCV-053): a contained node's layout `dx`, `dy` place it from the container's
+// anchor (its layout x, y) moved in by the padding and the header. A node saved before that has neither and
+// stays where the old column stacked it, at the container's stored width; validateBoard writes that place down.
+// Each child's offset from the anchor and width, in `container.nodes` order.
+export function childFrames(board, container) {
+  const top = containerTop(container);
+  const stackedWidth = (board.layout[container.id]?.width ?? containerWidth) - containerPadding * 2;
+  let stacked = top;
   return container.nodes.map((nodeId) => {
-    const offset = { x: containerPadding, y };
-    y += (board.layout[nodeId]?.height ?? defaultNodeHeight) + stackGap;
-    return offset;
+    const at = board.layout[nodeId] ?? {};
+    const height = at.height ?? defaultNodeHeight;
+    const frame = at.dx !== undefined && at.dy !== undefined
+      ? { x: containerPadding + at.dx, y: top + at.dy, width: at.width ?? nodeSize[0], height }
+      : { x: containerPadding, y: stacked, width: stackedWidth, height };
+    stacked += height + stackGap;
+    return frame;
   });
+}
+
+export function childOffsets(board, container) {
+  return childFrames(board, container).map(({ x, y }) => ({ x, y }));
 }
 
 export const nodeSize = [244, defaultNodeHeight];
@@ -52,34 +68,45 @@ export function containerOf(board, nodeId) {
   return board.containers.find((container) => container.nodes.includes(nodeId)) ?? null;
 }
 
-// A container's height follows its nodes; only its width is stored.
-export function containerSize(board, container) {
-  const width = board.layout[container.id]?.width ?? containerWidth;
+// A container sizes itself to its nodes (FCV-053): its frame, from its anchor, wraps them in the padding below
+// the header, wherever they were moved; an empty one keeps its stored width. `x` and `y` are the frame's offset
+// from the anchor, which is not 0 once a node was moved above or left of where the others start.
+export function containerBox(board, container) {
+  const top = containerTop(container);
   if (!container.nodes.length) {
-    return { width, height: containerHeader + containerPropRow * Math.min(container.props.length, 4) + emptyContainerBody };
+    return { x: 0, y: 0, width: board.layout[container.id]?.width ?? containerWidth, height: top + emptyContainerBody };
   }
-  const offsets = childOffsets(board, container);
-  const last = container.nodes.at(-1);
-  return { width, height: offsets.at(-1).y + (board.layout[last]?.height ?? defaultNodeHeight) + containerPadding };
+  const frames = childFrames(board, container);
+  const left = Math.min(...frames.map((frame) => frame.x)) - containerPadding;
+  const above = Math.min(...frames.map((frame) => frame.y)) - top;
+  const right = Math.max(...frames.map((frame) => frame.x + frame.width)) + containerPadding;
+  const bottom = Math.max(...frames.map((frame) => frame.y + frame.height)) + containerPadding;
+  return { x: left, y: above, width: right - left, height: bottom - above };
+}
+
+export function containerSize(board, container) {
+  const { width, height } = containerBox(board, container);
+  return { width, height };
 }
 
 // Absolute frame of a node or container in canvas pixels (x right, y down); null when it has no position yet.
-// A contained node is drawn at its container's stacking offset and width, whatever its own layout still holds.
+// A contained node is placed from its container's anchor, whatever its own x and y still hold.
 export function elementFrame(board, id) {
   const container = board.containers.find((item) => item.id === id);
   if (container) {
     const at = board.layout[id];
     if (at?.x === undefined || at?.y === undefined) return null;
-    return { x: at.x, y: at.y, ...containerSize(board, container) };
+    const box = containerBox(board, container);
+    return { x: at.x + box.x, y: at.y + box.y, width: box.width, height: box.height };
   }
   if (board.nodes.some((node) => node.id === id)) {
     const parent = containerOf(board, id);
     const height = board.layout[id]?.height ?? nodeSize[1];
     if (parent) {
-      const frame = elementFrame(board, parent.id);
-      if (!frame) return null;
-      const offset = childOffsets(board, parent)[parent.nodes.indexOf(id)];
-      return { x: frame.x + offset.x, y: frame.y + offset.y, width: frame.width - containerPadding * 2, height };
+      const anchor = board.layout[parent.id];
+      if (anchor?.x === undefined || anchor?.y === undefined) return null;
+      const frame = childFrames(board, parent)[parent.nodes.indexOf(id)];
+      return { ...frame, x: anchor.x + frame.x, y: anchor.y + frame.y };
     }
     const at = board.layout[id];
     if (at?.x === undefined || at?.y === undefined) return null;
@@ -137,7 +164,13 @@ export function outline(board) {
   }
   const units = [
     ...board.nodes.filter((node) => unitOf.get(node.id) === node.id).map((node) => ({ kind: "node", id: node.id })),
-    ...board.containers.map((container) => ({ kind: "container", id: container.id, children: [...container.nodes] })),
+    // A container's nodes read top to bottom, then left to right, as they are placed in it (FCV-053).
+    ...board.containers.map((container) => {
+      const frames = childFrames(board, container);
+      const at = new Map(container.nodes.map((nodeId, index) => [nodeId, frames[index]]));
+      const children = container.nodes.toSorted((a, b) => at.get(a).y - at.get(b).y || at.get(a).x - at.get(b).x);
+      return { kind: "container", id: container.id, children };
+    }),
   ];
   const byId = new Map(units.map((unit) => [unit.id, unit]));
   const order = [];
@@ -159,9 +192,10 @@ export function outline(board) {
     }
   }
   const rest = units.filter((unit) => !seen.has(unit.id));
-  const placed = (unit) => Number.isFinite(board.layout[unit.id]?.x) && Number.isFinite(board.layout[unit.id]?.y);
+  const frames = new Map(rest.map((unit) => [unit.id, elementFrame(board, unit.id)]));
+  const placed = (unit) => frames.get(unit.id) !== null;
   const positioned = rest.filter(placed).toSorted((a, b) =>
-    board.layout[a.id].x - board.layout[b.id].x || board.layout[a.id].y - board.layout[b.id].y);
+    frames.get(a.id).x - frames.get(b.id).x || frames.get(a.id).y - frames.get(b.id).y);
   return [...order, ...positioned, ...rest.filter((unit) => !placed(unit))];
 }
 
@@ -190,12 +224,12 @@ export function removeElements(board, ids) {
   const layout = { ...board.layout };
   for (const container of board.containers) {
     if (!removed.has(container.id)) continue;
-    const at = board.layout[container.id];
-    if (at?.x === undefined || at?.y === undefined) continue;
-    const offsets = childOffsets(board, container);
-    container.nodes.forEach((nodeId, index) => {
-      if (!removed.has(nodeId)) layout[nodeId] = { ...layout[nodeId], x: at.x + offsets[index].x, y: at.y + offsets[index].y };
-    });
+    for (const nodeId of container.nodes) {
+      if (removed.has(nodeId)) continue;
+      const free = freeLayout(board, nodeId);
+      if (Object.keys(free).length) layout[nodeId] = free;
+      else delete layout[nodeId];
+    }
   }
   const touches = (element) => removed.has(element.from) || removed.has(element.to);
   for (const edge of board.edges) if (touches(edge)) removed.add(edge.id);
@@ -217,15 +251,50 @@ const hasNode = (board, nodeId) => board.nodes.some((node) => node.id === nodeId
 const withoutNode = (containers, nodeIds) =>
   containers.map((container) => ({ ...container, nodes: container.nodes.filter((nodeId) => !nodeIds.includes(nodeId)) }));
 
-export function placeInContainer(board, nodeId, containerId, index) {
-  if (!hasNode(board, nodeId) || !board.containers.some((container) => container.id === containerId)) return board;
+// A node's layout as a free node where it is drawn now, without its container offset; one still stacked as
+// before FCV-053 also takes the width it was drawn at.
+function freeLayout(board, nodeId) {
+  const { dx, dy, ...layout } = board.layout[nodeId] ?? {};
+  const frame = elementFrame(board, nodeId);
+  if (!frame) return layout;
+  const stacked = (dx === undefined || dy === undefined) && containerOf(board, nodeId);
+  return { ...(stacked ? drawnWidth(layout, frame.width) : layout), x: frame.x, y: frame.y };
+}
+
+// A layout entry with `width` set only where the node's own width (or the default) is not the one drawn.
+const drawnWidth = (layout, width) => (layout.width ?? nodeSize[0]) === width ? layout : { ...layout, width };
+
+// Puts a node into a container (FCV-053): with `at`, the canvas point its top-left goes to; else below the
+// container's lowest node, level with its leftmost one. `index` is only its place in `container.nodes`, which
+// no longer orders anything on the canvas. A node from another container keeps its drawn width.
+export function placeInContainer(board, nodeId, containerId, index, at) {
+  const target = board.containers.find((container) => container.id === containerId);
+  if (!hasNode(board, nodeId) || !target) return board;
+  const own = containerOf(board, nodeId) ? freeLayout(board, nodeId) : { ...board.layout[nodeId] };
+  const others = { ...target, nodes: target.nodes.filter((id) => id !== nodeId) };
+  const anchor = board.layout[containerId] ?? {};
+  let dx;
+  let dy;
+  if (at && anchor.x !== undefined && anchor.y !== undefined) {
+    dx = at.x - anchor.x - containerPadding;
+    dy = at.y - anchor.y - containerTop(target);
+  } else if (others.nodes.length) {
+    const frames = childFrames(board, others);
+    dx = Math.min(...frames.map((frame) => frame.x)) - containerPadding;
+    dy = Math.max(...frames.map((frame) => frame.y + frame.height)) + stackGap - containerTop(target);
+  } else {
+    dx = 0;
+    dy = 0;
+  }
+  const { x, y, ...rest } = own;
   return {
     ...board,
     containers: withoutNode(board.containers, [nodeId]).map((container) => {
       if (container.id !== containerId) return container;
-      const at = Math.min(Math.max(Math.trunc(index) || 0, 0), container.nodes.length);
-      return { ...container, nodes: container.nodes.toSpliced(at, 0, nodeId) };
+      const place = Math.min(Math.max(Math.trunc(index) || 0, 0), container.nodes.length);
+      return { ...container, nodes: container.nodes.toSpliced(place, 0, nodeId) };
     }),
+    layout: { ...board.layout, [nodeId]: { ...rest, dx: Math.round(dx), dy: Math.round(dy) } },
   };
 }
 
@@ -234,8 +303,24 @@ export function releaseFromContainer(board, nodeId, { x, y }) {
   return {
     ...board,
     containers: withoutNode(board.containers, [nodeId]),
-    layout: { ...board.layout, [nodeId]: { ...board.layout[nodeId], x, y } },
+    layout: { ...board.layout, [nodeId]: { ...freeLayout(board, nodeId), x, y } },
   };
+}
+
+// Writes down where each contained node of an older board is drawn (FCV-053), so moving one never shifts
+// another; validateBoard runs it on every board it returns.
+export function freeContainedNodes(board) {
+  let layout = board.layout;
+  for (const container of board.containers) {
+    const frames = childFrames(board, container);
+    container.nodes.forEach((nodeId, index) => {
+      const at = layout[nodeId] ?? {};
+      if (at.dx !== undefined && at.dy !== undefined) return;
+      const top = containerTop(container);
+      layout = { ...layout, [nodeId]: { ...drawnWidth(at, frames[index].width), dx: frames[index].x - containerPadding, dy: frames[index].y - top } };
+    });
+  }
+  return layout === board.layout ? board : { ...board, layout };
 }
 
 // `container` holds the new container's fields (id, title, type, props); missing ones get defaults.
@@ -245,18 +330,20 @@ export function groupNodes(board, nodeIds, container = {}) {
   const created = { id: newId(), title: "", props: [], ...container, nodes: [] };
   const taken = [...board.nodes, ...board.containers, ...board.edges].some((element) => element.id === created.id);
   if (!ids.length || taken) return board;
-  const position = (nodeId) => board.layout[nodeId] ?? {};
-  const value = (coordinate) => coordinate ?? Infinity;
-  created.nodes = ids.toSorted((a, b) =>
-    value(position(a).y) - value(position(b).y) || value(position(a).x) - value(position(b).x));
-  const placed = ids.map(position).filter((at) => at.x !== undefined && at.y !== undefined);
-  return {
-    ...board,
-    containers: [...withoutNode(board.containers, ids), created],
-    layout: placed.length
-      ? { ...board.layout, [created.id]: { x: Math.min(...placed.map((at) => at.x)), y: Math.min(...placed.map((at) => at.y)) } }
-      : board.layout,
-  };
+  const frames = new Map(ids.map((nodeId) => [nodeId, elementFrame(board, nodeId)]));
+  const value = (nodeId, coordinate) => frames.get(nodeId)?.[coordinate] ?? Infinity;
+  const order = ids.toSorted((a, b) => value(a, "y") - value(b, "y") || value(a, "x") - value(b, "x"));
+  const placed = order.filter((nodeId) => frames.get(nodeId));
+  // The nodes keep where they are drawn; the container goes around them (FCV-053).
+  let next = { ...board, containers: [...withoutNode(board.containers, ids), created], layout: { ...board.layout } };
+  for (const nodeId of ids) if (containerOf(board, nodeId)) next.layout[nodeId] = freeLayout(board, nodeId);
+  if (placed.length) {
+    const left = Math.min(...placed.map((nodeId) => frames.get(nodeId).x));
+    const above = Math.min(...placed.map((nodeId) => frames.get(nodeId).y));
+    next.layout[created.id] = { x: left - containerPadding, y: above - containerTop(created) };
+  }
+  for (const nodeId of order) next = placeInContainer(next, nodeId, created.id, Infinity, frames.get(nodeId) ?? undefined);
+  return next;
 }
 
 // Adds a node or an empty container without a layout entry; the client places it (placeMissing).
@@ -274,6 +361,25 @@ export function addContainer(board, container) {
 // Sets geometry fields (x, y, width, height) in an element's layout entry and keeps the rest of it (FCV-039).
 export function setGeometry(board, id, fields) {
   return { ...board, layout: { ...board.layout, [id]: { ...board.layout[id], ...fields } } };
+}
+
+// Sets an element's frame from absolute canvas x, y, width and height, as it is drawn (FCV-053): a contained
+// node's x and y become its offset in its container, and a container's its anchor under the frame's top-left.
+// A contained node takes no x or y while its container has no position.
+export function setFrame(board, id, { x, y, ...size }) {
+  const parent = containerOf(board, id);
+  const fields = { ...size };
+  if (parent) {
+    const anchor = board.layout[parent.id] ?? {};
+    if (x !== undefined && anchor.x !== undefined) fields.dx = x - anchor.x - containerPadding;
+    if (y !== undefined && anchor.y !== undefined) fields.dy = y - anchor.y - containerTop(parent);
+  } else {
+    const container = board.containers.find((item) => item.id === id);
+    const box = container ? containerBox(board, container) : { x: 0, y: 0 };
+    if (x !== undefined) fields.x = x - box.x;
+    if (y !== undefined) fields.y = y - box.y;
+  }
+  return setGeometry(board, id, fields);
 }
 
 // Sets content fields (title, body, type, props, image, directed) of a node, container or edge;

@@ -1378,57 +1378,76 @@ test("entering editing moves nothing on the card, even a wrapped title", async (
   }
 });
 
-test("selected nodes group into a container, drag in, reorder and drag out", async ({ page, request }, info) => {
+test("nodes move freely in a container that wraps them, join it where dropped and leave it by its button (FCV-053)", async ({ page, request }, info) => {
   const board = await canvasWith(request, "Container drag " + info.project.name, boardV2({
     nodes: [node("a", "가"), node("b", "나"), node("c", "다"), node("d", "라")],
     layout: {
-      a: { x: 40, y: 40, height: 100 }, b: { x: 40, y: 200, height: 100 },
-      c: { x: 400, y: 40, height: 100 }, d: { x: 800, y: 40, height: 100 },
+      a: { x: 160, y: 120, height: 100 }, b: { x: 160, y: 280, height: 100 },
+      c: { x: 520, y: 120, height: 100 }, d: { x: 900, y: 120, height: 100 },
     },
   }));
   await open(page, board.project, board.canvas);
+  const card = (id) => page.locator(`[data-item-id="${id}"]`);
+  const folder = page.locator(".type-container");
+  const frame = async (locator) => {
+    const box = await locator.boundingBox();
+    return Object.fromEntries(Object.entries(box).map(([key, value]) => [key, Math.round(value)]));
+  };
+  const inside = async (id) => {
+    const [item, around] = [await frame(card(id)), await frame(folder)];
+    return item.x >= around.x && item.x + item.width <= around.x + around.width && item.y >= around.y && item.y + item.height <= around.y + around.height;
+  };
 
-  await page.locator('[data-item-id="a"]').click();
-  await page.locator('[data-item-id="b"]').click({ modifiers: ["Shift"] });
-  await page.locator('[data-item-id="b"]').click({ button: "right" });
+  // Grouped nodes stay where they were drawn; the container goes around them.
+  const grouped = { a: await frame(card("a")), b: await frame(card("b")) };
+  await card("a").click();
+  await card("b").click({ modifiers: ["Shift"] });
+  await card("b").click({ button: "right" });
   await page.getByRole("menuitem", { name: "컨테이너로 묶기" }).click();
-  // Each change is saved, the pill returns to 저장됨, and a reload shows the same order.
-  async function savedAs(order, id) {
-    await expect.poll(async () => childOrder(await board.stored(), id)).toEqual(order);
-    await savedPill(page);
-    await page.reload();
-    await open(page, board.project, board.canvas);
-    await expect.poll(() => shownOrder(page, id)).toEqual(order);
-  }
   await expect.poll(async () => (await board.stored()).containers.length).toBe(1);
   const id = (await board.stored()).containers[0].id;
-  await savedAs(["a", "b"], id);
+  expect({ a: await frame(card("a")), b: await frame(card("b")) }).toEqual(grouped);
+  expect([await inside("a"), await inside("b")]).toEqual([true, true]);
 
-  // The container sits at (40, 40): its header ends at y 96 and "a" spans 96-196, "b" 208-308.
-  await dragTo(page, page.locator('[data-item-id="c"]'), { x: 120, y: 120 });
-  await savedAs(["c", "a", "b"], id);
+  // A free node dropped on the container joins it there.
+  await dragTo(page, card("c"), { x: 300, y: 230 });
+  await expect.poll(async () => childOrder(await board.stored(), id)).toEqual(["a", "b", "c"]);
+  await expect.poll(() => inside("c")).toBe(true);
 
-  // A child grabbed low and nudged keeps its place.
-  const low = await page.locator('[data-item-id="a"]').boundingBox();
-  const grab = { x: low.x + low.width / 2, y: low.y + low.height * 0.75 };
-  await page.mouse.move(grab.x, grab.y);
-  await page.mouse.down();
-  await page.mouse.move(grab.x + 4, grab.y + 3, { steps: 4 });
-  await page.mouse.up();
-  await expect.poll(() => shownOrder(page, id)).toEqual(["c", "a", "b"]);
+  // Dragged past the edge, below and right or above and left, a node stays in its container, which grows
+  // around it while the others stay put (compared as stored, since a drag near the edge pans the view).
+  const placeOf = async (key) => (await board.stored()).layout[key];
+  const [a, anchor] = [await placeOf("a"), await placeOf(id)];
+  await dragTo(page, card("b"), { x: 520, y: 520 });
+  await expect.poll(async () => (await board.stored()).layout.b.dx).toBeGreaterThan(200);
+  await expect.poll(() => inside("b")).toBe(true);
+  await dragTo(page, card("c"), { x: 110, y: 60 });
+  await expect.poll(async () => (await board.stored()).layout.c.dx).toBeLessThan(0);
+  await expect.poll(() => inside("c")).toBe(true);
+  expect(childOrder(await board.stored(), id)).toEqual(["a", "b", "c"]);
+  expect([await placeOf("a"), await placeOf(id)]).toEqual([a, anchor]);
 
-  await dragTo(page, page.locator('[data-item-id="c"]'), { x: 120, y: 410 });
-  await savedAs(["a", "b", "c"], id);
+  // The node's toolbar takes it out, beside the container.
+  await card("b").dblclick();
+  await card("b").getByRole("button", { name: "컨테이너에서 빼기" }).click();
+  await expect.poll(async () => childOrder(await board.stored(), id)).toEqual(["a", "c"]);
+  await page.keyboard.press("Escape");
+  await expect.poll(async () => (await frame(card("b"))).x > (await frame(folder)).x + (await frame(folder)).width).toBe(true);
 
-  await dragTo(page, page.locator('[data-item-id="a"]'), { x: 560, y: 420 });
-  await expect.poll(async () => {
-    const stored = await board.stored();
-    return stored.layout.a.x > 400 && stored.layout.a.y > 300;
-  }).toBe(true);
-  await savedAs(["b", "c"], id);
-  const free = await page.locator('[data-item-id="a"]').boundingBox();
-  const folder = await page.locator(".type-container").boundingBox();
-  expect(free.x).toBeGreaterThan(folder.x + folder.width);
+  // A reload draws everything where it was, measured from a.
+  const shown = async () => {
+    const from = await frame(card("a"));
+    const relative = async (locator) => {
+      const { x, y, width, height } = await frame(locator);
+      return { x: x - from.x, y: y - from.y, width, height };
+    };
+    return { b: await relative(card("b")), c: await relative(card("c")), folder: await relative(folder) };
+  };
+  const before = await shown();
+  await savedPill(page);
+  await page.reload();
+  await open(page, board.project, board.canvas);
+  await expect.poll(shown).toEqual(before);
 });
 
 test("deleting a container keeps its nodes, and undo restores both", async ({ page, request }, info) => {

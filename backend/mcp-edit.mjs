@@ -3,8 +3,8 @@
 // in a fixed order, and the first failing one throws `invalid_change` (or a body edit's own code) naming its
 // path, so nothing is written.
 import {
-  addContainer, addEdge, addNode, containerOf, containerPadding, containerSize, elementFrame, newId, nodeSize, outline,
-  placeInContainer, propsError, releaseFromContainer, removeElements, setEnd, setGeometry, setStart, textLimits, updateContent,
+  addContainer, addEdge, addNode, childFrames, containerOf, containerPadding, containerSize, elementFrame, newId, nodeSize, outline,
+  placeInContainer, propsError, releaseFromContainer, removeElements, setEnd, setFrame, setStart, textLimits, updateContent,
 } from "../shared/board-graph.js";
 
 export class ChangeError extends Error {
@@ -68,7 +68,7 @@ function geometryView(board, id) {
   const container = board.containers.find((item) => item.id === id);
   if (container) return round({ x: null, y: null, ...containerSize(board, container) });
   const parent = containerOf(board, id);
-  const width = parent ? containerSize(board, parent).width - containerPadding * 2 : board.layout[id]?.width ?? nodeSize[0];
+  const width = parent ? childFrames(board, parent)[parent.nodes.indexOf(id)].width : board.layout[id]?.width ?? nodeSize[0];
   return round({ x: null, y: null, width, height: board.layout[id]?.height ?? nodeSize[1] });
 }
 
@@ -132,16 +132,18 @@ const pick = (change, keys) => defined(Object.fromEntries(keys.map((key) => [key
 const nodeGeometry = ["x", "y", "width", "height"];
 const containerGeometry = ["x", "y", "width"];
 
-// Top-level units (free nodes and containers) whose frames overlap after the call but did not before, at least
-// one of them having moved, grown or appeared; units without a position are not checked. Contained nodes are
-// left out: they stack inside their container's frame (FCV-039).
+// Pairs of free nodes and containers, or of nodes in one container (FCV-053), whose frames overlap after the
+// call but did not before, at least one of them having moved, grown or appeared; units without a position are
+// not checked (FCV-039).
 const overlapLimit = 50;
 function newOverlaps(before, after) {
   const frames = (board) => {
     const contained = new Set(board.containers.flatMap((container) => container.nodes));
-    return new Map([...board.nodes.filter((node) => !contained.has(node.id)), ...board.containers]
+    return new Map([...board.nodes, ...board.containers]
       .map(({ id }) => [id, elementFrame(board, id)]).filter(([, frame]) => frame));
   };
+  // Free elements meet free ones; a contained node meets only the other nodes of its container.
+  const groupOf = (id) => containerOf(after, id)?.id ?? "";
   const hit = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
   const same = (a, b) => a && b && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
   const old = frames(before);
@@ -153,7 +155,7 @@ function newOverlaps(before, after) {
     if (same(old.get(id), frame)) continue;
     for (const [other, otherFrame] of now) {
       const pair = [id, other].sort().join(" ");
-      if (other === id || seen.has(pair)) continue;
+      if (other === id || groupOf(other) !== groupOf(id) || seen.has(pair)) continue;
       seen.add(pair);
       if (!hit(frame, otherFrame) || (old.has(id) && old.has(other) && hit(old.get(id), old.get(other)))) continue;
       found.push({ ids: [id, other], titles: [title(id), title(other)] });
@@ -292,14 +294,26 @@ export function applyChanges(original, changes) {
   if (changes.start !== undefined) board = setStart(board, changes.start === null ? null : node(changes.start, "start"));
   (changes.ends?.add ?? []).forEach((value, index) => { board = setEnd(board, node(value, `ends.add[${index}]`), true); });
   (changes.ends?.remove ?? []).forEach((value, index) => { board = setEnd(board, node(value, `ends.remove[${index}]`), false); });
-  for (const { id, path, fields } of geometry) {
-    if (!isNode(id) && !isContainer(id)) continue;
+  // Containers first, so a node given x and y lands there even when its container moves in the same call.
+  const containersFirst = [...geometry.filter(({ id }) => isContainer(id)), ...geometry.filter(({ id }) => isNode(id))];
+  for (const { id, path, fields } of containersFirst) {
     const parent = isNode(id) && containerOf(board, id);
-    const fixed = parent && ["x", "y", "width"].find((key) => fields[key] !== undefined);
-    if (fixed) {
-      fail(`${path}.${fixed}`, `node "${id}" is in container "${parent.id}" when this call's changes have run, so it takes only height: its place and width come from the container. Move or widen the container, or release the node and place it`);
+    if (parent) {
+      // A node moves freely inside its container, which grows or shrinks around it (FCV-053).
+      const anchor = board.layout[parent.id] ?? {};
+      const { x, y } = fields;
+      if ((x !== undefined || y !== undefined) && (anchor.x === undefined || anchor.y === undefined)) {
+        fail(`${path}.${x !== undefined ? "x" : "y"}`, `node "${id}" is in container "${parent.id}", which has no position yet: give the container x and y, or leave the node's place to the app`);
+      }
+      board = setFrame(board, id, fields);
+      continue;
     }
-    board = setGeometry(board, id, fields);
+    const container = board.containers.find((item) => item.id === id);
+    if (container?.nodes.length && fields.width !== undefined) {
+      fail(`${path}.width`, `container "${id}" holds nodes, so it sizes itself to them: move or resize its nodes instead`);
+    }
+    // A container's x and y are its frame's top-left, which sits off its anchor once a node moved above or left.
+    board = setFrame(board, id, fields);
     const at = board.layout[id];
     if ((fields.x !== undefined || fields.y !== undefined) && (at.x === undefined || at.y === undefined)) {
       fail(`${path}.${at.x === undefined ? "x" : "y"}`, `"${id}" has no position yet, so give x and y together`);

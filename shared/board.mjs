@@ -1,3 +1,4 @@
+import { freeContainedNodes } from "./board-graph.js";
 const itemTypes = new Set(["scene", "text", "rect", "ellipse", "diamond", "image", "stroke"]);
 const mimeTypes = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 const identifier = /^[A-Za-z0-9_-]{1,128}$/;
@@ -99,7 +100,7 @@ export function validateBoard(board) {
   const v2 = record(board) && board.version === 1
     ? validateBoardV2(migrateBoard(validateBoardV1(board)))
     : validateBoardV2(board);
-  return v2.decorations.length ? validateBoardV2(decorationsAsNodes(v2)) : v2;
+  return freeContainedNodes(v2.decorations.length ? validateBoardV2(decorationsAsNodes(v2)) : v2);
 }
 
 // Legacy decorations (v1 text, shapes and images) become plain nodes at the same place and width, at the
@@ -180,14 +181,15 @@ export function validateBoardV1(board) {
 }
 
 // Board format v2 (FCV-017).
-// Positional: everything after the first four is a scene's style (`sceneStyleFields`), so new fields go last.
+// `dx` and `dy` place a node inside its container (FCV-053).
 const nodeLayoutFields = new Set([
   "x", "y", "width", "height", "fill", "stroke", "color", "fontSize", "fontFamily", "textAlign", "roughness", "strokeWidth", "angle",
-  "titleSize", "bodySize",
+  "titleSize", "bodySize", "dx", "dy",
 ]);
 const containerLayoutFields = new Set(["x", "y", "width", "fill", "stroke", "color"]);
 const edgeLayoutFields = new Set(["color"]);
-const sceneStyleFields = [...nodeLayoutFields].slice(4);
+// What a v1 scene carries over besides its place and size.
+const sceneStyleFields = ["fill", "stroke", "color", "fontSize", "fontFamily", "textAlign", "roughness", "strokeWidth", "angle"];
 
 function trimmedName(value, maxLength) {
   return typeof value === "string" && value.length >= 1 && value.length <= maxLength && value === value.trim();
@@ -223,6 +225,8 @@ function validateLayoutEntry(entry, fields) {
       height: () => number(value, 0, 10_000_000),
       angle: () => number(value, -360_000, 360_000),
       fontSize: () => number(value, 1, 10_000),
+      dx: () => number(value, -10_000_000, 10_000_000),
+      dy: () => number(value, -10_000_000, 10_000_000),
       titleSize: () => number(value, 1, 10_000),
       bodySize: () => number(value, 1, 10_000),
       strokeWidth: () => number(value, 0, 1000),

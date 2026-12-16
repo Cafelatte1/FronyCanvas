@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { validateBoard, validateBoardV2 } from "../shared/board.mjs";
 import {
-  addEdge, childOffsets, containerHeader, containerPadding, containerPropRow, defaultNodeHeight, groupNodes, moveEdge,
+  addEdge, childOffsets, containerHeader, containerPadding, containerPropRow, defaultNodeHeight, elementFrame, groupNodes, moveEdge,
   newId, nextChoices, nodeTextSizes, outline, placeInContainer, propsError, releaseFromContainer, removeElements, setEnd, setStart, stackGap,
 } from "../shared/board-graph.js";
 
@@ -193,8 +193,10 @@ test("removing a container releases its nodes at their stacked places", () => {
   assert.deepEqual(output.containers, []);
   assert.deepEqual(output.edges.map((item) => item.id), ["ab", "bc", "note"]);
   const top = 200 + containerHeader + containerPropRow;
-  assert.deepEqual(output.layout.b, { height: 90, fill: "#fff", x: 100 + containerPadding, y: top });
-  assert.deepEqual(output.layout.c, { x: 100 + containerPadding, y: top + 90 + stackGap });
+  // Released nodes keep the width they were drawn at (FCV-053).
+  const drawn = 300 - containerPadding * 2;
+  assert.deepEqual(output.layout.b, { height: 90, fill: "#fff", x: 100 + containerPadding, y: top, width: drawn });
+  assert.deepEqual(output.layout.c, { x: 100 + containerPadding, y: top + 90 + stackGap, width: drawn });
   assert.equal(output.layout.box, undefined);
   assert.deepEqual(childOffsets(sample(), sample().containers[0]).map((offset) => offset.y), [top - 200, top - 200 + 90 + stackGap]);
 });
@@ -203,7 +205,7 @@ test("removing a container and one of its nodes releases only the rest", () => {
   const output = apply(sample(), removeElements, ["box", "b"]);
   assert.deepEqual(output.nodes.map((item) => item.id), ["a", "c", "d", "pic"]);
   assert.equal(output.layout.b, undefined);
-  assert.deepEqual(output.layout.c, { x: 100 + containerPadding, y: 200 + containerHeader + containerPropRow + 90 + stackGap });
+  assert.deepEqual(output.layout.c, { x: 100 + containerPadding, y: 200 + containerHeader + containerPropRow + 90 + stackGap, width: 300 - containerPadding * 2 });
 });
 
 test("removing a container without a position leaves its nodes without one", () => {
@@ -234,10 +236,11 @@ test("placeInContainer moves a node between containers, clamps the index and reo
 test("releaseFromContainer frees a node at the given position and keeps its style", () => {
   const output = apply(sample(), releaseFromContainer, "b", { x: 5, y: 6 });
   assert.deepEqual(output.containers[0].nodes, ["c"]);
-  assert.deepEqual(output.layout.b, { height: 90, fill: "#fff", x: 5, y: 6 });
+  assert.deepEqual(output.layout.b, { height: 90, fill: "#fff", x: 5, y: 6, width: 300 - containerPadding * 2 });
 });
 
-test("groupNodes orders the nodes by y then x and moves them out of other containers", () => {
+test("groupNodes lists the nodes by where they are drawn, keeps them there and moves them out of other containers (FCV-053)", () => {
+  // c sits in box, so its own x and y are stale: it is drawn at box's second place.
   const input = {
     ...sample(),
     layout: { ...sample().layout, a: { x: 50, y: 10 }, c: { x: 30, y: 10 }, d: { x: 0, y: 5 } },
@@ -245,9 +248,13 @@ test("groupNodes orders the nodes by y then x and moves them out of other contai
   const output = apply(input, groupNodes, ["a", "c", "d", "missing", "a"], { id: "group", title: "2막", type: "시퀀스" });
   assert.deepEqual(output.containers, [
     container("box", ["b"], { props: [{ key: "장소", value: "설산" }] }),
-    { id: "group", title: "2막", type: "시퀀스", props: [], nodes: ["d", "c", "a"] },
+    { id: "group", title: "2막", type: "시퀀스", props: [], nodes: ["d", "a", "c"] },
   ]);
-  assert.deepEqual(output.layout.group, { x: 0, y: 5 });
+  for (const id of ["a", "c", "d"]) assert.deepEqual(elementFrame(output, id), elementFrame(input, id), id);
+  assert.deepEqual(elementFrame(output, "group"), {
+    x: 0 - containerPadding, y: 5 - containerHeader, width: 112 + 276 + containerPadding * 2,
+    height: containerHeader + (elementFrame(input, "c").y + defaultNodeHeight - 5) + containerPadding,
+  });
   const generated = apply(board({ nodes: [node("a")] }), groupNodes, ["a"]);
   assert.equal(generated.containers[0].title, "");
   assert.deepEqual(generated.containers[0].nodes, ["a"]);
@@ -319,4 +326,33 @@ test("a node's title and body sizes default to the old single size's scale, and 
   });
   assert.deepEqual(board.layout.a, { titleSize: 30, bodySize: 16 });
   assert.throws(() => validateBoard({ ...board, layout: { a: { titleSize: "big" } } }));
+});
+
+test("a board saved before free containers draws its nodes where the column stacked them, and validateBoard writes that down (FCV-053)", () => {
+  // a keeps a stale place and width from before it was put in box.
+  const legacy = board({
+    nodes: [node("a"), node("b")],
+    containers: [container("box", ["a", "b"], { props: [{ key: "막", value: "1" }] })],
+    layout: { box: { x: 100, y: 200, width: 300 }, a: { x: 5, y: 5, width: 900, height: 90 } },
+  });
+  const top = 200 + containerHeader + containerPropRow;
+  const drawn = 300 - containerPadding * 2;
+  const stored = validateBoard(legacy);
+  assert.deepEqual(elementFrame(stored, "a"), { x: 112, y: top, width: drawn, height: 90 });
+  assert.deepEqual(elementFrame(stored, "b"), { x: 112, y: top + 90 + stackGap, width: drawn, height: defaultNodeHeight });
+  assert.deepEqual(elementFrame(stored, "box"), { x: 100, y: 200, width: 300, height: top + 90 + stackGap + defaultNodeHeight + containerPadding - 200 });
+  assert.deepEqual(stored.layout.a, { x: 5, y: 5, width: drawn, height: 90, dx: 0, dy: 0 });
+  assert.deepEqual(validateBoard(stored), stored);
+  // Now each node keeps its own place: a taller a no longer pushes b down.
+  const taller = { ...stored, layout: { ...stored.layout, a: { ...stored.layout.a, height: 300 } } };
+  assert.deepEqual(elementFrame(taller, "b"), elementFrame(stored, "b"));
+});
+
+test("the outline lists a container's nodes top to bottom, then left to right, as they are placed (FCV-053)", () => {
+  const placed = validateBoard(board({
+    nodes: [node("a"), node("b"), node("c")],
+    containers: [container("box", ["a", "b", "c"])],
+    layout: { box: { x: 0, y: 0 }, a: { dx: 300, dy: 0 }, b: { dx: 0, dy: 200 }, c: { dx: 0, dy: 0 } },
+  }));
+  assert.deepEqual(outline(placed), [{ kind: "container", id: "box", children: ["c", "a", "b"] }]);
 });

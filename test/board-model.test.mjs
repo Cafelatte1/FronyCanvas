@@ -52,8 +52,11 @@ test("updateElement keeps content and layout apart and never writes what v2 refu
   next = updateElement(next, "e", { title: "간다", directed: false, color: "#123456" });
   assert.deepEqual(validateBoardV2(next), next);
   assert.deepEqual(next.nodes[0], node("a", { title: "새" }));
-  assert.deepEqual(next.layout, { a: { x: 5, y: 2, fill: "#fff" }, b: { height: 50 }, box: { x: 3, y: 4, width: 400 }, e: { color: "#123456" } });
+  // A contained node takes its own size, and a place only once its container has one (FCV-053).
+  assert.deepEqual(next.layout, { a: { x: 5, y: 2, fill: "#fff" }, b: { width: 9, height: 50 }, box: { x: 3, y: 4, width: 400 }, e: { color: "#123456" } });
   assert.equal(next.edges[0].directed, false);
+  // Then x and y, in canvas pixels, become its offset under the container's header.
+  assert.deepEqual(updateElement(next, "b", { x: 50, y: 100 }).layout.b, { width: 9, height: 50, dx: 50 - 3 - 12, dy: 100 - 4 - 56 });
 });
 
 test("loadBoard turns v1, v2 and Excalidraw documents into placed v2 boards", () => {

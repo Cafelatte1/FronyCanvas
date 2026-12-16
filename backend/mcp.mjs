@@ -212,7 +212,7 @@ const nodeGeometry = {
 };
 const containerGeometry = {
   ...position,
-  width: size(160, "Width in pixels (default 268); its nodes are 24 narrower. The height follows its nodes and cannot be set."),
+  width: size(160, "Width in pixels of an empty container (default 268). One holding nodes sizes itself to them and refuses width."),
 };
 const nodeGeometryNote = " x, y and width are refused for a node that is in a container once the call's changes have run; height is its own.";
 
@@ -224,13 +224,13 @@ const changesSchema = object({
   }, ["id"]), "2. Changed fields of nodes; leave a field out to keep it." + nodeGeometryNote),
   add_containers: list(object({
     ref, title, type: typeArg, props, ...containerGeometry,
-    children: list(elementRef("Node"), "Nodes to hold, in order. A node sits in one container at most; it moves here."),
+    children: list(elementRef("Node"), "Nodes to hold, stacked top to bottom unless given x and y. A node sits in one container at most; it moves here."),
   }, ["title"]), "3. New containers. Without x and y the app places them when the canvas is opened."),
   update_containers: list(object({ id: elementRef("Container"), title, type: typeArg, props, ...containerGeometry }, ["id"]), "4. Changed fields of containers; moving one moves its nodes."),
   place_nodes: list(object({
     node: elementRef("Node"), container: elementRef("Container"),
-    index: { type: "integer", minimum: 0, description: "Position among the container's nodes, from 0; the end when left out." },
-  }, ["node", "container"]), "5. Move nodes into a container (out of any other)."),
+    index: { type: "integer", minimum: 0, description: "Its place in the container's list of nodes, from 0; the end when left out. The list orders nothing on the canvas." },
+  }, ["node", "container"]), "5. Move nodes into a container (out of any other), each below its lowest node unless given x and y."),
   release_nodes: list(elementRef("Node"), "6. Take nodes out of their container."),
   add_edges: list(object({
     ref, from: elementRef("Node or container"), to: elementRef("Node or container"), title, type: typeArg, props,
@@ -248,7 +248,7 @@ FronyCanvas is the owner's story-planning canvas. Everything belongs to one pers
 
 ## What it holds
 - **Projects** hold a Markdown description and **canvases**.
-- A canvas holds **nodes** (a title, a Markdown body, an optional image), **containers** (an ordered list of nodes; a node sits in at most one) and **edges** between nodes or containers.
+- A canvas holds **nodes** (a title, a Markdown body, an optional image), **containers** (a frame around nodes placed freely inside it; a node sits in at most one) and **edges** between nodes or containers.
 - Nodes, containers and edges each have an optional free-form \`type\` (장면, 인물, 복선, ...) and \`props\`, a list of \`{ key, value }\`.
 - A canvas has a \`start\` node and \`ends\` nodes. Playback follows **directed** edges and container order; an undirected edge (\`directed: false\`) is a relation, not a choice.
 - Nodes and containers have a place and size on the canvas (see **Layout**); styling such as colours exists only in the app. An open tab reloads by itself after your edit.
@@ -277,7 +277,7 @@ Each successful write returns the new revision, so a follow-up edit can use it d
 ## edit_canvas
 One call is one saved change, one version in the history and one reload of an open tab: put everything a request needs into a single call. Changes run in this fixed order: add_nodes, update_nodes, add_containers, update_containers, place_nodes, release_nodes, add_edges, update_edges, remove, start, ends. Give a new element a \`ref\` and use it in place of an id later in the same call; the answer maps each ref to its new id in \`created\`. If any change fails, nothing is saved and the error names the change, for example \`add_edges[2].to\`.
 
-Titles, types and prop keys take at most ${textLimits.title} characters, a body at most ${textLimits.body}: split a longer text over several nodes (a container keeps them in order).
+Titles, types and prop keys take at most ${textLimits.title} characters, a body at most ${textLimits.body}: split a longer text over several nodes (a container can hold them together).
 
 To change a few words in a long body, send \`update_nodes: [{ id, edits: [{ old_text, new_text }] }]\` instead of the whole \`body\`. Edits apply in order, and each \`old_text\` must occur exactly once in the body as the earlier edits left it: \`text_not_found\` or \`text_ambiguous\` (with the count) otherwise, and nothing is saved. Include enough surrounding words, particles too, since 석궁을 becomes 총을 and 석궁과 becomes 총과; there is no replace-all, so a word kept in some places stays. The answer's \`edited\` lists each edit's text before and after with up to 40 characters of the line around it, enough to check the change without reading the canvas again.
 
@@ -286,9 +286,9 @@ The owner arranges the canvas on purpose (the flow's direction, notes set aside)
 - Coordinates are canvas pixels at 100% zoom: \`x\` grows to the right, \`y\` downward, and \`x\`, \`y\` are an element's top-left corner. Every frame is absolute, a contained node's too.
 - \`read_canvas\` gives each node and container \`x\`, \`y\`, \`width\` and \`height\`, with \`bodies: []\` too. \`x\` and \`y\` are \`null\` for an element without a stored position: the app puts it right of everything when the canvas is opened, and stores that place only with the owner's next save in the app.
 - A node card is 244 × 165 by default. Its height is stored, never measured: a longer body scrolls inside the card, so give a long body more \`height\`. The owner's 높이 맞춤 button fits a card to its text in the app.
-- A container stacks its nodes top to bottom in order, each as wide as the container less 24; its height follows from them. Moving a container moves its nodes, and widening it widens them. A node in a container takes only \`height\`; to place it freely, release it.
+- A container wraps its nodes: its frame is their bounding box with 12 px around and its header above (56 px, and 20 more per prop row up to 4), so it grows and shrinks as they move. Its nodes take \`x\`, \`y\`, \`width\` and \`height\` like free nodes. Moving a container moves its nodes; one holding nodes takes no \`width\`. A node put in a container without \`x\`, \`y\` goes below its lowest node.
 - \`add_nodes\`, \`update_nodes\`, \`add_containers\` and \`update_containers\` take \`x\`, \`y\`, \`width\` (and \`height\` for nodes). They apply after every other change of the call, so one call can add, release or group an element and place it. Leave \`x\`, \`y\` out to let the app place a new element. Keep about 80 px between elements.
-- The \`edit_canvas\` answer lists in \`overlaps\` (at most 50) each pair of free nodes or containers that overlap after the call but did not before; move one of them unless the owner wants them stacked.
+- The \`edit_canvas\` answer lists in \`overlaps\` (at most 50) each pair of free nodes or containers, or of nodes in one container, that overlap after the call but did not before; move one of them unless the owner wants them stacked.
 - Moving free elements also reorders the unconnected part of \`outline\`, which follows x then y.
 - A drag in the app changes only the \`geometry\` of what was dragged, so it stops your edit only when you place the same element (see **Revisions**).
 
@@ -330,7 +330,7 @@ const tools = [
   },
   {
     name: "read_canvas",
-    description: "Use when the person asks what is on a canvas, wants a plot or branch summarised, asks about a scene or character, or before changing a canvas. Needs project_id and canvas_id from list_projects. Returns the revision (pass it to edit_canvas or set_final_image), start and ends, nodes with their Markdown bodies, containers with their ordered children, edges, the outline in reading order and, per node with image candidates, how many there are and the final one. Read only what you need: bodies picks the nodes whose body comes back (the rest show body_length, [] gives the structure alone), and known_revision answers only { revision, unchanged: true } when nothing changed since. To find a word or name across the canvas use find_text instead. Each node and container also has x, y, width and height in canvas pixels (x and y null until placed); help explains the layout. An element the owner is editing in the app now carries locked_by. Styling is left out.",
+    description: "Use when the person asks what is on a canvas, wants a plot or branch summarised, asks about a scene or character, or before changing a canvas. Needs project_id and canvas_id from list_projects. Returns the revision (pass it to edit_canvas or set_final_image), start and ends, nodes with their Markdown bodies, containers with their children, edges, the outline in reading order and, per node with image candidates, how many there are and the final one. Read only what you need: bodies picks the nodes whose body comes back (the rest show body_length, [] gives the structure alone), and known_revision answers only { revision, unchanged: true } when nothing changed since. To find a word or name across the canvas use find_text instead. Each node and container also has x, y, width and height in canvas pixels (x and y null until placed); help explains the layout. An element the owner is editing in the app now carries locked_by. Styling is left out.",
     inputSchema: object({
       project_id: projectId, canvas_id: canvasId,
       bodies: list(nodeId, "Node ids whose Markdown body to include; the other nodes show body_length. Leave out for every body, [] for none."),
@@ -355,7 +355,7 @@ const tools = [
   },
   {
     name: "edit_canvas",
-    description: "Use when the person asks to add, write, change, connect, group, reorder or delete scenes, notes, containers or connections on a canvas, or to set where the story starts or ends. Pass the revision from read_canvas or find_text. To change a few words in a long body send update_nodes edits ([{ old_text, new_text }]), not the whole body: each old_text must occur exactly once (text_not_found or text_ambiguous otherwise, and nothing is saved), and the answer's edited shows each change with the words around it, so no read_canvas is needed to check it. One call is one saved change, so put every change the request needs into a single call. Changes run in this order: add_nodes, update_nodes, add_containers, update_containers, place_nodes, release_nodes, add_edges, update_edges, remove, start, ends. Give a new element a ref (any string) and use that ref in place of an id later in the same call. Titles, types and prop keys take at most 50 characters, a body 3,000: split longer text over several nodes. Nodes and containers take x, y and width (nodes height too) in the pixels read_canvas shows; positions apply after every other change, and without x and y the app places a new element. If any change fails nothing is saved and the error names it (for example add_edges[2].to). The edit applies to the canvas as it is now: it is refused with edit_conflict, naming each element and part, only where someone changed the same part since your revision; on edit_conflict or stale_revision read again and redo the change. An element the owner is editing in the app is refused with node_locked and retry_after: call again later, or leave it out. Returns the new revision, created (each ref to its new id), edited, overlaps (pairs of elements that newly overlap) and changed_since_read (what others changed since your revision).",
+    description: "Use when the person asks to add, write, change, connect, group, reorder or delete scenes, notes, containers or connections on a canvas, or to set where the story starts or ends. Pass the revision from read_canvas or find_text. To change a few words in a long body send update_nodes edits ([{ old_text, new_text }]), not the whole body: each old_text must occur exactly once (text_not_found or text_ambiguous otherwise, and nothing is saved), and the answer's edited shows each change with the words around it, so no read_canvas is needed to check it. One call is one saved change, so put every change the request needs into a single call. Changes run in this order: add_nodes, update_nodes, add_containers, update_containers, place_nodes, release_nodes, add_edges, update_edges, remove, start, ends. Give a new element a ref (any string) and use that ref in place of an id later in the same call. Titles, types and prop keys take at most 50 characters, a body 3,000: split longer text over several nodes. Nodes, in a container too, take x, y, width and height, and containers x, y (width only while empty), in the pixels read_canvas shows; positions apply after every other change, and without x and y the app places a new element. If any change fails nothing is saved and the error names it (for example add_edges[2].to). The edit applies to the canvas as it is now: it is refused with edit_conflict, naming each element and part, only where someone changed the same part since your revision; on edit_conflict or stale_revision read again and redo the change. An element the owner is editing in the app is refused with node_locked and retry_after: call again later, or leave it out. Returns the new revision, created (each ref to its new id), edited, overlaps (pairs of elements that newly overlap) and changed_since_read (what others changed since your revision).",
     inputSchema: object({ project_id: projectId, canvas_id: canvasId, revision: revisionArg, changes: changesSchema }, ["project_id", "canvas_id", "revision", "changes"]),
     annotations: { readOnlyHint: false, destructiveHint: true },
   },
