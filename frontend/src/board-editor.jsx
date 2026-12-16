@@ -21,7 +21,7 @@ import { colorsFor } from "./palette.js";
 import { BoardInspector, SelectionTitle, StoryPreview } from "./board-inspector.jsx";
 import { FlowOutline } from "./flow-outline.jsx";
 import { request, useCanvasSave } from "./storage.js";
-import { boardUnits, changedUnits, mergeOnto } from "../../shared/board-merge.js";
+import { mergeOnto } from "../../shared/board-merge.js";
 import { isIdleFor, useEditLocks } from "./live-board.js";
 import { ImageCuration, imageStatus } from "./image-curation.jsx";
 import { ContainerCard, NodeCard } from "./board-item.jsx";
@@ -134,7 +134,7 @@ function useBoardDocument(initial, save) {
     future.current = carry(future.current);
     current.current = result.board;
     setBoard(result.board);
-    return { board: result.board, changed: changedUnits(boardUnits(theirs), boardUnits(result.board)).length > 0 };
+    return result;
   }, []);
 
   return {
@@ -354,6 +354,9 @@ function BoardWorkspace({
     if (node === curation) setCurationRefresh((count) => count + 1);
   };
   useEffect(() => { void checkRemote.current(); }, [editingId, curation]);
+  // A field removed while focused fires no blur in every browser, so focus is read again on each new selection.
+  const panel = useRef(null);
+  useEffect(() => { setPanelFocus(Boolean(panel.current?.contains(document.activeElement))); }, [selection]);
   const panelTarget = selection.items.length + selection.links.length === 1 ? [...selection.items, ...selection.links] : [];
   useEditLocks(path, editingId ? [editingId] : panelFocus ? panelTarget : []);
   useEffect(() => {
@@ -922,7 +925,7 @@ function BoardWorkspace({
       </div>
 
       {selectedCount > 0 && (!activeId || activeKind) && (
-        <aside className="selection-panel" aria-label="선택 정보" inert={busy ? "" : undefined}
+        <aside className="selection-panel" aria-label="선택 정보" inert={busy ? "" : undefined} ref={panel}
           onFocus={() => setPanelFocus(true)}
           onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setPanelFocus(false); }}>
           <header className="selection-head">
