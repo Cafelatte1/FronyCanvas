@@ -127,6 +127,24 @@ test("edit_canvas: x, y, width and height apply after every other change, to the
   assert.deepEqual(frame(both.nodes.find((item) => item.id === "c")), { x: 50, y: 900, width: 300, height: 300 });
 });
 
+test("edit_canvas: nodes put in a container in the same call stack at the heights the call gives them (FCV-053)", () => {
+  const tall = (ref) => ({ ref, title: ref, height: 400 });
+  const grouped = applyChanges(seeded(), {
+    add_nodes: [tall("n1"), tall("n2"), tall("n3")], add_containers: [{ ref: "g", title: "g", x: 0, y: 600, children: ["n1", "n2", "n3"] }],
+  });
+  assert.deepEqual(grouped.overlaps, []);
+  assert.deepEqual(["n1", "n2", "n3"].map((ref) => grouped.board.layout[grouped.created[ref]].dy), [0, 412, 824]);
+  const placed = applyChanges(seeded(), {
+    add_nodes: [tall("n1"), tall("n2")], place_nodes: [{ node: "n1", container: "box" }, { node: "n2", container: "box" }],
+  });
+  assert.deepEqual(placed.overlaps, []);
+  // A taller node already in a container pushes the ones below it down.
+  const c = elementFrame(placed.board, "c");
+  const grown = applyChanges(placed.board, { update_nodes: [{ id: "c", height: c.height + 100 }] });
+  assert.equal(elementFrame(grown.board, placed.created.n1).y, elementFrame(placed.board, placed.created.n1).y + 100);
+  assert.deepEqual(grown.overlaps, []);
+});
+
 test("edit_canvas: a container with nodes takes no width, a node in a container without a position no place, and an element without a position needs x and y together (FCV-053)", () => {
   changeError(() => applyChanges(seeded(), { update_containers: [{ id: "box", width: 500 }] }), "update_containers[0].width");
   changeError(() => applyChanges(seeded(), {

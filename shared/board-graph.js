@@ -206,7 +206,7 @@ export function removeElements(board, ids) {
     ends: board.ends.filter((nodeId) => !removed.has(nodeId)),
     layout,
   };
-  return { ...next, files: usedFiles(next) };
+  return keepEmptied(board, { ...next, files: usedFiles(next) });
 }
 
 const hasNode = (board, nodeId) => board.nodes.some((node) => node.id === nodeId);
@@ -249,7 +249,7 @@ export function placeInContainer(board, nodeId, containerId, index, at) {
     dy = 0;
   }
   const { x, y, ...rest } = own;
-  return {
+  return keepEmptied(board, {
     ...board,
     containers: withoutNode(board.containers, [nodeId]).map((container) => {
       if (container.id !== containerId) return container;
@@ -257,16 +257,28 @@ export function placeInContainer(board, nodeId, containerId, index, at) {
       return { ...container, nodes: container.nodes.toSpliced(place, 0, nodeId) };
     }),
     layout: { ...board.layout, [nodeId]: { ...rest, dx: Math.round(dx), dy: Math.round(dy) } },
-  };
+  });
 }
 
 export function releaseFromContainer(board, nodeId, { x, y }) {
   if (!hasNode(board, nodeId)) return board;
-  return {
+  return keepEmptied(board, {
     ...board,
     containers: withoutNode(board.containers, [nodeId]),
     layout: { ...board.layout, [nodeId]: { ...freeLayout(board, nodeId), x, y } },
-  };
+  });
+}
+
+// A container its last node left stays where it was drawn (FCV-053): its anchor moves to the frame's
+// top-left, which sits off the anchor once its nodes were moved.
+function keepEmptied(before, after) {
+  let layout = after.layout;
+  for (const container of before.containers) {
+    const now = after.containers.find((item) => item.id === container.id);
+    const frame = container.nodes.length && now && !now.nodes.length && elementFrame(before, container.id);
+    if (frame) layout = { ...layout, [container.id]: { ...layout[container.id], x: frame.x, y: frame.y } };
+  }
+  return layout === after.layout ? after : { ...after, layout };
 }
 
 // Writes down where each contained node of an older board is drawn (FCV-053), so moving one never shifts
@@ -305,7 +317,7 @@ export function groupNodes(board, nodeIds, container = {}) {
     next.layout[created.id] = { x: left - containerPadding, y: above - containerTop(created) };
   }
   for (const nodeId of order) next = placeInContainer(next, nodeId, created.id, Infinity, frames.get(nodeId) ?? undefined);
-  return next;
+  return keepEmptied(board, next);
 }
 
 // Adds a node or an empty container without a layout entry; the client places it (placeMissing).
@@ -325,6 +337,25 @@ export function setGeometry(board, id, fields) {
   return { ...board, layout: { ...board.layout, [id]: { ...board.layout[id], ...fields } } };
 }
 
+// A contained node growing taller pushes the nodes below it in its column down by as much, so a stack stays a
+// stack; one growing shorter leaves them where they are (FCV-053).
+function pushBelow(board, container, id, height) {
+  const frames = childFrames(board, container);
+  const own = frames[container.nodes.indexOf(id)];
+  const grown = height === undefined ? 0 : height - own.height;
+  if (grown <= 0) return board;
+  const top = containerTop(container);
+  let layout = board.layout;
+  container.nodes.forEach((other, index) => {
+    const frame = frames[index];
+    const below = frame.y >= own.y + own.height && frame.x < own.x + own.width && own.x < frame.x + frame.width;
+    if (other === id || !below) return;
+    const at = layout[other] ?? {};
+    layout = { ...layout, [other]: { ...at, dx: at.dx ?? frame.x - containerPadding, dy: (at.dy ?? frame.y - top) + grown } };
+  });
+  return { ...board, layout };
+}
+
 // Sets an element's frame from absolute canvas x, y, width and height, as it is drawn (FCV-053): a contained
 // node's x and y become its offset in its container, and a container's its anchor under the frame's top-left.
 // A contained node takes no x or y while its container has no position.
@@ -335,6 +366,7 @@ export function setFrame(board, id, { x, y, ...size }) {
     const anchor = board.layout[parent.id] ?? {};
     if (x !== undefined && anchor.x !== undefined) fields.dx = x - anchor.x - containerPadding;
     if (y !== undefined && anchor.y !== undefined) fields.dy = y - anchor.y - containerTop(parent);
+    board = pushBelow(board, parent, id, size.height);
   } else {
     const container = board.containers.find((item) => item.id === id);
     const box = container ? containerBox(board, container) : { x: 0, y: 0 };

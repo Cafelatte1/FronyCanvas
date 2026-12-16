@@ -28,7 +28,8 @@ export function selectedComponents(board, ids) {
   for (const node of nodes) {
     if (inCopiedContainer.has(node.id) || !board.containers.some((container) => container.nodes.includes(node.id))) continue;
     const frame = elementFrame(board, node.id);
-    if (frame) layout[node.id] = { ...layout[node.id], x: frame.x, y: frame.y };
+    const { dx, dy, ...own } = layout[node.id] ?? {};
+    if (frame) layout[node.id] = { ...own, x: frame.x, y: frame.y, width: frame.width };
   }
   const fragment = {
     ...emptyBoard(), nodes, containers, edges, layout,

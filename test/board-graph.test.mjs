@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { validateBoard, validateBoardV2 } from "../shared/board.mjs";
 import {
   addEdge, childOffsets, connectionBetween, containerHeader, containerPadding, containerPropRow, defaultNodeHeight, elementFrame, groupNodes,
-  newId, nodeTextSizes, outline, placeInContainer, propsError, releaseFromContainer, removeElements, setEnd, setStart, stackGap,
+  newId, nodeTextSizes, outline, placeInContainer, propsError, releaseFromContainer, removeElements, setEnd, setFrame, setStart, stackGap,
 } from "../shared/board-graph.js";
 
 const png = { mimeType: "image/png", name: "p.png", dataURL: "data:image/png;base64,iVBORw0KGgo=" };
@@ -257,7 +257,7 @@ test("a board saved before free containers draws its nodes where the column stac
   assert.deepEqual(elementFrame(stored, "box"), { x: 100, y: 200, width: 300, height: top + 90 + stackGap + defaultNodeHeight + containerPadding - 200 });
   assert.deepEqual(stored.layout.a, { x: 5, y: 5, width: drawn, height: 90, dx: 0, dy: 0 });
   assert.deepEqual(validateBoard(stored), stored);
-  // Now each node keeps its own place: a taller a no longer pushes b down.
+  // Each node's place is now its own: b no longer follows from a's stored height.
   const taller = { ...stored, layout: { ...stored.layout, a: { ...stored.layout.a, height: 300 } } };
   assert.deepEqual(elementFrame(taller, "b"), elementFrame(stored, "b"));
 });
@@ -292,4 +292,32 @@ test("connectionBetween takes every directed path between two elements either wa
   assert.deepEqual(connectionBetween(graph, "c", "d"), { items: ["c", "d"], links: [] });
   assert.deepEqual(connectionBetween(graph, "a", "y"), { items: ["a", "y"], links: [] });
   assert.deepEqual(connectionBetween(graph, "a", "a"), { items: ["a"], links: [] });
+});
+
+test("a contained node growing taller pushes the nodes below it in its column down; growing shorter moves none (FCV-053)", () => {
+  // a and b stacked in one column, s beside them.
+  const stack = validateBoard(board({
+    nodes: [node("a"), node("b"), node("s")],
+    containers: [container("box", ["a", "b", "s"])],
+    layout: { box: { x: 0, y: 0 }, a: { dx: 0, dy: 0, height: 100 }, b: { dx: 0, dy: 112, height: 100 }, s: { dx: 300, dy: 150 } },
+  }));
+  const grown = setFrame(stack, "a", { height: 160 });
+  assert.equal(elementFrame(grown, "b").y, elementFrame(stack, "b").y + 60);
+  assert.deepEqual(elementFrame(grown, "s"), elementFrame(stack, "s"));
+  const shrunk = setFrame(stack, "a", { height: 50 });
+  assert.deepEqual(elementFrame(shrunk, "b"), elementFrame(stack, "b"));
+});
+
+test("a container its last node leaves stays where it was drawn (FCV-053)", () => {
+  // Its only node was moved 500 right, so the frame sits 500 right of the anchor.
+  const moved = validateBoard(board({
+    nodes: [node("a")], containers: [container("box", ["a"])],
+    layout: { box: { x: 0, y: 0 }, a: { dx: 500, dy: 0 } },
+  }));
+  const before = elementFrame(moved, "box");
+  const at = ({ x, y }) => ({ x, y });
+  assert.deepEqual(at(elementFrame(releaseFromContainer(moved, "a", { x: 0, y: 900 }), "box")), at(before));
+  assert.deepEqual(at(elementFrame(removeElements(moved, ["a"]), "box")), at(before));
+  const elsewhere = { ...moved, containers: [...moved.containers, container("other", [])], layout: { ...moved.layout, other: { x: 2000, y: 0 } } };
+  assert.deepEqual(at(elementFrame(placeInContainer(elsewhere, "a", "other", 0), "box")), at(before));
 });

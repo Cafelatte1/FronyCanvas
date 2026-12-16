@@ -234,7 +234,7 @@ export const en = {
   "최종 이미지": "Final image",
   "최종 미정": "No final yet",
   "후보 없음": "No candidates",
-  "재생": "Playback",
+  "시작과 끝": "Start and end",
   "시작 노드": "Start node",
   "끝 노드": "End node",
   "모양": "Appearance",
