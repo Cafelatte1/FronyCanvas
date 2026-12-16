@@ -3,6 +3,7 @@ import { Handle, NodeResizer, Position } from "@xyflow/react";
 import { kindChips, safeColor } from "./board-model.js";
 import { nodeTextSizes, textLimits } from "../../shared/board-graph.js";
 import { BoardIcon } from "./board-icons.jsx";
+import { k, locale, t } from "./i18n.js";
 import { MarkdownText } from "./markdown.jsx";
 import { sketchFontFamily } from "./sketch-fonts.js";
 import { canvasInk, rectangleRadius, sceneRadius, sketchShape } from "./sketch-shapes.js";
@@ -132,15 +133,15 @@ function CardContent({ node, role, src, imageStatus, editing, update, firstEdit,
     <>
       <div className="scene-card-head">
         {editing ? (
-          <textarea className="node-inline-title nodrag nopan" ref={firstEdit} aria-label="노드 제목" rows={1}
-            value={node.title} maxLength={textLimits.title} placeholder="제목 없는 노드"
+          <textarea className="node-inline-title nodrag nopan" ref={firstEdit} aria-label={t("노드 제목")} rows={1}
+            value={node.title} maxLength={textLimits.title} placeholder={t("제목 없는 노드")}
             onChange={(event) => update(id, { title: event.target.value.replace(/\s*\n\s*/g, " ") })}
             onKeyDown={(event) => {
               // A title is one line: Enter adds no break (Cmd/Ctrl+Enter still ends editing).
               if (event.key === "Enter" && !event.metaKey && !event.ctrlKey) event.preventDefault();
             }} />
-        ) : <strong className="scene-title">{node.title || "제목 없는 노드"}</strong>}
-        {kindChips[role].map((chip) => <span key={chip} className={`scene-chip chip-${chip === "끝" ? "end" : "start"}`}>{chip}</span>)}
+        ) : <strong className="scene-title">{node.title || t("제목 없는 노드")}</strong>}
+        {kindChips[role].map((chip) => <span key={chip} className={`scene-chip chip-${chip === k("끝") ? "end" : "start"}`}>{t(chip)}</span>)}
       </div>
       {(node.type || node.props.length > 0) && (
         <div className="card-meta">
@@ -152,10 +153,10 @@ function CardContent({ node, role, src, imageStatus, editing, update, firstEdit,
       {src && (imageHeight === undefined
         ? <img ref={image} src={src} alt="" draggable={false} />
         : <div className="scene-fit-image" style={{ height: imageHeight }} />)}
-      {imageStatus && <p className="scene-image-status" title="두 번 클릭해 이미지 고르기">{imageStatus}</p>}
+      {imageStatus && <p className="scene-image-status" title={t("두 번 클릭해 이미지 고르기")}>{imageStatus}</p>}
       {editing ? (
-        <textarea className="node-inline-body nodrag nopan nowheel" aria-label="노드 설명 (Markdown)" ref={body} onScroll={keepScroll}
-          placeholder="노드 설명" value={node.body} maxLength={textLimits.body}
+        <textarea className="node-inline-body nodrag nopan nowheel" aria-label={t("노드 설명 (Markdown)")} ref={body} onScroll={keepScroll}
+          placeholder={t("노드 설명")} value={node.body} maxLength={textLimits.body}
           onChange={(event) => update(id, { body: event.target.value })} />
       ) : node.body && (
         <CanvasMarkdown scrollRef={body} onScroll={keepScroll}>{node.body}</CanvasMarkdown>
@@ -235,17 +236,17 @@ export const NodeCard = memo(function NodeCard({ data, selected, isConnectable }
         {editing && (
           // Typed or pasted past the limit is cut off by the field, so the count shows how close it is (FCV-044).
           <p className={`node-body-count${node.body.length >= textLimits.body ? " is-full" : ""}`} aria-live="polite">
-            본문 {node.body.length.toLocaleString("ko-KR")} / {textLimits.body.toLocaleString("ko-KR")}자
+            {t("본문 {count} / {max}자", { count: node.body.length.toLocaleString(locale), max: textLimits.body.toLocaleString(locale) })}
           </p>
         )}
         {editing && (
           <InlineActions>
             <button type="button" className="board-tool icon-tool"
-              aria-label={src ? "대표 이미지 변경" : "대표 이미지 추가"} title={src ? "대표 이미지 변경" : "대표 이미지 추가"}
+              aria-label={src ? t("대표 이미지 변경") : t("대표 이미지 추가")} title={src ? t("대표 이미지 변경") : t("대표 이미지 추가")}
               onClick={() => pickImage(id)}><BoardIcon icon="image" size={16} /></button>
-            <button type="button" className="board-tool icon-tool" aria-label="이미지 고르기" title="이미지 고르기"
+            <button type="button" className="board-tool icon-tool" aria-label={t("이미지 고르기")} title={t("이미지 고르기")}
               onClick={() => openImages(id)}><BoardIcon icon="images" size={16} /></button>
-            <button type="button" className="board-tool icon-tool" aria-label="높이 맞춤" title="높이 맞춤"
+            <button type="button" className="board-tool icon-tool" aria-label={t("높이 맞춤")} title={t("높이 맞춤")}
               onClick={fitHeight}><BoardIcon icon="fitHeight" size={16} /></button>
           </InlineActions>
         )}
@@ -270,11 +271,11 @@ export const ContainerCard = memo(function ContainerCard({ data, selected, isCon
       <FlowHandles connectable={isConnectable}>
         <section className="container-folder">
           <header className="container-head">
-            <strong className="container-title">{container.title || "제목 없는 컨테이너"}</strong>
+            <strong className="container-title">{container.title || t("제목 없는 컨테이너")}</strong>
             {container.type && <span className="type-chip">{container.type}</span>}
           </header>
           <PropRows props={container.props} />
-          {!container.nodes.length && <p className="container-empty">노드를 끌어다 놓으세요</p>}
+          {!container.nodes.length && <p className="container-empty">{t("노드를 끌어다 놓으세요")}</p>}
         </section>
       </FlowHandles>
     </div>

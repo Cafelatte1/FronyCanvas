@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import { request } from "./storage.js";
+import { t } from "./i18n.js";
 
-const sourceNames = { browser: "브라우저", mcp: "AI", api: "API" };
+const sourceNames = { browser: t("브라우저"), mcp: "AI", api: "API" };
 
 function formatTime(value) {
   const date = new Date(value);
@@ -84,46 +85,46 @@ export function HistoryDialog({ path, name, restore, close }) {
         tabIndex={-1} ref={dialog}>
         <header>
           <div className="history-heading">
-            <h2 id="history-title">변경 이력</h2>
+            <h2 id="history-title">{t("변경 이력")}</h2>
             <span className="history-canvas" title={name}>{name}</span>
           </div>
-          <button type="button" className="quiet" onClick={close} disabled={working} aria-label="변경 이력 닫기">닫기</button>
+          <button type="button" className="quiet" onClick={close} disabled={working} aria-label={t("변경 이력 닫기")}>{t("닫기")}</button>
         </header>
-        <p className="history-note">저장할 때마다 바로 전 상태가 이 컴퓨터에만 남아요. 최근 100개까지 보관해요.</p>
-        {problem && <p className="history-problem error-text" role="alert">{problem}</p>}
-        {entries === null ? (!problem && <p className="history-note" role="status">불러오는 중…</p>) : entries.length ? (
-          <ol className="history-list" aria-label="이전 버전">
+        <p className="history-note">{t("저장할 때마다 바로 전 상태가 이 컴퓨터에만 남아요. 최근 100개까지 보관해요.")}</p>
+        {problem && <p className="history-problem error-text" role="alert">{t(problem)}</p>}
+        {entries === null ? (!problem && <p className="history-note" role="status">{t("불러오는 중…")}</p>) : entries.length ? (
+          <ol className="history-list" aria-label={t("이전 버전")}>
             {entries.map((entry) => (
               <li key={entry.id} className={`history-entry${confirming === entry.id ? " is-confirming" : ""}`}>
                 <div className="history-entry-line">
                   <time dateTime={entry.savedAt}>{formatTime(entry.savedAt)}</time>
                   <span className={`history-source source-${entry.source ?? "unknown"}`}>
-                    {sourceNames[entry.source] ?? "출처 모름"}
+                    {sourceNames[entry.source] ?? t("출처 모름")}
                   </span>
                 </div>
                 <div className="history-entry-line">
-                  <span className="history-detail">노드 {entry.nodes}개 · {formatBytes(entry.bytes)}</span>
+                  <span className="history-detail">{t("노드 {count}개", { count: entry.nodes })} · {formatBytes(entry.bytes)}</span>
                   {confirming !== entry.id && (
                     <button type="button" className="quiet" disabled={working} onClick={() => setConfirming(entry.id)}>
-                      이 버전으로 되돌리기
+                      {t("이 버전으로 되돌리기")}
                     </button>
                   )}
                 </div>
                 {confirming === entry.id && (
-                  <div className="history-confirm" role="group" aria-label="되돌리기 확인">
-                    <p>이 버전으로 되돌릴까요? 지금 상태도 이력에 남아서 다시 돌아올 수 있어요.</p>
+                  <div className="history-confirm" role="group" aria-label={t("되돌리기 확인")}>
+                    <p>{t("이 버전으로 되돌릴까요? 지금 상태도 이력에 남아서 다시 돌아올 수 있어요.")}</p>
                     <div className="actions">
                       <button type="button" className="primary" disabled={working} autoFocus onClick={() => confirm(entry)}>
-                        되돌리기
+                        {t("되돌리기")}
                       </button>
-                      <button type="button" className="quiet" disabled={working} onClick={() => setConfirming(null)}>취소</button>
+                      <button type="button" className="quiet" disabled={working} onClick={() => setConfirming(null)}>{t("취소")}</button>
                     </div>
                   </div>
                 )}
               </li>
             ))}
           </ol>
-        ) : <p className="history-note">아직 이력이 없어요. 캔버스가 저장되면 이전 상태가 여기에 쌓여요.</p>}
+        ) : <p className="history-note">{t("아직 이력이 없어요. 캔버스가 저장되면 이전 상태가 여기에 쌓여요.")}</p>}
       </section>
     </div>
   );

@@ -1,3 +1,4 @@
+import { t } from "./i18n.js";
 import font0 from "./fonts/Excalifont-Regular-a88b72a24fb54c9f94e3b5fdaa7481c9.woff2?url";
 import font1 from "./fonts/Excalifont-Regular-be310b9bcd4f1a43f571c46df7809174.woff2?url";
 import font2 from "./fonts/Excalifont-Regular-b9dcf9d2e50a1eaf42fc664b50a3fd0d.woff2?url";
@@ -146,7 +147,7 @@ export function matchesText(range, text) {
 
 export async function inlineFont(url) {
   const response = await fetch(url);
-  if (!response.ok) throw new Error("내보내기용 글꼴을 불러오지 못했습니다.");
+  if (!response.ok) throw new Error(t("내보내기용 글꼴을 불러오지 못했습니다."));
   const bytes = new Uint8Array(await response.arrayBuffer());
   let binary = "";
   for (let offset = 0; offset < bytes.length; offset += 8192) {

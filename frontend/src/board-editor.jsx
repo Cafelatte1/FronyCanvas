@@ -26,12 +26,13 @@ import { sourceOffsetAt, textAt } from "./markdown.jsx";
 import { isIdleFor, useEditLocks } from "./live-board.js";
 import { ImageCuration, imageStatus } from "./image-curation.jsx";
 import { ContainerCard, NodeCard } from "./board-item.jsx";
+import { k, t } from "./i18n.js";
 import "./board.css";
 
 const emptySelection = { items: [], links: [] };
 const defaultViewport = { x: 0, y: 0, zoom: 1 };
 const zoomKeys = ["Meta", "Control"];
-const reloadedNotice = "다른 곳에서 바뀐 내용을 불러왔어요";
+const reloadedNotice = t("다른 곳에서 바뀐 내용을 불러왔어요");
 const nodeTypes = { node: NodeCard, container: ContainerCard };
 
 function editSelection(ids, changes) {
@@ -162,9 +163,9 @@ function ZoomControl() {
   const { zoom } = useViewport();
   return (
     <Panel position="bottom-right" className="board-zoom">
-      <button type="button" aria-label="축소" title="축소" onClick={() => zoomOut({ duration: 120 })}>−</button>
+      <button type="button" aria-label={t("축소")} title={t("축소")} onClick={() => zoomOut({ duration: 120 })}>−</button>
       <output aria-live="off">{Math.round(zoom * 100)}%</output>
-      <button type="button" aria-label="확대" title="확대" onClick={() => zoomIn({ duration: 120 })}>＋</button>
+      <button type="button" aria-label={t("확대")} title={t("확대")} onClick={() => zoomIn({ duration: 120 })}>＋</button>
     </Panel>
   );
 }
@@ -208,23 +209,23 @@ function ComponentMenu({ position, actions, close }) {
     </button>
   );
   return (
-    <div className="board-component-menu" role="menu" aria-label={target ? "선택 메뉴" : "캔버스 메뉴"} ref={menu}
+    <div className="board-component-menu" role="menu" aria-label={target ? t("선택 메뉴") : t("캔버스 메뉴")} ref={menu}
       onKeyDown={navigate} onContextMenu={(event) => event.preventDefault()}>
       {target ? <>
-        {target.kind !== "container" && item("내용 편집", actions.edit)}
-        {target.kind === "node" && item("이미지 고르기", actions.images)}
-        {item("복사", actions.copy, { kbd: "⌘/Ctrl+C" })}
-        {item("붙여넣기", actions.paste, { kbd: "⌘/Ctrl+V" })}
-        {item("복제", actions.duplicate)}
-        {actions.group && item("컨테이너로 묶기", actions.group)}
-        {actions.release && item("컨테이너에서 빼기", actions.release)}
+        {target.kind !== "container" && item(t("내용 편집"), actions.edit)}
+        {target.kind === "node" && item(t("이미지 고르기"), actions.images)}
+        {item(t("복사"), actions.copy, { kbd: "⌘/Ctrl+C" })}
+        {item(t("붙여넣기"), actions.paste, { kbd: "⌘/Ctrl+V" })}
+        {item(t("복제"), actions.duplicate)}
+        {actions.group && item(t("컨테이너로 묶기"), actions.group)}
+        {actions.release && item(t("컨테이너에서 빼기"), actions.release)}
         <button type="button" role="menuitem" className="error-text" onClick={actions.remove}>
-          <span>삭제</span><kbd aria-hidden="true">⌫</kbd>
+          <span>{t("삭제")}</span><kbd aria-hidden="true">⌫</kbd>
         </button>
       </> : <>
-        {item("노드 만들기", actions.createNode, { className: "menu-create", hint: "여기에" })}
-        {item("컨테이너 만들기", actions.createContainer, { className: "menu-create", hint: "여기에" })}
-        {item("붙여넣기", actions.paste, { kbd: "⌘/Ctrl+V" })}
+        {item(t("노드 만들기"), actions.createNode, { className: "menu-create", hint: t("여기에") })}
+        {item(t("컨테이너 만들기"), actions.createContainer, { className: "menu-create", hint: t("여기에") })}
+        {item(t("붙여넣기"), actions.paste, { kbd: "⌘/Ctrl+V" })}
       </>}
     </div>
   );
@@ -375,7 +376,7 @@ function BoardWorkspace({
   // would meet the owner's pending save as a conflict (FCV-045); leaving editing saves at once.
   const lastTarget = useRef([]);
   if (editTarget.length) lastTarget.current = editTarget;
-  const unsaved = save.status !== "저장됨";
+  const unsaved = save.status !== k("저장됨");
   useEditLocks(path, editTarget.length ? editTarget : unsaved ? lastTarget.current : [], unsaved);
   const editing = editTarget.length > 0;
   useEffect(() => {
@@ -386,7 +387,7 @@ function BoardWorkspace({
     const timer = setTimeout(() => setNotice(""), 4000);
     return () => clearTimeout(timer);
   }, [notice]);
-  useEffect(() => { if (save.status !== "저장됨") setNotice(""); }, [save.status]);
+  useEffect(() => { if (save.status !== k("저장됨")) setNotice(""); }, [save.status]);
 
   useLayoutEffect(() => {
     register({
@@ -414,7 +415,7 @@ function BoardWorkspace({
         id: container.id, type: "container",
         position: { x: at.x, y: at.y }, width: at.width, height: size.height,
         selected: selection.items.includes(container.id),
-        ariaLabel: container.title || "컨테이너",
+        ariaLabel: container.title || t("컨테이너"),
         data: { kind: "container", container, look: layout, dark },
       };
     });
@@ -436,7 +437,7 @@ function BoardWorkspace({
         id: node.id, type: "node", ...(parent && { parentId: parent.id }),
         position: { x: at.x, y: at.y }, width: at.width, height: at.height,
         selected: selection.items.includes(node.id), draggable: !editing,
-        ariaLabel: node.title || "노드",
+        ariaLabel: node.title || t("노드"),
         data: {
           kind: "node", node, look: { ...layout, width: at.width, height: at.height },
           src: imageSrc(board, projectPath, node.image, { thumb: true }),
@@ -463,7 +464,7 @@ function BoardWorkspace({
       const undirected = edge.directed === false;
       return {
         id: edge.id, source: edge.from, target: edge.to, sourceHandle: "out", targetHandle: "in",
-        ariaLabel: edge.title || "연결", interactionWidth: 22,
+        ariaLabel: edge.title || t("연결"), interactionWidth: 22,
         ...(!undirected && { markerEnd: { type: MarkerType.Arrow, color, width: 16, height: 16, strokeWidth: 1.6 } }),
         label: edge.title, labelBgPadding: [8, 3], labelBgBorderRadius: 6,
         style: { stroke: color, strokeWidth: 2, strokeDasharray: "6 5" },
@@ -844,22 +845,22 @@ function BoardWorkspace({
           void addImage(file, null, imageTarget.current);
         }} />
       {toolbarTarget && createPortal(
-        <div className="board-toolbar" role="toolbar" aria-label="캔버스 도구" inert={busy ? "" : undefined}>
-          <button type="button" className="board-tool icon-tool" onClick={() => invokeHistory("undo")} disabled={!canUndo} aria-label="실행 취소" title="실행 취소">↶</button>
-          <button type="button" className="board-tool icon-tool" onClick={() => invokeHistory("redo")} disabled={!canRedo} aria-label="다시 실행" title="다시 실행">↷</button>
-          <button type="button" className="board-tool" onClick={() => flow.fitView({ padding: 0.16, duration: 120 })}>전체 보기</button>
+        <div className="board-toolbar" role="toolbar" aria-label={t("캔버스 도구")} inert={busy ? "" : undefined}>
+          <button type="button" className="board-tool icon-tool" onClick={() => invokeHistory("undo")} disabled={!canUndo} aria-label={t("실행 취소")} title={t("실행 취소")}>↶</button>
+          <button type="button" className="board-tool icon-tool" onClick={() => invokeHistory("redo")} disabled={!canRedo} aria-label={t("다시 실행")} title={t("다시 실행")}>↷</button>
+          <button type="button" className="board-tool" onClick={() => flow.fitView({ padding: 0.16, duration: 120 })}>{t("전체 보기")}</button>
           <div className="board-export">
-            <button type="button" className="board-tool" aria-expanded={exportMenu} onClick={() => setExportMenu(!exportMenu)}>내보내기</button>
+            <button type="button" className="board-tool" aria-expanded={exportMenu} onClick={() => setExportMenu(!exportMenu)}>{t("내보내기")}</button>
             {exportMenu && <div className="board-export-menu">
-              <button onClick={() => exportAs("png")}>PNG 이미지</button>
-              <button onClick={() => exportAs("svg")}>SVG 이미지</button>
-              <button onClick={() => exportAs("json")}>FronyCanvas 파일</button>
-              {active.hasOriginal && <a href={`/api/projects${path}/original`} download>Excalidraw 원본</a>}
+              <button onClick={() => exportAs("png")}>{t("PNG 이미지")}</button>
+              <button onClick={() => exportAs("svg")}>{t("SVG 이미지")}</button>
+              <button onClick={() => exportAs("json")}>{t("FronyCanvas 파일")}</button>
+              {active.hasOriginal && <a href={`/api/projects${path}/original`} download>{t("Excalidraw 원본")}</a>}
             </div>}
           </div>
           <button type="button" className="board-tool board-primary" onClick={startPreview} disabled={!board.nodes.length}>
             <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 1.5v9l8-4.5z" /></svg>
-            스토리 재생
+            {t("스토리 재생")}
           </button>
         </div>,
         toolbarTarget,
@@ -867,10 +868,10 @@ function BoardWorkspace({
 
       {active.skipped > 0 && (
         <div className="board-notice" role="status">
-          원본 요소 {active.skipped}개를 변환하지 못했습니다. 내보내기 메뉴에서 Excalidraw 원본을 받을 수 있습니다.
+          {t("원본 요소 {count}개를 변환하지 못했습니다. 내보내기 메뉴에서 Excalidraw 원본을 받을 수 있습니다.", { count: active.skipped })}
         </div>
       )}
-      {problem && <div className="board-notice error-text" role="alert">{problem}</div>}
+      {problem && <div className="board-notice error-text" role="alert">{t(problem)}</div>}
 
       <div className="board-main">
       <div className="board-surface" ref={surface}
@@ -931,32 +932,32 @@ function BoardWorkspace({
 
         {empty && (
           <div className="board-empty">
-            <p>빈 곳을 우클릭해 노드를 만드세요.</p>
-            <button type="button" className="board-tool" onClick={createNodeInView}>노드 만들기</button>
+            <p>{t("빈 곳을 우클릭해 노드를 만드세요.")}</p>
+            <button type="button" className="board-tool" onClick={createNodeInView}>{t("노드 만들기")}</button>
           </div>
         )}
 
         {componentMenu && <ComponentMenu position={componentMenu} close={closeComponentMenu} actions={menuActions} />}
-        <div className={`board-status${save.error ? " is-failed" : save.status === "저장됨" ? "" : " is-busy"}`} role="status">
-          <span className={save.error ? "error-text" : ""}>{save.error || notice || save.status}</span>
+        <div className={`board-status${save.error ? " is-failed" : save.status === k("저장됨") ? "" : " is-busy"}`} role="status">
+          <span className={save.error ? "error-text" : ""}>{t(save.error) || notice || t(save.status)}</span>
           {save.conflict ? (
             <>
-              <button className="quiet" onClick={() => saveCopy(current.current)}>복구본으로 저장</button>
-              <button className="quiet" onClick={() => exportAs("json")}>내 수정본 다운로드</button>
+              <button className="quiet" onClick={() => saveCopy(current.current)}>{t("복구본으로 저장")}</button>
+              <button className="quiet" onClick={() => exportAs("json")}>{t("내 수정본 다운로드")}</button>
             </>
-          ) : save.error && <button className="quiet" onClick={() => save.flush().catch(() => {})}>다시 저장</button>}
+          ) : save.error && <button className="quiet" onClick={() => save.flush().catch(() => {})}>{t("다시 저장")}</button>}
         </div>
       </div>
 
       {selectedCount > 0 && (!activeId || activeKind) && (
-        <aside className="selection-panel" aria-label="선택 정보" inert={busy ? "" : undefined} ref={panel}
+        <aside className="selection-panel" aria-label={t("선택 정보")} inert={busy ? "" : undefined} ref={panel}
           onFocus={() => setPanelFocus(true)}
           onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setPanelFocus(false); }}>
           <header className="selection-head">
             {activeKind
               ? <SelectionTitle key={activeId} board={board} id={activeId} kind={activeKind} update={update} />
-              : <div className="selection-title"><h2>{selectedCount}개 선택됨</h2></div>}
-            <button type="button" className="quiet" aria-label="선택 정보 닫기" onClick={() => setSelection(emptySelection)}>닫기</button>
+              : <div className="selection-title"><h2>{t("{count}개 선택됨", { count: selectedCount })}</h2></div>}
+            <button type="button" className="quiet" aria-label={t("선택 정보 닫기")} onClick={() => setSelection(emptySelection)}>{t("닫기")}</button>
           </header>
           <div className="selection-body">
             {activeKind ? (
@@ -974,8 +975,8 @@ function BoardWorkspace({
             ) : (
               <div className="selection-actions">
                 {selection.items.filter((id) => kindOf(board, id) === "node").length >= 2 &&
-                  <button type="button" className="quiet" onClick={groupSelection}>컨테이너로 묶기</button>}
-                <button type="button" className="quiet error-text" onClick={removeSelection}>삭제</button>
+                  <button type="button" className="quiet" onClick={groupSelection}>{t("컨테이너로 묶기")}</button>}
+                <button type="button" className="quiet error-text" onClick={removeSelection}>{t("삭제")}</button>
               </div>
             )}
           </div>

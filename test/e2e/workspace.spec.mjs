@@ -2312,3 +2312,44 @@ test("a write made while the event stream was down shows up once it reconnects",
   await page.unroute("**/events");
   await expect(page.locator('[data-item-id="ai"]')).toContainText("끊긴 동안 쓴 노드", { timeout: 15_000 });
 });
+
+// The rest of the suite runs in Korean through the storageState in playwright.config.mjs; these start empty (FCV-049).
+test.describe("interface language", () => {
+  test.use({ storageState: { cookies: [], origins: [] } });
+
+  test("a fresh browser gets the English interface", async ({ page, request }, info) => {
+    const name = `English default ${info.project.name}`;
+    await canvasWith(request, name, boardV2({ nodes: [node("a", "")] }));
+    await page.goto("/");
+    await expect(page.locator("html")).toHaveAttribute("lang", "en");
+    await expect(page.getByRole("heading", { name: "Projects", exact: true })).toBeVisible();
+    await expect(button(page, "Create example project")).toBeVisible();
+    await expect(button(page, "Import project backup")).toBeVisible();
+
+    await button(page, name).click();
+    await button(page.getByRole("navigation", { name: "Canvases" }), "Board").click();
+    await expect(tool(page, "Play story")).toBeVisible();
+    await expect(tool(page, "Export")).toBeVisible();
+    await expect(page.locator('[data-item-id="a"] .scene-title')).toHaveText("Untitled node");
+    await expect(page.getByRole("heading", { name: "Flow", exact: true })).toBeVisible();
+    await expect(page.locator(".board-status > span")).toHaveText("Saved");
+  });
+
+  test("choosing 한국어 in the settings reloads into Korean, which stays, and English goes back", async ({ page }) => {
+    await page.goto("/");
+    await button(page, "Open settings").click();
+    await page.getByRole("dialog", { name: "Settings" }).getByRole("radio", { name: "한국어" }).click();
+    await expect(page.locator("html")).toHaveAttribute("lang", "ko");
+    await expect(page.getByRole("heading", { name: "프로젝트", exact: true })).toBeVisible();
+    await page.reload();
+    await expect(page.locator("html")).toHaveAttribute("lang", "ko");
+    await expect(button(page, "예시 프로젝트 만들기")).toBeVisible();
+
+    await button(page, "설정 열기").click();
+    await page.getByRole("dialog", { name: "설정" }).getByRole("radio", { name: "English" }).click();
+    await expect(page.locator("html")).toHaveAttribute("lang", "en");
+    await expect(button(page, "Create example project")).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Projects", exact: true })).toBeVisible();
+  });
+});

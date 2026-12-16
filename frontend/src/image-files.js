@@ -2,6 +2,7 @@
 // app (clipboard, JSON and picture exports) carries the images inline as dataURLs again.
 import { imageRefs } from "../../shared/board-graph.js";
 import { request } from "./storage.js";
+import { t } from "./i18n.js";
 
 const imageTypes = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 const maxBytes = 32 * 1024 * 1024;
@@ -30,7 +31,7 @@ function readAsDataURL(blob) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(reader.result);
-    reader.onerror = () => reject(new Error("이미지 파일을 읽을 수 없습니다."));
+    reader.onerror = () => reject(new Error(t("이미지 파일을 읽을 수 없습니다.")));
     reader.readAsDataURL(blob);
   });
 }
@@ -60,15 +61,15 @@ export async function inlineImages(board, projectPath) {
   await warmImages(projectPath, imageRefs(board));
   const inlined = inlineCached(board, projectPath);
   if (imageRefs(inlined).some((id) => !Object.hasOwn(inlined.files, id))) {
-    throw new Error("이미지를 불러오지 못해 내보낼 수 없습니다. 잠시 후 다시 시도하세요.");
+    throw new Error(t("이미지를 불러오지 못해 내보낼 수 없습니다. 잠시 후 다시 시도하세요."));
   }
   return inlined;
 }
 
 // The upload body of POST /files (and of the image candidate adds) for a picked or dropped file.
 export async function uploadBody(file) {
-  if (!imageTypes.includes(file.type)) throw new Error("PNG, JPEG, GIF 또는 WebP 이미지를 선택하세요.");
-  if (file.size > maxBytes) throw new Error("이미지 한 장은 32MB까지 추가할 수 있습니다.");
+  if (!imageTypes.includes(file.type)) throw new Error(t("PNG, JPEG, GIF 또는 WebP 이미지를 선택하세요."));
+  if (file.size > maxBytes) throw new Error(t("이미지 한 장은 32MB까지 추가할 수 있습니다."));
   const dataURL = await readAsDataURL(file);
   return { data: dataURL.slice(dataURL.indexOf(",") + 1), mimeType: file.type, name: file.name.slice(0, 300) };
 }

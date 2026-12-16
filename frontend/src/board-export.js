@@ -5,6 +5,7 @@ import { bodyFontFamily, embeddedCardFontCss } from "./card-fonts.js";
 import { palette } from "./palette.js";
 import { embeddedSketchFontCss, sketchFontFamily } from "./sketch-fonts.js";
 import { rectangleRadius, sceneRadius, sketchShape } from "./sketch-shapes.js";
+import { k, t } from "./i18n.js";
 
 const PADDING = 48;
 const MAX_PNG_SIDE = 8192;
@@ -234,10 +235,10 @@ function renderContainer(container, board, frame) {
   const outline = sketchPaths("rect", width, height, { id: container.id, stroke: safeColor(look.stroke, colors.ink), strokeWidth: 2, radius: sceneRadius });
   const chip = container.type ? typeChip(container.type, 0, 0) : null;
   const titleWidth = Math.max(10, width - containerPadding * 2 - (chip ? chip.width + 8 : 0));
-  const [title] = lineText(container.title || "컨테이너", titleWidth, 24, 1, sketchCjk);
+  const [title] = lineText(container.title || t("컨테이너"), titleWidth, 24, 1, sketchCjk);
   const chipMarkup = chip ? typeChip(container.type, width - containerPadding - chip.width, 18).markup : "";
   const props = propRows(container.props, containerPadding, containerHeader - 4, width - containerPadding * 2, containerPropRow);
-  const empty = container.nodes.length ? "" : `<text x="${width / 2}" y="${height - 30}" text-anchor="middle" font-family="${escapeXml(bodyFont)}" font-size="13" fill="${colors.muted}">노드를 끌어다 놓으세요</text>`;
+  const empty = container.nodes.length ? "" : `<text x="${width / 2}" y="${height - 30}" text-anchor="middle" font-family="${escapeXml(bodyFont)}" font-size="13" fill="${colors.muted}">${escapeXml(t("노드를 끌어다 놓으세요"))}</text>`;
   return `<g transform="translate(${x} ${y})"><rect x="3" y="4" width="${width}" height="${height}" rx="${radius}" fill="${colors.ink}"/><rect width="${width}" height="${height}" rx="${radius}" fill="${escapeXml(safeColor(look.fill, colors.desk))}"/><rect x="0" y="0" width="${width}" height="${containerHeader - 6}" rx="${radius}" fill="${colors.card}"/><rect x="0" y="${radius}" width="${width}" height="${containerHeader - 6 - radius}" fill="${colors.card}"/><path d="M 0 ${containerHeader - 6} H ${width}" stroke="${colors.line}" stroke-width="1.5" stroke-dasharray="4 3"/>${outline}${textLines([title], containerPadding, 36, { size: 24, color: ink, family: sketchFont })}${chipMarkup}${props}${empty}</g>`;
 }
 
@@ -261,14 +262,15 @@ function renderNode(item, board, index) {
   let chipsWidth = 0;
   let chipMarkup = "";
   for (const chip of kindChips[kind].toReversed()) {
-    const chipWidth = textWidth(chip, 12) + 18;
-    const end = chip === "끝";
-    if (width >= 100) chipMarkup += `<rect x="${width - inset - chipsWidth - chipWidth}" y="22" width="${chipWidth}" height="20" rx="10" fill="${colors.card}" stroke="${end ? colors.end : colors.start}" stroke-width="1.5"/><text x="${width - inset - chipsWidth - chipWidth / 2}" y="36" text-anchor="middle" font-family="${escapeXml(bodyFont)}" font-size="12" fill="${end ? colors.endInk : colors.startInk}">${chip}</text>`;
+    const label = t(chip);
+    const chipWidth = textWidth(label, 12) + 18;
+    const end = chip === k("끝");
+    if (width >= 100) chipMarkup += `<rect x="${width - inset - chipsWidth - chipWidth}" y="22" width="${chipWidth}" height="20" rx="10" fill="${colors.card}" stroke="${end ? colors.end : colors.start}" stroke-width="1.5"/><text x="${width - inset - chipsWidth - chipWidth / 2}" y="36" text-anchor="middle" font-family="${escapeXml(bodyFont)}" font-size="12" fill="${end ? colors.endInk : colors.startInk}">${escapeXml(label)}</text>`;
     chipsWidth += chipWidth + 6;
   }
   const titleWidth = Math.max(10, innerWidth - chipsWidth - 2);
   const textPosition = alignment(item, "left", inset, width - inset);
-  const title = lineText(String(item.title || "노드"), titleWidth, titleSize, 2, handwritten ? sketchCjk : 1);
+  const title = lineText(String(item.title || t("노드")), titleWidth, titleSize, 2, handwritten ? sketchCjk : 1);
   const titleMarkup = textLines(title, textPosition.x, 20 + titleSize * 0.9, {
     size: titleSize, color: ink, lineHeight: 1.1, family: handwritten ? sketchFont : family, anchor: textPosition.anchor,
   });
@@ -349,17 +351,17 @@ async function svgToPng(svg, bounds) {
     const image = new Image();
     await new Promise((resolve, reject) => {
       image.onload = resolve;
-      image.onerror = () => reject(new Error("PNG 이미지를 만들지 못했습니다."));
+      image.onerror = () => reject(new Error(t("PNG 이미지를 만들지 못했습니다.")));
       image.src = url;
     });
     const canvas = document.createElement("canvas");
     canvas.width = width;
     canvas.height = height;
     const context = canvas.getContext("2d");
-    if (!context) throw new Error("PNG 이미지를 만들지 못했습니다.");
+    if (!context) throw new Error(t("PNG 이미지를 만들지 못했습니다."));
     context.drawImage(image, 0, 0, width, height);
     return await new Promise((resolve, reject) => canvas.toBlob(
-      (blob) => blob ? resolve(blob) : reject(new Error("PNG 이미지를 만들지 못했습니다.")),
+      (blob) => blob ? resolve(blob) : reject(new Error(t("PNG 이미지를 만들지 못했습니다."))),
       "image/png",
     ));
   } finally {
@@ -374,19 +376,19 @@ export async function downloadBoard(board, name, format) {
     saveBlob(new Blob([JSON.stringify({ ...board, type: boardType }, null, 2)], { type: "application/json;charset=utf-8" }), `${filename}.fronycanvas.json`);
     return;
   }
-  if (format !== "svg" && format !== "png") throw new Error("지원하지 않는 내보내기 형식입니다.");
+  if (format !== "svg" && format !== "png") throw new Error(t("지원하지 않는 내보내기 형식입니다."));
   const { nodes } = drawables(board);
   const handwritten = (item) => !item.fontFamily || item.fontFamily === "handwritten";
   const cards = nodes.filter(handwritten);
   // Handwritten card titles and bodies and container titles use the sketch font.
   const sketchText = [
-    ...cards.flatMap((node) => { const text = plainMarkdown(node.markdown); return [node.title || "노드", text, text.toUpperCase()]; }),
-    ...board.containers.map((container) => container.title || "컨테이너"),
+    ...cards.flatMap((node) => { const text = plainMarkdown(node.markdown); return [node.title || t("노드"), text, text.toUpperCase()]; }),
+    ...board.containers.map((container) => container.title || t("컨테이너")),
   ].join("");
   // Chips, props, connection labels and container hints use the body font on every board.
   const bodyText = [
     ...[...board.nodes, ...board.containers].flatMap((element) => [element.type ?? "", ...element.props.slice(0, visibleProps).map(propLine)]),
-    board.nodes.length ? "시작끝" : "", board.containers.some((container) => !container.nodes.length) ? "노드를 끌어다 놓으세요" : "",
+    board.nodes.length ? t("시작") + t("끝") : "", board.containers.some((container) => !container.nodes.length) ? t("노드를 끌어다 놓으세요") : "",
     ...board.edges.map((edge) => edge.title),
   ].join("");
   const fontCss = [await embeddedSketchFontCss(sketchText), await embeddedCardFontCss("", bodyText)].filter(Boolean).join("\n");

@@ -7,20 +7,27 @@ import { loadBoard } from "./board-model.js";
 import { MarkdownText } from "./markdown.jsx";
 import { sketchFontCss } from "./sketch-fonts.js";
 import { cardFontCss } from "./card-fonts.js";
-import { downloadProject, exampleProject } from "./project-files.js";
+import { downloadProject, exampleProject, exampleProjectEnglish } from "./project-files.js";
 import { ActionMenu } from "./action-menu.jsx";
 import { HistoryDialog } from "./history-dialog.jsx";
 import { useLiveBoard } from "./live-board.js";
 import { installClientLog } from "./client-log.js";
+import { k, language, setLanguage, t } from "./i18n.js";
 import "./style.css";
 
 const themeOptions = [
-  ["system", "시스템 따르기"],
-  ["light", "밝은 모드"],
-  ["dark", "다크 모드"],
+  ["system", t("시스템 따르기")],
+  ["light", t("밝은 모드")],
+  ["dark", t("다크 모드")],
 ];
 
-function SettingsModal({ theme, setTheme, close }) {
+// Each language is named in its own words, whichever language the interface is in.
+const languageOptions = [
+  ["en", "English"],
+  ["ko", "한국어"], // on the allowlist in test/i18n.test.mjs
+];
+
+function SettingsModal({ theme, setTheme, changeLanguage, close }) {
   const modal = useRef(null);
   useEffect(() => {
     const previous = document.activeElement;
@@ -60,15 +67,25 @@ function SettingsModal({ theme, setTheme, close }) {
       <section className="settings-dialog" role="dialog" aria-modal="true"
         aria-labelledby="settings-title" ref={modal}>
         <header>
-          <h2 id="settings-title">설정</h2>
-          <button type="button" className="quiet" onClick={close} aria-label="설정 닫기">닫기</button>
+          <h2 id="settings-title">{t("설정")}</h2>
+          <button type="button" className="quiet" onClick={close} aria-label={t("설정 닫기")}>{t("닫기")}</button>
         </header>
         <fieldset>
-          <legend>화면 테마</legend>
+          <legend>{t("화면 테마")}</legend>
           {themeOptions.map(([value, label]) => (
             <label className="settings-option" key={value}>
               <input type="radio" name="theme" value={value} checked={theme === value}
                 onChange={() => setTheme(value)} />
+              {label}
+            </label>
+          ))}
+        </fieldset>
+        <fieldset>
+          <legend>{t("언어")}</legend>
+          {languageOptions.map(([value, label]) => (
+            <label className="settings-option" key={value} lang={value}>
+              <input type="radio" name="language" value={value} checked={language === value}
+                onChange={() => changeLanguage(value)} />
               {label}
             </label>
           ))}
@@ -78,6 +95,12 @@ function SettingsModal({ theme, setTheme, close }) {
   );
 }
 
+// A copy's name: the original's, cut to leave room for the suffix within the 120-character limit.
+function suffixed(key, name) {
+  return t(key, { name: name.slice(0, 120 - t(key, { name: "" }).length) });
+}
+const restoredName = (name) => suffixed(k("{name} (복원본)"), name);
+
 function Notes({ draft, setDraft, dirty, busy, onSave }) {
   const [preview, setPreview] = useState(false);
   return (
@@ -85,23 +108,23 @@ function Notes({ draft, setDraft, dirty, busy, onSave }) {
       <div className="notes-head">
         <div>
           <div className="eyebrow">MARKDOWN</div>
-          <h2>프로젝트 설명</h2>
+          <h2>{t("프로젝트 설명")}</h2>
         </div>
         <div className="actions">
           <button className="quiet" aria-pressed={preview} onClick={() => setPreview(!preview)}>
-            {preview ? "편집" : "미리보기"}
+            {preview ? t("편집") : t("미리보기")}
           </button>
-          <button className="primary" disabled={busy || !dirty} onClick={onSave}>설명 저장</button>
+          <button className="primary" disabled={busy || !dirty} onClick={onSave}>{t("설명 저장")}</button>
         </div>
       </div>
       {preview ? (
         <div className="markdown">
-          {draft ? <MarkdownText>{draft}</MarkdownText> : <p>아직 작성한 설명이 없습니다.</p>}
+          {draft ? <MarkdownText>{draft}</MarkdownText> : <p>{t("아직 작성한 설명이 없습니다.")}</p>}
         </div>
       ) : (
         <textarea
-          aria-label="프로젝트 설명 (Markdown)"
-          placeholder={"# 프로젝트 요약\n\n목표, 참고 자료, 작업 메모를 Markdown으로 남겨보세요."}
+          aria-label={t("프로젝트 설명 (Markdown)")}
+          placeholder={t("# 프로젝트 요약\n\n목표, 참고 자료, 작업 메모를 Markdown으로 남겨보세요.")}
           value={draft}
           disabled={busy}
           onChange={(event) => setDraft(event.target.value)}
@@ -151,6 +174,7 @@ function App() {
     () => window.matchMedia("(prefers-color-scheme: dark)").matches,
   );
   const lock = useRef(false);
+  const reloading = useRef(false);
   const canvasSave = useRef(null);
   const importInput = useRef(null);
   const projectImportInput = useRef(null);
@@ -238,6 +262,7 @@ function App() {
   useEffect(() => {
     if (!dirty) return;
     function warn(event) {
+      if (reloading.current) return;
       event.preventDefault();
       event.returnValue = true;
     }
@@ -356,7 +381,7 @@ function App() {
 
   async function saveCopy(board) {
     return run(async () => {
-      const copyName = `${active.name.slice(0, 114)} (복구본)`;
+      const copyName = suffixed(k("{name} (복구본)"), active.name);
       await addCanvas(copyName, { board });
     });
   }
@@ -372,7 +397,7 @@ function App() {
   }
 
   function archiveProject() {
-    if (!window.confirm("이 프로젝트를 휴지통으로 이동할까요? 나중에 복원할 수 있습니다.")) return;
+    if (!window.confirm(t("이 프로젝트를 휴지통으로 이동할까요? 나중에 복원할 수 있습니다."))) return;
     return run(async () => {
       await saveBeforeLeaving();
       await request(base + "/archive", "PUT", { archived: true });
@@ -382,7 +407,7 @@ function App() {
   }
 
   function archiveCanvas(canvas) {
-    if (!window.confirm(`'${canvas.name}' 캔버스를 휴지통으로 이동할까요? 나중에 복원할 수 있습니다.`)) return;
+    if (!window.confirm(t("'{name}' 캔버스를 휴지통으로 이동할까요? 나중에 복원할 수 있습니다.", { name: canvas.name }))) return;
     return run(async () => {
       await saveBeforeLeaving();
       await request(`${base}/canvases/${canvas.id}/archive`, "PUT", { archived: true });
@@ -431,19 +456,19 @@ function App() {
       // A zip backup (FCV-026) is told by its first bytes, since browsers name its type differently.
       const head = new Uint8Array(await file.slice(0, 4).arrayBuffer());
       if (head[0] === 0x50 && head[1] === 0x4b && head[2] === 0x03 && head[3] === 0x04) {
-        if (file.size > 1024 * 1024 * 1024) throw new Error("프로젝트 백업 zip 파일은 1GB까지 가져올 수 있습니다.");
+        if (file.size > 1024 * 1024 * 1024) throw new Error(t("프로젝트 백업 zip 파일은 1GB까지 가져올 수 있습니다."));
         const restored = await request("/import", "POST", file, { headers: { "Content-Type": "application/zip" } });
-        const renamed = await request(`/${restored.id}/name`, "PUT", { name: `${restored.name.slice(0, 114)} (복원본)` });
+        const renamed = await request(`/${restored.id}/name`, "PUT", { name: restoredName(restored.name) });
         setProjects(await request(""));
         showProject({ ...restored, name: renamed.name });
         return;
       }
-      if (file.size > 96 * 1024 * 1024) throw new Error("JSON 프로젝트 백업은 96MB까지 가져올 수 있습니다.");
+      if (file.size > 96 * 1024 * 1024) throw new Error(t("JSON 프로젝트 백업은 96MB까지 가져올 수 있습니다."));
       let backup;
       try { backup = JSON.parse(await file.text()); }
-      catch { throw new Error("읽을 수 있는 프로젝트 백업 파일이 아닙니다."); }
+      catch { throw new Error(t("읽을 수 있는 프로젝트 백업 파일이 아닙니다.")); }
       if (typeof backup?.project?.name === "string" && backup.project.name.trim()) {
-        backup.project.name = `${backup.project.name.slice(0, 114)} (복원본)`;
+        backup.project.name = restoredName(backup.project.name);
       }
       const created = await request("/import", "POST", backup);
       setProjects(await request(""));
@@ -453,7 +478,7 @@ function App() {
 
   function createExample() {
     return run(async () => {
-      const created = await request("/import", "POST", exampleProject);
+      const created = await request("/import", "POST", language === "ko" ? exampleProject : exampleProjectEnglish);
       setProjects(await request(""));
       showProject(created);
     });
@@ -478,11 +503,11 @@ function App() {
       try {
         document = JSON.parse(await file.text());
       } catch {
-        throw new Error("읽을 수 있는 캔버스 파일이 아닙니다.");
+        throw new Error(t("읽을 수 있는 캔버스 파일이 아닙니다."));
       }
       const legacy = document?.type === "excalidraw" ? document : undefined;
       const converted = legacy ? convertExcalidraw(legacy) : { board: document };
-      const name = file.name.replace(/(?:\.(?:frony|my)canvas)?\.[^.]+$/, "").slice(0, 120) || "가져온 캔버스";
+      const name = file.name.replace(/(?:\.(?:frony|my)canvas)?\.[^.]+$/, "").slice(0, 120) || t("가져온 캔버스");
       await addCanvas(name, converted, legacy);
     });
   }
@@ -514,6 +539,16 @@ function App() {
     else renameCanvas(id, value, () => setCanvasRename(null));
   }
 
+  function changeLanguage(next) {
+    if (next === language) return;
+    return run(async () => {
+      await saveBeforeLeaving();
+      // The notes were just saved, but the page has not re-rendered to drop their leave warning.
+      reloading.current = true;
+      setLanguage(next);
+    });
+  }
+
   function openMenu(event, key) {
     const anchor = event.currentTarget;
     setMenu((current) => current?.key === key ? null : { key, anchor });
@@ -530,28 +565,28 @@ function App() {
           </svg>
           <span className="brand-title">
             <span className="brand-name">FronyCanvas</span>
-            <span className="brand-version" aria-label={`버전 ${__APP_VERSION__}`}>v{__APP_VERSION__}</span>
+            <span className="brand-version" aria-label={t("버전 {version}", { version: __APP_VERSION__ })}>v{__APP_VERSION__}</span>
           </span>
         </div>
         {project && (
-          <nav className="crumbs" aria-label="위치">
+          <nav className="crumbs" aria-label={t("위치")}>
             <button type="button" className="crumb-link" title={project.name} disabled={busy} onClick={showDescription}>{project.name}</button>
             {active && <>
               <span aria-hidden="true">/</span>
               {renameValue === null ? (
                 <>
                   <h2 title={active.name}>{active.name}</h2>
-                  <button type="button" className="quiet" disabled={busy} onClick={() => setRenameValue(active.name)}>이름 변경</button>
+                  <button type="button" className="quiet" disabled={busy} onClick={() => setRenameValue(active.name)}>{t("이름 변경")}</button>
                 </>
               ) : (
                 <form className="inline-form rename" onSubmit={(event) => {
                   event.preventDefault();
                   renameCanvas(active.id, renameValue, () => setRenameValue(null));
                 }}>
-                  <input aria-label="캔버스 이름" autoFocus maxLength={120} value={renameValue}
+                  <input aria-label={t("캔버스 이름")} autoFocus maxLength={120} value={renameValue}
                     onChange={(event) => setRenameValue(event.target.value)} required />
-                  <button className="primary" disabled={busy || !renameValue.trim()}>저장</button>
-                  <button type="button" className="quiet" disabled={busy} onClick={() => setRenameValue(null)}>취소</button>
+                  <button className="primary" disabled={busy || !renameValue.trim()}>{t("저장")}</button>
+                  <button type="button" className="quiet" disabled={busy} onClick={() => setRenameValue(null)}>{t("취소")}</button>
                 </form>
               )}
             </>}
@@ -560,7 +595,7 @@ function App() {
         <div className="header-spacer" />
         {active && <div className="header-tools" ref={setToolbarTarget} />}
         <button type="button" className="canvas-settings quiet" onClick={() => setSettingsOpen(true)}
-          aria-label="설정 열기" title="설정">
+          aria-label={t("설정 열기")} title={t("설정")}>
           <svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor"
             strokeWidth="1.7" strokeLinecap="round">
             <circle cx="12" cy="12" r="6" /><circle cx="12" cy="12" r="2.2" />
@@ -568,33 +603,33 @@ function App() {
           </svg>
         </button>
       </header>
-      {error && <div className="banner" role="alert">{error}</div>}
+      {error && <div className="banner" role="alert">{t(error)}</div>}
       {!project ? (
         <main className="home">
-          <h1>프로젝트</h1>
+          <h1>{t("프로젝트")}</h1>
           <form className="create-project" onSubmit={newProject}>
-            <label htmlFor="project-name">새 프로젝트</label>
+            <label htmlFor="project-name">{t("새 프로젝트")}</label>
             <div className="inline-form">
               <input id="project-name" value={projectName} onChange={(event) => setProjectName(event.target.value)}
-                placeholder="프로젝트 이름" maxLength={120} required />
-              <button className="primary" disabled={busy || loading || !projectName.trim()}>프로젝트 만들기</button>
+                placeholder={t("프로젝트 이름")} maxLength={120} required />
+              <button className="primary" disabled={busy || loading || !projectName.trim()}>{t("프로젝트 만들기")}</button>
             </div>
           </form>
           <div className="project-tools">
-            <button type="button" className="quiet" disabled={busy} onClick={createExample}>예시 프로젝트 만들기</button>
-            <button type="button" className="quiet" disabled={busy} onClick={() => projectImportInput.current.click()}>프로젝트 백업 가져오기</button>
-            <button type="button" className="quiet" disabled={busy} aria-expanded={trashOpen} onClick={openTrash}>프로젝트 휴지통</button>
+            <button type="button" className="quiet" disabled={busy} onClick={createExample}>{t("예시 프로젝트 만들기")}</button>
+            <button type="button" className="quiet" disabled={busy} onClick={() => projectImportInput.current.click()}>{t("프로젝트 백업 가져오기")}</button>
+            <button type="button" className="quiet" disabled={busy} aria-expanded={trashOpen} onClick={openTrash}>{t("프로젝트 휴지통")}</button>
             <input ref={projectImportInput} type="file" hidden accept=".zip,.json,application/zip,application/json" onChange={restoreProjectFile} />
           </div>
-          {trashOpen && <section className="trash-list" aria-label="프로젝트 휴지통">
-            <h2>프로젝트 휴지통</h2>
+          {trashOpen && <section className="trash-list" aria-label={t("프로젝트 휴지통")}>
+            <h2>{t("프로젝트 휴지통")}</h2>
             {trashProjects.length ? trashProjects.map((item) => (
               <div className="trash-row" key={item.id}><span>{item.name}</span>
-                <button type="button" className="quiet" disabled={busy} onClick={() => restoreProject(item)}>복원</button>
+                <button type="button" className="quiet" disabled={busy} onClick={() => restoreProject(item)}>{t("복원")}</button>
               </div>
-            )) : <p>휴지통이 비어 있습니다.</p>}
+            )) : <p>{t("휴지통이 비어 있습니다.")}</p>}
           </section>}
-          {loading || restoring ? <p role="status">불러오는 중…</p> : projects.length ? (
+          {loading || restoring ? <p role="status">{t("불러오는 중…")}</p> : projects.length ? (
             <div className="project-list">
               {projects.map((item) => (
                 <button className="project-card" key={item.id} onClick={() => openProject(item.id)} disabled={busy}>
@@ -604,16 +639,16 @@ function App() {
                 </button>
               ))}
             </div>
-          ) : <p className="empty">프로젝트를 만들면 설명과 캔버스를 추가할 수 있습니다.</p>}
+          ) : <p className="empty">{t("프로젝트를 만들면 설명과 캔버스를 추가할 수 있습니다.")}</p>}
         </main>
       ) : (
         <div className={`project${sidebarOpen ? "" : " sidebar-collapsed"}`}>
-          <aside className="sidebar" aria-label="프로젝트 탐색">
+          <aside className="sidebar" aria-label={t("프로젝트 탐색")}>
             <div className="sidebar-toolbar">
-              {sidebarOpen && <button className="back quiet" onClick={home} disabled={busy}>← 프로젝트 목록</button>}
+              {sidebarOpen && <button className="back quiet" onClick={home} disabled={busy}>{t("← 프로젝트 목록")}</button>}
               <button type="button" className="sidebar-toggle quiet"
-                aria-label={sidebarOpen ? "사이드바 접기" : "사이드바 열기"}
-                title={sidebarOpen ? "사이드바 접기" : "사이드바 열기"}
+                aria-label={sidebarOpen ? t("사이드바 접기") : t("사이드바 열기")}
+                title={sidebarOpen ? t("사이드바 접기") : t("사이드바 열기")}
                 aria-expanded={sidebarOpen} aria-controls="sidebar-content"
                 onClick={() => setSidebarOpen((open) => !open)}>
                 <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24"
@@ -628,33 +663,33 @@ function App() {
                 {projectRename === null ? (
                   <div className="project-name-row">
                     <h1 title={project.name}>{project.name}</h1>
-                    <button type="button" className="quiet more-button" disabled={busy} aria-label="프로젝트 메뉴"
+                    <button type="button" className="quiet more-button" disabled={busy} aria-label={t("프로젝트 메뉴")}
                       aria-haspopup="menu" aria-expanded={menu?.key === "project"} onClick={(event) => openMenu(event, "project")}>⋯</button>
                   </div>
                 ) : (
                   <form className="project-rename" onSubmit={renameProject}>
-                    <input aria-label="프로젝트 이름" maxLength={120} value={projectRename}
+                    <input aria-label={t("프로젝트 이름")} maxLength={120} value={projectRename}
                       onChange={(event) => setProjectRename(event.target.value)} required autoFocus />
                     <div className="actions">
-                      <button type="submit" className="primary" disabled={busy || !projectRename.trim()}>저장</button>
-                      <button type="button" className="quiet" disabled={busy} onClick={() => setProjectRename(null)}>취소</button>
+                      <button type="submit" className="primary" disabled={busy || !projectRename.trim()}>{t("저장")}</button>
+                      <button type="button" className="quiet" disabled={busy} onClick={() => setProjectRename(null)}>{t("취소")}</button>
                     </div>
                   </form>
                 )}
                 <button className="nav-item" aria-current={!active ? "page" : undefined} disabled={busy}
                   onClick={showDescription}>
-                  프로젝트 설명
+                  {t("프로젝트 설명")}
                 </button>
                 <div className="side-heading">
-                  <span className="side-label">캔버스 <span className="side-count">{project.canvases.length}</span></span>
-                  <button type="button" className="quiet add-button" disabled={busy} aria-label="캔버스 추가" title="캔버스 추가"
+                  <span className="side-label">{t("캔버스")} <span className="side-count">{project.canvases.length}</span></span>
+                  <button type="button" className="quiet add-button" disabled={busy} aria-label={t("캔버스 추가")} title={t("캔버스 추가")}
                     onClick={() => setNewCanvas("")}>＋</button>
                 </div>
-                <nav className="canvas-list" aria-label="캔버스">
+                <nav className="canvas-list" aria-label={t("캔버스")}>
                   {project.canvases.map((canvas) => canvasRename?.id === canvas.id ? (
                     <form className="canvas-list-row canvas-name-form" key={canvas.id}
                       onSubmit={(event) => { event.preventDefault(); finishCanvasRename(true); }}>
-                      <input aria-label="캔버스 이름 변경" autoFocus maxLength={120} value={canvasRename.value}
+                      <input aria-label={t("캔버스 이름 변경")} autoFocus maxLength={120} value={canvasRename.value}
                         onChange={(event) => setCanvasRename({ id: canvas.id, value: event.target.value })}
                         onKeyDown={(event) => { if (event.key === "Escape") finishCanvasRename(false); }}
                         onBlur={() => finishCanvasRename(true)} />
@@ -664,14 +699,14 @@ function App() {
                       <button className="nav-item" title={canvas.name}
                         aria-current={active?.id === canvas.id ? "page" : undefined}
                         onClick={() => openCanvas(canvas)} disabled={busy}>{canvas.name}</button>
-                      <button type="button" className="quiet more-button" disabled={busy} aria-label={`${canvas.name} 메뉴`}
+                      <button type="button" className="quiet more-button" disabled={busy} aria-label={t("{name} 메뉴", { name: canvas.name })}
                         aria-haspopup="menu" aria-expanded={menu?.key === canvas.id}
                         onClick={(event) => openMenu(event, canvas.id)}>⋯</button>
                     </div>
                   ))}
                   {newCanvas !== null && (
                     <form className="canvas-list-row canvas-name-form" onSubmit={createCanvas}>
-                      <input aria-label="새 캔버스 이름" placeholder="새 캔버스 이름" autoFocus maxLength={120}
+                      <input aria-label={t("새 캔버스 이름")} placeholder={t("새 캔버스 이름")} autoFocus maxLength={120}
                         value={newCanvas} onChange={(event) => setNewCanvas(event.target.value)}
                         onKeyDown={(event) => { if (event.key === "Escape") setNewCanvas(null); }}
                         onBlur={() => { if (!newCanvas.trim()) setNewCanvas(null); }} />
@@ -681,42 +716,42 @@ function App() {
               </div>
               {active && (
                 <section className="flow-section" aria-labelledby="flow-heading">
-                  <div className="side-heading"><h2 className="side-label" id="flow-heading">흐름</h2></div>
+                  <div className="side-heading"><h2 className="side-label" id="flow-heading">{t("흐름")}</h2></div>
                   <div className="flow-scroll" ref={setOutlineTarget} />
                 </section>
               )}
               <div className="sidebar-footer">
-                {canvasTrashOpen && <div className="trash-list" aria-label="캔버스 휴지통 목록">
+                {canvasTrashOpen && <div className="trash-list" aria-label={t("캔버스 휴지통 목록")}>
                   {project.archivedCanvases?.length ? project.archivedCanvases.map((canvas) => (
                     <div className="trash-row" key={canvas.id}><span>{canvas.name}</span>
-                      <button type="button" className="quiet" disabled={busy} onClick={() => restoreCanvas(canvas)}>복원</button>
+                      <button type="button" className="quiet" disabled={busy} onClick={() => restoreCanvas(canvas)}>{t("복원")}</button>
                     </div>
-                  )) : <p>휴지통이 비어 있습니다.</p>}
+                  )) : <p>{t("휴지통이 비어 있습니다.")}</p>}
                 </div>}
                 <input ref={importInput} type="file" hidden accept=".excalidraw,.json" onChange={importCanvas} />
                 <div className="sidebar-file-actions">
                   <button type="button" className="quiet" disabled={busy}
-                    aria-label="캔버스 파일 가져오기" onClick={() => importInput.current.click()}>가져오기</button>
+                    aria-label={t("캔버스 파일 가져오기")} onClick={() => importInput.current.click()}>{t("가져오기")}</button>
                   <span aria-hidden="true">·</span>
                   <button type="button" className="quiet" disabled={busy} aria-expanded={canvasTrashOpen}
-                    aria-label="캔버스 휴지통" onClick={() => setCanvasTrashOpen((open) => !open)}>휴지통</button>
+                    aria-label={t("캔버스 휴지통")} onClick={() => setCanvasTrashOpen((open) => !open)}>{t("휴지통")}</button>
                 </div>
               </div>
             </div>
             {menu?.key === "project" && (
-              <ActionMenu anchor={menu.anchor} label="프로젝트 메뉴" close={closeMenu} items={[
-                { label: "이름 변경", action: () => setProjectRename(project.name) },
-                { label: "프로젝트 백업", action: backupProject },
-                { label: "프로젝트 휴지통으로 이동", action: archiveProject, danger: true },
+              <ActionMenu anchor={menu.anchor} label={t("프로젝트 메뉴")} close={closeMenu} items={[
+                { label: t("이름 변경"), action: () => setProjectRename(project.name) },
+                { label: t("프로젝트 백업"), action: backupProject },
+                { label: t("프로젝트 휴지통으로 이동"), action: archiveProject, danger: true },
               ]} />
             )}
             {menu && menu.key !== "project" && (() => {
               const canvas = project.canvases.find((item) => item.id === menu.key);
               return canvas && (
-                <ActionMenu anchor={menu.anchor} label={`${canvas.name} 메뉴`} close={closeMenu} items={[
-                  { label: "이름 변경", action: () => setCanvasRename({ id: canvas.id, value: canvas.name }) },
-                  { label: "변경 이력", action: () => setHistoryFor(canvas) },
-                  { label: "휴지통으로 이동", action: () => archiveCanvas(canvas), danger: true },
+                <ActionMenu anchor={menu.anchor} label={t("{name} 메뉴", { name: canvas.name })} close={closeMenu} items={[
+                  { label: t("이름 변경"), action: () => setCanvasRename({ id: canvas.id, value: canvas.name }) },
+                  { label: t("변경 이력"), action: () => setHistoryFor(canvas) },
+                  { label: t("휴지통으로 이동"), action: () => archiveCanvas(canvas), danger: true },
                 ]} />
               );
             })()}
@@ -737,7 +772,7 @@ function App() {
           </main>
         </div>
       )}
-      {settingsOpen && <SettingsModal theme={theme} setTheme={setTheme} close={closeSettings} />}
+      {settingsOpen && <SettingsModal theme={theme} setTheme={setTheme} changeLanguage={changeLanguage} close={closeSettings} />}
       {historyFor && project && (
         <HistoryDialog path={`${base}/canvases/${historyFor.id}`} name={historyFor.name}
           restore={(entry) => restoreVersion(historyFor, entry)} close={closeHistory} />
