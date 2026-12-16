@@ -7,8 +7,8 @@
 //   layout:<id>:style                      every other layout field (colours, fonts, …)
 //   parent:<id>                            the container holding a node: derived from the containers, never applied
 //   start, end:<id>                        the start node, and each end node
-// The order of the edges leaving one element is the order of its choices in playback: it is merged apart
-// from the units, as a reorder (`choices:<id>` when both sides reordered the same element's edges).
+// The order of the edges leaving one element is merged apart from the units, as a reorder (`choices:<id>`
+// when both sides reordered the same element's edges), so neither side's order is lost.
 // The viewport, `files` and legacy decorations are no units: the tab keeps its own viewport, and stored boards
 // hold no inline files or decorations once validated. Pure, so the server and the editor share it.
 import { validateBoard } from "./board.mjs";

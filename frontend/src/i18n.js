@@ -163,7 +163,6 @@ export const en = {
   "SVG 이미지": "SVG image",
   "FronyCanvas 파일": "FronyCanvas file",
   "Excalidraw 원본": "Excalidraw original",
-  "스토리 재생": "Play story",
   "원본 요소 {count}개를 변환하지 못했습니다. 내보내기 메뉴에서 Excalidraw 원본을 받을 수 있습니다.":
     "Original elements not converted: {count}. You can download the Excalidraw original from the Export menu.",
   "빈 곳을 우클릭해 노드를 만드세요.": "Right-click an empty spot to create a node.",
@@ -239,23 +238,10 @@ export const en = {
   "시작 노드": "Start node",
   "끝 노드": "End node",
   "모양": "Appearance",
-  "노드 {count}개를 순서대로 담고 있습니다.": "Holds nodes in order: {count}.",
-  "제목은 재생할 때 선택지 문구로 쓰입니다.": "The title is the choice text during playback.",
+  "노드 {count}개를 담고 있습니다.": "Nodes inside: {count}.",
   "방향 있음": "Directed",
-  "재생 순서": "Playback order",
-  "{number} / {total}번째 선택지": "Choice {number} of {total}",
-  "하나뿐인 선택지": "The only choice",
   "속성 이름을 입력하세요.": "Enter a property name.",
   "\"{name}\" 속성이 이미 있습니다.": "The property \"{name}\" already exists.",
-
-  // Story playback
-  "이야기 미리보기": "Story preview",
-  "노드 이미지": "Node image",
-  "이야기 끝": "The end",
-  "시작할 노드가 없습니다.": "There is no node to start from.",
-  "이전 노드": "Previous node",
-  "처음부터": "Start over",
-  "다음": "Next",
 
   // Flow outline
   "노드를 만들면 여기에 흐름이 보입니다.": "Create nodes to see the flow here.",

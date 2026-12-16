@@ -9,7 +9,7 @@ import {
 } from "./board-clipboard.js";
 import { downloadBoard } from "./board-export.js";
 import {
-  addEdge, childFrames, containerBox, groupNodes, imageRefs, moveEdge, placeInContainer,
+  addEdge, childFrames, containerBox, groupNodes, imageRefs, placeInContainer,
   outline, releaseFromContainer, removeElements, setEnd, setStart, withFileRefs,
 } from "../../shared/board-graph.js";
 import {
@@ -18,7 +18,7 @@ import {
 } from "./board-model.js";
 import { imageSrc, inlineCached, inlineImages, uploadImage, warmImages } from "./image-files.js";
 import { colorsFor } from "./palette.js";
-import { BoardInspector, SelectionTitle, StoryPreview } from "./board-inspector.jsx";
+import { BoardInspector, SelectionTitle } from "./board-inspector.jsx";
 import { FlowOutline } from "./flow-outline.jsx";
 import { request, useCanvasSave } from "./storage.js";
 import { mergeOnto } from "../../shared/board-merge.js";
@@ -249,7 +249,6 @@ function BoardWorkspace({
   // Focus inside 선택 정보: its one selected element is being edited there (FCV-042).
   const [panelFocus, setPanelFocus] = useState(false);
   const [live, setLive] = useState({});
-  const [preview, setPreview] = useState(null);
   const [problem, setProblem] = useState("");
   const [exportMenu, setExportMenu] = useState(false);
   const [componentMenu, setComponentMenu] = useState(null);
@@ -589,20 +588,15 @@ function BoardWorkspace({
   useEffect(() => {
     function keyboard(event) {
       // The image view handles its own keys; with it open nothing reaches the canvas behind.
-      if (busy || curation || event.isComposing || (!preview && event.target.closest?.("dialog,[role=dialog]"))) return;
+      if (busy || curation || event.isComposing || event.target.closest?.("dialog,[role=dialog]")) return;
       if (event.key === "Escape") {
-        if (preview) setPreview(null);
-        else if (componentMenu) closeComponentMenu();
+        if (componentMenu) closeComponentMenu();
         else if (editingId) finishEditing();
         else if (exportMenu) setExportMenu(false);
         // The panel closes with the selection, unless the key belongs to a text field or a menu.
         else if (selectedCount && !event.target.closest?.("input,textarea,select,[contenteditable],[role=menu]")) {
           setSelection(emptySelection);
         }
-        return;
-      }
-      if (preview) {
-        if (event.key === "Backspace") event.preventDefault();
         return;
       }
       if (event.target.closest?.("input,textarea,select,[contenteditable]")) return;
@@ -625,7 +619,7 @@ function BoardWorkspace({
 
   useEffect(() => {
     function handlesComponents(event) {
-      return !event.defaultPrevented && !busy && !preview && !curation && event.clipboardData &&
+      return !event.defaultPrevented && !busy && !curation && event.clipboardData &&
         !event.target.closest?.("input,textarea,select,[contenteditable],[role=dialog]");
     }
 
@@ -805,13 +799,6 @@ function BoardWorkspace({
     catch (error) { setProblem(error.message); }
   }
 
-  // Playback starts at the start node, else the selected node, else the first node.
-  function startPreview() {
-    const document = current.current;
-    const first = document.start ?? (kindOf(document, selection.items[0]) === "node" ? selection.items[0] : null) ?? document.nodes[0]?.id;
-    setPreview({ first, nodeId: first, history: [] });
-  }
-
   const units = useMemo(() => outline(board), [board]);
   const empty = !board.nodes.length && !board.containers.length;
   const menuActions = componentMenu && (componentMenu.target ? {
@@ -853,10 +840,6 @@ function BoardWorkspace({
               {active.hasOriginal && <a href={`/api/projects${path}/original`} download>{t("Excalidraw 원본")}</a>}
             </div>}
           </div>
-          <button type="button" className="board-tool board-primary" onClick={startPreview} disabled={!board.nodes.length}>
-            <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 1.5v9l8-4.5z" /></svg>
-            {t("스토리 재생")}
-          </button>
         </div>,
         toolbarTarget,
       )}
@@ -965,7 +948,6 @@ function BoardWorkspace({
                 }}
                 setStart={(id, on) => edit((document) => setStart(document, on ? id : (document.start === id ? null : document.start)))}
                 setEnd={(id, on) => edit((document) => setEnd(document, id, on))}
-                moveEdge={(id, delta) => edit((document) => moveEdge(document, id, delta))}
                 remove={removeSelection} />
             ) : (
               <div className="selection-actions">
@@ -997,16 +979,6 @@ function BoardWorkspace({
         );
       })()}
 
-      {preview && (
-        <StoryPreview board={board} projectPath={projectPath} nodeId={preview.nodeId} history={preview.history}
-          choose={(id) => setPreview((previous) => ({ ...previous, nodeId: id, history: [...previous.history, previous.nodeId] }))}
-          previous={() => setPreview((currentPreview) => ({
-            ...currentPreview,
-            nodeId: currentPreview.history.at(-1) ?? currentPreview.nodeId, history: currentPreview.history.slice(0, -1),
-          }))}
-          restart={() => setPreview((previous) => ({ ...previous, nodeId: previous.first, history: [] }))}
-          close={() => setPreview(null)} />
-      )}
     </div>
   );
 }

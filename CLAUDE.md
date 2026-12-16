@@ -1,5 +1,5 @@
 # CLAUDE.md
-FronyCanvas: a story-planning canvas of nodes (title, Markdown body, image), list-like containers of nodes and edges, each with a type and key-value props, playable as story branches and meant to be read and edited by AI; one person, no accounts or collaboration. Stack: Node 24 ESM, Docker Compose; `backend/` is the Express 5 API, `frontend/` the React 18 + @xyflow/react app built by Vite, and `shared/` the board format and graph helpers both use.
+FronyCanvas: a story-planning canvas of nodes (title, Markdown body, image), containers that wrap freely placed nodes, and edges, each with a type and key-value props, meant to be read and edited by AI; one person, no accounts or collaboration. Stack: Node 24 ESM, Docker Compose; `backend/` is the Express 5 API, `frontend/` the React 18 + @xyflow/react app built by Vite, and `shared/` the board format and graph helpers both use.
 ## Commands
 - `npm ci`; `npm test` (unit and API); `npm run build && npm run test:e2e` (e2e serves `dist/`, so build first; once per machine: `npx playwright install chromium webkit`)
 - `./start-mac.sh [stop|status|logs]` (Windows: `start-windows.bat`) with Docker Desktop running → http://127.0.0.1:5000, which serves only the Mac's frozen copy of `data/`: the owner's live data is on the home server, so leave 5000 stopped (FCV-029)

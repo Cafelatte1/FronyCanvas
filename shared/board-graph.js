@@ -1,4 +1,4 @@
-// Pure helpers for board format v2 (FCV-017): playback and edits that return a new board.
+// Pure helpers for board format v2 (FCV-017): geometry, and edits that return a new board.
 // No React or DOM imports, so `node --test` can load this file.
 
 // randomUUID exists only in secure contexts, so the UI opened by a private-network name over
@@ -115,45 +115,7 @@ export function elementFrame(board, id) {
   return null;
 }
 
-// Undirected edges are relations (친구, 복선), not story choices, so playback follows only directed ones.
-function outgoing(board, elementId, skipEdgeId) {
-  return board.edges.flatMap((edge) => {
-    if (edge.id === skipEdgeId || edge.directed === false) return [];
-    return edge.from === elementId ? [{ edge, other: edge.to }] : [];
-  });
-}
-
-// Node ids an edge reaching `elementId` leads to; empty containers pass on through their own edges.
-function resolve(board, elementId, arrivedBy, visited) {
-  if (board.nodes.some((node) => node.id === elementId)) return [elementId];
-  const container = board.containers.find((item) => item.id === elementId);
-  if (!container) return [];
-  if (container.nodes.length) return [container.nodes[0]];
-  if (visited.has(elementId)) return [];
-  const next = new Set(visited).add(elementId);
-  return outgoing(board, elementId, arrivedBy).flatMap(({ edge, other }) => resolve(board, other, edge.id, next));
-}
-
-function choicesFrom(board, elementId) {
-  return outgoing(board, elementId).flatMap(({ edge, other }) =>
-    resolve(board, other, edge.id, new Set([elementId])).map((target) => ({
-      label: edge.title || board.nodes.find((node) => node.id === target)?.title || "다음",
-      target,
-      edgeId: edge.id,
-    })));
-}
-
-export function nextChoices(board, nodeId) {
-  if (!board.nodes.some((node) => node.id === nodeId)) return [];
-  const choices = choicesFrom(board, nodeId);
-  const container = board.containers.find((item) => item.nodes.includes(nodeId));
-  if (!container) return choices;
-  const index = container.nodes.indexOf(nodeId);
-  if (index < container.nodes.length - 1) return [...choices, { label: "다음", target: container.nodes[index + 1] }];
-  return [...choices, ...choicesFrom(board, container.id)];
-}
-
-// The 흐름 outline (FCV-019): free nodes and containers as units, a container listing its children in order.
+// The 흐름 outline (FCV-019): free nodes and containers as units, a container listing its nodes as placed.
 // Breadth-first from `start` along directed edges (a container is left by its own and its children's edges),
 // then the units not reached by layout x, then y, then those without a position in board order.
 export function outline(board) {
@@ -420,22 +382,6 @@ export function addEdge(board, edge) {
     [...board.nodes, ...board.containers, ...board.edges].some((element) => element.id === created.id)
   ) return board;
   return { ...board, edges: [...board.edges, created] };
-}
-
-// Moves an edge `delta` places among the edges that share its `from`, which sets the playback order.
-export function moveEdge(board, edgeId, delta) {
-  const edges = [...board.edges];
-  let index = edges.findIndex((edge) => edge.id === edgeId);
-  if (index < 0) return board;
-  const step = Math.sign(delta);
-  for (let moves = Math.abs(Math.trunc(delta)); moves > 0; moves -= 1) {
-    let other = index + step;
-    while (other >= 0 && other < edges.length && edges[other].from !== edges[index].from) other += step;
-    if (other < 0 || other >= edges.length) break;
-    [edges[index], edges[other]] = [edges[other], edges[index]];
-    index = other;
-  }
-  return { ...board, edges };
 }
 
 export function propsError(props) {
