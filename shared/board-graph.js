@@ -394,3 +394,57 @@ export function propsError(props) {
   }
   return null;
 }
+
+// What connects two nodes or containers, for Shift+click (FCV-056): every element and edge on a directed path
+// from one to the other, either way round; else the shortest path over edges of any direction; else the two
+// alone. Containment is no connection: a container joins a path only through its own edges.
+export function connectionBetween(board, from, to) {
+  const alone = { items: from === to ? [from] : [from, to], links: [] };
+  const known = new Set([...board.nodes, ...board.containers].map(({ id }) => id));
+  if (!known.has(from) || !known.has(to) || from === to) return alone;
+  const reach = (start, forward) => {
+    const seen = new Set([start]);
+    const queue = [start];
+    while (queue.length) {
+      const id = queue.shift();
+      for (const edge of board.edges) {
+        if (edge.directed === false) continue;
+        const [here, there] = forward ? [edge.from, edge.to] : [edge.to, edge.from];
+        if (here === id && !seen.has(there)) {
+          seen.add(there);
+          queue.push(there);
+        }
+      }
+    }
+    return seen;
+  };
+  for (const [start, end] of [[from, to], [to, from]]) {
+    const ahead = reach(start, true);
+    if (!ahead.has(end)) continue;
+    const behind = reach(end, false);
+    const on = new Set([...ahead].filter((id) => behind.has(id)));
+    return {
+      items: [from, ...[...on].filter((id) => id !== from && id !== to), to],
+      links: board.edges.filter((edge) => edge.directed !== false && on.has(edge.from) && on.has(edge.to)).map(({ id }) => id),
+    };
+  }
+  const came = new Map([[from, null]]);
+  const queue = [from];
+  while (queue.length && !came.has(to)) {
+    const id = queue.shift();
+    for (const edge of board.edges) {
+      const other = edge.from === id ? edge.to : edge.to === id ? edge.from : null;
+      if (other === null || came.has(other)) continue;
+      came.set(other, { id, edge: edge.id });
+      queue.push(other);
+    }
+  }
+  if (!came.has(to)) return alone;
+  const items = [to];
+  const links = [];
+  for (let step = came.get(to); step; step = came.get(step.id)) {
+    items.unshift(step.id);
+    links.unshift(step.edge);
+  }
+  return { items: [from, ...items.slice(1, -1), to], links };
+}

@@ -9,7 +9,7 @@ import {
 } from "./board-clipboard.js";
 import { downloadBoard } from "./board-export.js";
 import {
-  addEdge, childFrames, containerBox, groupNodes, imageRefs, placeInContainer,
+  addEdge, childFrames, connectionBetween, containerBox, groupNodes, imageRefs, placeInContainer,
   outline, releaseFromContainer, removeElements, setEnd, setStart, withFileRefs,
 } from "../../shared/board-graph.js";
 import {
@@ -32,6 +32,8 @@ import "./board.css";
 const emptySelection = { items: [], links: [] };
 const defaultViewport = { x: 0, y: 0, zoom: 1 };
 const zoomKeys = ["Meta", "Control"];
+// Ctrl+click adds to the selection, Cmd+click on a Mac, where Ctrl+click opens the context menu (FCV-056).
+const multiSelectKey = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "") ? "Meta" : "Control";
 const reloadedNotice = t("다른 곳에서 바뀐 내용을 불러왔어요");
 const nodeTypes = { node: NodeCard, container: ContainerCard };
 
@@ -268,6 +270,7 @@ function BoardWorkspace({
   const [focusing, setFocusing] = useState(null);
   const finishEditing = useCallback(() => setEditingId(null), []);
   const editStart = useRef(null);
+  const clickedLast = useRef(null);
   const pickImage = useCallback((id) => {
     imageTarget.current = id;
     fileInput.current.click();
@@ -876,6 +879,12 @@ function BoardWorkspace({
           }}
           onNodeClick={(event, node) => {
             if (node.id === editingId) return;
+            // Shift+click selects what connects the element clicked last, while it is still selected, to this
+            // one (FCV-056); a click on a node already in a selection keeps that selection, so the click is
+            // remembered rather than read from the selection's order.
+            const anchor = selection.items.includes(clickedLast.current) ? clickedLast.current : selection.items.at(-1);
+            if (!event.shiftKey) clickedLast.current = node.id;
+            else if (anchor && anchor !== node.id) setSelection(connectionBetween(current.current, anchor, node.id));
             event.currentTarget.focus({ preventScroll: true });
             finishEditing();
           }}
@@ -883,8 +892,10 @@ function BoardWorkspace({
           onPaneContextMenu={openPasteMenu}
           onEdgeClick={(event, edge) => {
             finishEditing();
-            if (event.shiftKey) return;
-            setSelection({ items: [], links: [edge.id] });
+            // With the multi-select key the flow adds or drops it; Shift adds it too.
+            if (event.metaKey || event.ctrlKey) return;
+            if (event.shiftKey) setSelection({ items: selection.items, links: [...new Set([...selection.links, edge.id])] });
+            else setSelection({ items: [], links: [edge.id] });
           }}
           onPaneClick={() => { setSelection(emptySelection); finishEditing(); setExportMenu(false); }}
           defaultViewport={board.viewport ?? defaultViewport}
@@ -900,7 +911,7 @@ function BoardWorkspace({
           panOnScroll
           zoomActivationKeyCode={zoomKeys}
           selectionKeyCode="Shift"
-          multiSelectionKeyCode="Shift"
+          multiSelectionKeyCode={multiSelectKey}
           deleteKeyCode={null}
           zoomOnDoubleClick={false}
           colorMode={colorMode}

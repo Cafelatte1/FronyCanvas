@@ -61,6 +61,7 @@ function boardV2(fields) {
 }
 const node = (id, title, fields = {}) => ({ id, title, body: "", props: [], ...fields });
 const container = (id, title, nodes, fields = {}) => ({ id, title, nodes, props: [], ...fields });
+const edge = (id, from, to, fields = {}) => ({ id, from, to, title: "", props: [], ...fields });
 
 async function canvasWith(request, name, board) {
   const project = await (await request.post("/api/projects", { data: { name } })).json();
@@ -614,7 +615,7 @@ test("copy and paste carry components, attachments, and their links across canva
   const target = await (await request.post(path, { data: { name: "Clipboard destination" } })).json();
   await open(page, name, source.name);
   await page.locator('[data-item-id="one"]').click();
-  await page.locator('[data-item-id="two"]').click({ modifiers: ["Shift"] });
+  await page.locator('[data-item-id="two"]').click({ modifiers: ["ControlOrMeta"] });
   await expect(page.locator(".flow-item.is-selected")).toHaveCount(2);
   await page.evaluate(() => {
     let clipboard = "";
@@ -1387,7 +1388,7 @@ test("nodes move freely in a container that wraps them, join it where dropped an
   // Grouped nodes stay where they were drawn; the container goes around them.
   const grouped = { a: await frame(card("a")), b: await frame(card("b")) };
   await card("a").click();
-  await card("b").click({ modifiers: ["Shift"] });
+  await card("b").click({ modifiers: ["ControlOrMeta"] });
   await card("b").click({ button: "right" });
   await page.getByRole("menuitem", { name: "컨테이너로 묶기" }).click();
   await expect.poll(async () => (await board.stored()).containers.length).toBe(1);
@@ -1849,7 +1850,7 @@ test("two selected nodes show 2개 선택됨, and the panel groups them into a c
   }));
   await open(page, fixture.project, fixture.canvas);
   await page.locator('[data-item-id="a"]').click();
-  await page.locator('[data-item-id="b"]').click({ modifiers: ["Shift"] });
+  await page.locator('[data-item-id="b"]').click({ modifiers: ["ControlOrMeta"] });
   const panel = panelOf(page);
   await expect(panel.getByRole("heading", { name: "2개 선택됨" })).toBeVisible();
   await expect(panel.locator(".selection-body").getByRole("button")).toHaveText(["컨테이너로 묶기", "삭제"]);
@@ -2203,8 +2204,38 @@ test("a node selected alone shows its toolbar, whose buttons work without editin
   await expect(card.getByRole("textbox")).toHaveCount(0);
 
   // With a second element selected there is no single node to act on.
-  await page.locator('[data-item-id="b"]').click({ modifiers: ["Shift"] });
+  await page.locator('[data-item-id="b"]').click({ modifiers: ["ControlOrMeta"] });
   await expect(fit).toHaveCount(0);
+});
+
+test("Ctrl or Cmd adds to the selection, and Shift selects what connects the last selected element to the clicked one (FCV-056)", async ({ page, request }, info) => {
+  const name = `Select keys ${info.project.name}`;
+  await canvasWith(request, name, boardV2({
+    nodes: [node("a", "가"), node("b", "나"), node("c", "다"), node("d", "라")],
+    edges: [edge("ab", "a", "b"), edge("bc", "b", "c")],
+    layout: { a: { x: 40, y: 140, width: 180 }, b: { x: 260, y: 140, width: 180 }, c: { x: 480, y: 140, width: 180 }, d: { x: 40, y: 420, width: 180 } },
+  }));
+  await open(page, name, "Board");
+  const card = (id) => page.locator(`[data-item-id="${id}"]`);
+  const selected = () => page.locator(".flow-item.is-selected").evaluateAll((items) => items.map((item) => item.dataset.itemId).sort());
+  const selectedLinks = () => page.locator(".react-flow__edge.selected").evaluateAll((items) => items.map((item) => item.dataset.id).sort());
+
+  await card("a").click();
+  await card("d").click({ modifiers: ["ControlOrMeta"] });
+  await expect.poll(selected).toEqual(["a", "d"]);
+  await card("d").click({ modifiers: ["ControlOrMeta"] });
+  await expect.poll(selected).toEqual(["a"]);
+
+  // a → b → c: Shift on c takes b and both connections with it.
+  await card("c").click({ modifiers: ["Shift"] });
+  await expect.poll(selected).toEqual(["a", "b", "c"]);
+  await expect.poll(selectedLinks).toEqual(["ab", "bc"]);
+  await expect(panelOf(page).getByRole("heading", { name: "5개 선택됨" })).toBeVisible();
+  // Nothing connects d: Shift selects the two alone.
+  await card("a").click();
+  await card("d").click({ modifiers: ["Shift"] });
+  await expect.poll(selected).toEqual(["a", "d"]);
+  await expect.poll(selectedLinks).toEqual([]);
 });
 
 test("a connection starts from beside a handle and lands near the other one (FCV-055)", async ({ page, request }, info) => {

@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { validateBoard, validateBoardV2 } from "../shared/board.mjs";
 import {
-  addEdge, childOffsets, containerHeader, containerPadding, containerPropRow, defaultNodeHeight, elementFrame, groupNodes,
+  addEdge, childOffsets, connectionBetween, containerHeader, containerPadding, containerPropRow, defaultNodeHeight, elementFrame, groupNodes,
   newId, nodeTextSizes, outline, placeInContainer, propsError, releaseFromContainer, removeElements, setEnd, setStart, stackGap,
 } from "../shared/board-graph.js";
 
@@ -269,4 +269,27 @@ test("the outline lists a container's nodes top to bottom, then left to right, a
     layout: { box: { x: 0, y: 0 }, a: { dx: 300, dy: 0 }, b: { dx: 0, dy: 200 }, c: { dx: 0, dy: 0 } },
   }));
   assert.deepEqual(outline(placed), [{ kind: "container", id: "box", children: ["c", "a", "b"] }]);
+});
+
+test("connectionBetween takes every directed path between two elements either way, else the shortest of any, else the two (FCV-056)", () => {
+  // a → b → d and a → c → d, plus d → e; x is related to e but no story leads there; y stands apart.
+  const graph = board({
+    nodes: ["a", "b", "c", "d", "e", "x", "y"].map((id) => node(id)),
+    containers: [container("box", ["c"])],
+    edges: [
+      edge("ab", "a", "b"), edge("bd", "b", "d"), edge("ac", "a", "box"), edge("cd", "box", "d"), edge("de", "d", "e"),
+      edge("ex", "e", "x", { directed: false }),
+    ],
+  });
+  const sorted = ({ items, links }) => ({ items: items.toSorted(), links: links.toSorted() });
+  assert.deepEqual(sorted(connectionBetween(graph, "a", "d")), { items: ["a", "b", "box", "d"], links: ["ab", "bd", "ac", "cd"].toSorted() });
+  // The other way round finds the same paths, the clicked element last.
+  assert.deepEqual(connectionBetween(graph, "d", "a").items.at(-1), "a");
+  assert.deepEqual(sorted(connectionBetween(graph, "d", "a")), sorted(connectionBetween(graph, "a", "d")));
+  // No story leads to x: the shortest path over any edge.
+  assert.deepEqual(connectionBetween(graph, "b", "x"), { items: ["b", "d", "e", "x"], links: ["bd", "de", "ex"] });
+  // A contained node is no part of its container's paths.
+  assert.deepEqual(connectionBetween(graph, "c", "d"), { items: ["c", "d"], links: [] });
+  assert.deepEqual(connectionBetween(graph, "a", "y"), { items: ["a", "y"], links: [] });
+  assert.deepEqual(connectionBetween(graph, "a", "a"), { items: ["a"], links: [] });
 });
