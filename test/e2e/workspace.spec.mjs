@@ -1979,6 +1979,27 @@ async function panBy(page, dx, dy) {
   await page.mouse.up();
 }
 
+test("switching canvases and back keeps the view, the selection and the undo steps (FCV-063)", async ({ page, request }, info) => {
+  const name = `Switch back ${info.project.name}`;
+  const { project } = await liveCanvas(request, name, [node("a", "한 장면")]);
+  await request.post(`/api/projects/${project.id}/canvases`, { data: { name: "Other", board: boardV2({ nodes: [node("o", "다른 곳")], layout: { o: { x: 0, y: 0 } } }) } });
+  await open(page, name, "Board");
+  await addNode(page, "새 장면", 520);
+  await savedPill(page);
+  await panBy(page, 120, 60);
+  await page.locator('[data-item-id="a"]').click();
+  const view = await viewportOf(page);
+  await canvasButton(page, "Other").click();
+  await expect(page.locator(".crumbs h2")).toHaveText("Other");
+  await canvasButton(page, "Board").click();
+  await expect(page.locator(".crumbs h2")).toHaveText("Board");
+  expect(await viewportOf(page)).toBe(view);
+  await expect(page.locator('[data-item-id="a"]')).toHaveClass(/selected/);
+  await expect(panelOf(page).getByRole("heading", { name: "내용" })).toBeVisible();
+  await tool(page, "실행 취소").click();
+  await expect(page.getByText("새 장면")).toHaveCount(0);
+});
+
 test("a pan alone saves nothing, so the stored revision stays", async ({ page, request }, info) => {
   const name = `Pan ${info.project.name}`;
   const { path } = await liveCanvas(request, name, [node("a", "한 장면")]);
