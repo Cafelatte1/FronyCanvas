@@ -7,6 +7,8 @@
 //   layout:<id>:style                      every other layout field (colours, fonts, …)
 //   parent:<id>                            the container holding a node: derived from the containers, never applied
 //   start, end:<id>                        the start node, and each end node
+// The order of the edges leaving one element is the order of its choices in playback: it is merged apart
+// from the units, as a reorder (`choices:<id>` when both sides reordered the same element's edges).
 // The viewport, `files` and legacy decorations are no units: the tab keeps its own viewport, and stored boards
 // hold no inline files or decorations once validated. Pure, so the server and the editor share it.
 import { validateBoard } from "./board.mjs";
@@ -74,6 +76,7 @@ export function describeUnit(key) {
   if (kind === "end") return { id, part: "end" };
   if (kind === "parent") return { id, part: "container" };
   if (kind === "layout") return { id, part: field };
+  if (kind === "choices") return { id, part: "choices" };
   return { id, part: field ?? "exists" };
 }
 
@@ -129,14 +132,46 @@ function copyUnits(target, source, keys) {
   return board;
 }
 
+// Each element's outgoing edge ids, in board order.
+function choiceOrders(board) {
+  const orders = new Map();
+  for (const edge of board.edges) {
+    if (!orders.has(edge.from)) orders.set(edge.from, []);
+    orders.get(edge.from).push(edge.id);
+  }
+  return orders;
+}
+
+// Whether `after` puts the edges it shares with `before` in another order; additions and removals are none.
+function reordered(before = [], after = []) {
+  const shared = new Set(before.filter((id) => after.includes(id)));
+  const order = (list) => list.filter((id) => shared.has(id)).join(" ");
+  return order(before) !== order(after);
+}
+
+// Puts the edges leaving `from` in `order` within the places they already hold; others keep theirs, last.
+function applyOrder(board, from, order) {
+  const places = [];
+  board.edges.forEach((edge, index) => { if (edge.from === from) places.push(index); });
+  const rank = new Map(order.map((id, index) => [id, index]));
+  const sorted = places.map((index) => board.edges[index])
+    .sort((one, two) => (rank.get(one.id) ?? Infinity) - (rank.get(two.id) ?? Infinity));
+  const edges = [...board.edges];
+  places.forEach((place, index) => { edges[place] = sorted[index]; });
+  return { ...board, edges };
+}
+
 // Three-way merge onto `theirs` of what `mine` changed since `base`, all three validated v2 boards. Built once
 // per base and theirs, then applied to any number of local boards (the open one and its undo steps).
-// Answers { board, conflicts: [] } or { board: null, conflicts: [unit keys] } when both sides changed a unit
-// differently, or [""] when the combination is no valid board (a node put in two containers, an edge to a node
-// the other side removed). The merged board keeps `mine`'s viewport and inline files.
+// Answers { board, changed, conflicts: [] }, `changed` when the board differs from `theirs` in more than the
+// viewport, or { board: null, conflicts: [unit keys] } when both sides changed a unit differently, or [""]
+// when the combination is no valid board (a node put in two containers, an edge to a node the other side
+// removed). The merged board keeps `mine`'s viewport and inline files.
 export function mergeOnto(base, theirs) {
   const was = boardUnits(base);
   const others = boardUnits(theirs);
+  const baseOrders = choiceOrders(base);
+  const theirOrders = choiceOrders(theirs);
   return (mine) => {
     const ours = boardUnits(mine);
     const take = [];
@@ -146,15 +181,24 @@ export function mergeOnto(base, theirs) {
       if (others.get(key) !== was.get(key)) conflicts.push(key);
       else if (!key.startsWith("parent:")) take.push(key);
     }
+    const reorders = [];
+    for (const [from, order] of choiceOrders(mine)) {
+      if (!reordered(baseOrders.get(from), order)) continue;
+      if (reordered(baseOrders.get(from), theirOrders.get(from)) && reordered(theirOrders.get(from), order)) conflicts.push(`choices:${from}`);
+      else reorders.push([from, order]);
+    }
     if (conflicts.length) return { board: null, conflicts };
-    const merged = copyUnits(theirs, mine, take);
+    let merged = copyUnits(theirs, mine, take);
+    for (const [from, order] of reorders) merged = applyOrder(merged, from, order);
+    let board;
     try {
-      return {
-        board: validateBoard({ ...merged, viewport: mine.viewport, files: { ...theirs.files, ...mine.files } }),
-        conflicts: [],
-      };
+      board = validateBoard({ ...merged, viewport: mine.viewport, files: { ...theirs.files, ...mine.files } });
     } catch {
       return { board: null, conflicts: [""] };
     }
+    const orders = choiceOrders(board);
+    const changed = changedUnits(others, boardUnits(board)).length > 0 ||
+      [...orders].some(([from, order]) => (theirOrders.get(from) ?? []).join(" ") !== order.join(" "));
+    return { board, changed, conflicts: [] };
   };
 }

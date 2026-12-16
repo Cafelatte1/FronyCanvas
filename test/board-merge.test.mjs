@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { emptyBoard } from "../shared/board.mjs";
-import { addEdge, addNode, placeInContainer, removeElements, setGeometry, updateContent } from "../shared/board-graph.js";
+import { addEdge, addNode, moveEdge, placeInContainer, removeElements, setGeometry, updateContent } from "../shared/board-graph.js";
 import { boardUnits, changedUnits, describeUnit, mergeOnto } from "../shared/board-merge.js";
 
 const node = (id, fields = {}) => ({ id, title: id, body: "", props: [], ...fields });
@@ -71,4 +71,20 @@ test("ends and start merge per node", () => {
   const mine = { ...base, ends: ["c"], start: "c" };
   const { board } = mergeOnto(base, theirs)(mine);
   assert.deepEqual([board.start, [...board.ends].sort()], ["c", ["b", "c"]]);
+});
+
+test("a reordered choice survives a merge and counts as a change; both sides reordering the same choices conflicts", () => {
+  const two = addEdge(base, { id: "e2", from: "a", to: "c", title: "", props: [] });
+  const ids = (board) => board.edges.map((edge) => edge.id);
+  const mine = moveEdge(two, "e2", -1);
+  const theirs = addEdge(updateContent(two, "b", { title: "다른 곳" }), { id: "e3", from: "a", to: "box", title: "", props: [] });
+  const merged = mergeOnto(two, theirs)(mine);
+  assert.deepEqual([ids(merged.board), merged.changed], [["e2", "e", "e3"], true]);
+  // Nothing of mine but the viewport: no change to save.
+  assert.equal(mergeOnto(two, theirs)({ ...two, viewport: { x: 9, y: 9, zoom: 1 } }).changed, false);
+  // Both sides put a different edge first: the order conflicts. The same new order on both sides does not.
+  const three = addEdge(two, { id: "e4", from: "a", to: "box", title: "", props: [] });
+  const fourFirst = moveEdge(moveEdge(three, "e4", -1), "e4", -1);
+  assert.deepEqual(mergeOnto(three, moveEdge(three, "e2", -1))(fourFirst).conflicts, ["choices:a"]);
+  assert.equal(mergeOnto(three, fourFirst)(fourFirst).conflicts.length, 0);
 });
