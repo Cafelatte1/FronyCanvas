@@ -173,6 +173,26 @@ test("edit_canvas: overlaps lists free elements that overlap after the call but 
   assert.deepEqual(applyChanges(two, { update_nodes: [{ id: "a", x: c.x + 20, y: c.y + 20 }] }).overlaps, [{ ids: ["a", "c"], titles: ["A", "C"] }]);
 });
 
+test("edit_canvas: frames gives where every created, moved or resized element landed, grown containers and pushed nodes too (FCV-057)", () => {
+  const frame = (result, id) => result.frames.find((item) => item.id === id);
+  const added = applyChanges(seeded(), {
+    add_nodes: [{ ref: "n", title: "새", x: 40, y: 400 }, { ref: "loose", title: "자리 없음" }],
+    update_nodes: [{ id: "c", height: 260 }],
+  });
+  // c grew, so its container grew; a and b did not change.
+  assert.deepEqual(added.frames.map((item) => item.id).sort(), ["box", "c", added.created.loose, added.created.n].sort());
+  assert.deepEqual(frame(added, added.created.n), { id: added.created.n, x: 40, y: 400, width: 244, height: 165 });
+  assert.deepEqual(frame(added, added.created.loose), { id: added.created.loose, x: null, y: null, width: 244, height: 165 });
+  assert.equal(frame(added, "c").height, 260);
+  assert.equal(frame(added, "box").height, elementFrame(added.board, "box").height);
+  // A node growing in a stack pushes the one below it, which is listed as moved.
+  const stacked = applyChanges(seeded(), { add_nodes: [{ ref: "d", title: "D" }], place_nodes: [{ node: "d", container: "box" }] });
+  const pushed = applyChanges(stacked.board, { update_nodes: [{ id: "c", height: 300 }] });
+  assert.equal(frame(pushed, stacked.created.d).y, elementFrame(stacked.board, stacked.created.d).y + 100);
+  // Text alone moves nothing, so the answer carries no frames.
+  assert.deepEqual(applyChanges(seeded(), { update_nodes: [{ id: "a", title: "에이" }] }).frames, []);
+});
+
 test("edit_canvas: each failing change is named by its path", () => {
   changeError(() => applyChanges(seeded(), { add_nodes: [{ ref: "x", title: "1" }, { ref: "x", title: "2" }] }), "add_nodes[1].ref");
   changeError(() => applyChanges(seeded(), { add_nodes: [{ ref: "a", title: "1" }] }), "add_nodes[0].ref");

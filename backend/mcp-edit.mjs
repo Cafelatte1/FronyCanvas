@@ -136,18 +136,16 @@ const containerGeometry = ["x", "y", "width"];
 // call but did not before, at least one of them having moved, grown or appeared; units without a position are
 // not checked (FCV-039).
 const overlapLimit = 50;
+// The frame of every placed node and container, by id.
+const framesOf = (board) => new Map([...board.nodes, ...board.containers]
+  .map(({ id }) => [id, elementFrame(board, id)]).filter(([, frame]) => frame));
+const hit = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+const same = (a, b) => a && b && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
 function newOverlaps(before, after) {
-  const frames = (board) => {
-    const contained = new Set(board.containers.flatMap((container) => container.nodes));
-    return new Map([...board.nodes, ...board.containers]
-      .map(({ id }) => [id, elementFrame(board, id)]).filter(([, frame]) => frame));
-  };
   // Free elements meet free ones; a contained node meets only the other nodes of its container.
   const groupOf = (id) => containerOf(after, id)?.id ?? "";
-  const hit = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
-  const same = (a, b) => a && b && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
-  const old = frames(before);
-  const now = frames(after);
+  const old = framesOf(before);
+  const now = framesOf(after);
   const title = (id) => [...after.nodes, ...after.containers].find((element) => element.id === id).title;
   const seen = new Set();
   const found = [];
@@ -163,6 +161,19 @@ function newOverlaps(before, after) {
     }
   }
   return found;
+}
+
+// Where each element the call created, moved or resized now is, so the AI needs no read to check (FCV-057):
+// containers that grew around their nodes and nodes pushed down by a taller one count as moved.
+const frameLimit = 100;
+function placedFrames(before, after, created) {
+  const old = framesOf(before);
+  const now = framesOf(after);
+  const fresh = new Set(created);
+  return [...after.nodes, ...after.containers]
+    .filter(({ id }) => fresh.has(id) || (now.has(id) && !same(old.get(id), now.get(id))))
+    .slice(0, frameLimit)
+    .map(({ id }) => ({ id, ...geometryView(after, id) }));
 }
 
 export function applyChanges(original, changes) {
@@ -324,7 +335,8 @@ export function applyChanges(original, changes) {
     }
   }
   for (const change of changes.update_nodes ?? []) if (change.body !== undefined) anchored.delete(resolve(change.id));
-  return { board, created, edited, anchored, overlaps: newOverlaps(original, board) };
+  const made = Object.values(created).filter((id) => isNode(id) || isContainer(id));
+  return { board, created, edited, anchored, overlaps: newOverlaps(original, board), frames: placedFrames(original, board, made) };
 }
 
 // find_text (FCV-037): the exact text, letter case ignored, in node titles, bodies and props values and in
