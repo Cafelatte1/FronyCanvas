@@ -468,3 +468,33 @@ test("arguments are checked against each tool's inputSchema and the first proble
   const view = toolList.find((tool) => tool.name === "view_image").inputSchema;
   assert.match(schemaError(view, { project_id: "p", file: "abc" }), /^file is not in the right form/);
 });
+
+test("copyElements copies nodes and containers with the edges among them under new ids, and lists the edges left behind (FCV-065)", async () => {
+  const { copyElements } = await import("../backend/mcp-edit.mjs");
+  const source = seeded();
+  const target = board({ nodes: [node("t", "있던 것")], layout: { t: { x: 2000, y: 0 } }, start: "t" });
+  const copied = copyElements(source, ["a", "box"], target);
+  // a, the container and its node c come across; b stays, so a→b is left behind.
+  assert.deepEqual(Object.keys(copied.ids).sort(), ["a", "box", "c"]);
+  assert.deepEqual(copied.left, [{ id: "ab", from: "a", to: "b", title: "" }]);
+  assert.deepEqual(copied.removable.sort(), ["a", "box", "c"]);
+  const next = copied.board;
+  assert.equal(next.nodes.length, 3);
+  assert.equal(next.start, "t");
+  const a = next.nodes.find((item) => item.id === copied.ids.a);
+  assert.equal(a.title, "A");
+  assert.deepEqual(elementFrame(next, copied.ids.a), elementFrame(source, "a"));
+  assert.deepEqual(elementFrame(next, copied.ids.c), elementFrame(source, "c"));
+  assert.deepEqual(next.containers.find((item) => item.id === copied.ids.box).nodes, [copied.ids.c]);
+  assert.equal(copied.frames.length, 3);
+  // A node out of a container that stays comes out free where it was drawn; `at` moves the copies together.
+  const alone = copyElements(source, ["c"], target, { at: { x: 100, y: 900 } });
+  assert.deepEqual([elementFrame(alone.board, alone.ids.c).x, elementFrame(alone.board, alone.ids.c).y], [100, 900]);
+  assert.equal(containerOfId(alone.board, alone.ids.c), undefined);
+  const moved = copyElements(source, ["a", "b"], target, { offset: { x: 0, y: 500 } });
+  assert.equal(elementFrame(moved.board, moved.ids.b).y, 520);
+  assert.equal(moved.board.edges.length, 1);
+  assert.throws(() => copyElements(source, ["nothing"], target), (error) => error.path === "ids[0]");
+});
+
+const containerOfId = (board, id) => board.containers.find((item) => item.nodes.includes(id))?.id;

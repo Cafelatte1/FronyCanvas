@@ -162,7 +162,7 @@ test("tools/list shows every tool with a description within 2 KB, and the instru
     assert.match(instructions, /Call help first\./);
     const { tools } = await client.listTools();
     assert.deepEqual(tools.map((tool) => tool.name), [
-      "help", "list_projects", "read_project", "read_canvas", "find_text", "edit_project_description", "create_canvas", "edit_canvas", "list_image_candidates",
+      "help", "list_projects", "read_project", "read_canvas", "find_text", "edit_project_description", "copy_nodes", "move_nodes", "create_canvas", "edit_canvas", "list_image_candidates",
       "pick_image_candidate", "set_final_image", "view_image", "list_canvas_versions", "restore_canvas_version",
     ]);
     for (const tool of tools) assert.ok(Buffer.byteLength(tool.description) <= 2048, `${tool.name}: ${tool.description.length}`);
@@ -434,6 +434,56 @@ test("edit_project_description changes the description by edits or whole over it
     assert.equal((await lock([], 3)).status, 204);
     assert.equal((await call(client, "edit_project_description", { ...ids, revision: edited.value.revision, edits: [{ old_text: "추리", new_text: "미스터리" }] })).isError, false);
     assert.equal((await rest(`/${project.id}`)).descriptionRevision, (await call(client, "read_project", ids)).value.revision);
+  } finally {
+    await client.close();
+  }
+});
+
+test("copy_nodes and move_nodes take nodes with their bodies, edges, places and images to another canvas, or change nothing (FCV-065)", async () => {
+  const project = await rest("", "POST", { name: "옮기기" });
+  const board = {
+    ...emptyBoard(),
+    nodes: [{ id: "intro", title: "도입", body: "비 오는 밤", props: [] }, { id: "clue", title: "단서", body: "젖은 발자국", props: [] }, { id: "stay", title: "남는 것", body: "", props: [] }],
+    edges: [{ id: "ic", from: "intro", to: "clue", title: "발견하면", props: [] }, { id: "cs", from: "clue", to: "stay", title: "", props: [] }],
+    start: "intro", layout: { intro: { x: 40, y: 40 }, clue: { x: 400, y: 40 }, stay: { x: 800, y: 40 } },
+  };
+  const from = await rest(`/${project.id}/canvases`, "POST", { name: "시나리오", board });
+  const to = await rest(`/${project.id}/canvases`, "POST", { name: "v1", board: emptyBoard() });
+  await rest(`/${project.id}/canvases/${from.id}/images/intro/retrieval`, "POST", { data: (await noise(64, 48)).toString("base64"), mimeType: "image/png" });
+  const client = await connect();
+  const base = { project_id: project.id, from_canvas_id: from.id, to_canvas_id: to.id };
+  const read = async (canvas) => (await call(client, "read_canvas", { project_id: project.id, canvas_id: canvas })).value;
+  try {
+    const copied = await call(client, "copy_nodes", { ...base, to_revision: (await read(to.id)).revision, ids: ["intro", "clue"] });
+    assert.equal(copied.isError, false, JSON.stringify(copied.value));
+    assert.deepEqual(copied.value.edges_left_behind, [{ id: "cs", from: "clue", to: "stay", title: "" }]);
+    const target = await read(to.id);
+    const intro = target.nodes.find((item) => item.id === copied.value.ids.intro);
+    assert.deepEqual([intro.title, intro.body, intro.x, intro.y], ["도입", "비 오는 밤", 40, 40]);
+    assert.deepEqual(target.edges.map(({ from: a, to: b, title }) => [a, b, title]), [[copied.value.ids.intro, copied.value.ids.clue, "발견하면"]]);
+    assert.equal((await call(client, "list_image_candidates", { project_id: project.id, canvas_id: to.id, node_id: copied.value.ids.intro })).value.retrieval.length, 1);
+    // The ids map is enough for the next edit.
+    const next = await call(client, "edit_canvas", { project_id: project.id, canvas_id: to.id, revision: copied.value.to_revision, changes: { update_nodes: [{ id: copied.value.ids.clue, title: "결정적 단서" }] } });
+    assert.equal(next.isError, false, JSON.stringify(next.value));
+    assert.equal((await read(from.id)).nodes.length, 3);
+
+    // A move the owner is editing is refused, and neither canvas changes.
+    const before = { from: await read(from.id), to: await read(to.id) };
+    await fetch(`${api}/${project.id}/canvases/${from.id}/locks/tab-holder-move`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: ["clue"], seq: 1 }) });
+    const refused = await call(client, "move_nodes", { ...base, from_revision: before.from.revision, to_revision: before.to.revision, ids: ["clue"] });
+    assert.equal(refused.value.code, "node_locked");
+    assert.equal((await read(from.id)).revision, before.from.revision);
+    assert.equal((await read(to.id)).revision, before.to.revision);
+    await fetch(`${api}/${project.id}/canvases/${from.id}/locks/tab-holder-move`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: [], seq: 2 }) });
+    const moved = await call(client, "move_nodes", { ...base, from_revision: before.from.revision, to_revision: before.to.revision, ids: ["stay"], at: { x: 1200, y: 600 } });
+    assert.equal(moved.isError, false, JSON.stringify(moved.value));
+    const source = await read(from.id);
+    assert.deepEqual(source.nodes.map(({ id }) => id).sort(), ["clue", "intro"]);
+    assert.deepEqual(source.edges.map(({ id }) => id), ["ic"]);
+    assert.equal(source.revision, moved.value.from_revision);
+    const landed = (await read(to.id)).nodes.find((item) => item.id === moved.value.ids.stay);
+    assert.deepEqual([landed.x, landed.y], [1200, 600]);
+    assert.equal((await call(client, "copy_nodes", { ...base, to_canvas_id: from.id, to_revision: source.revision, ids: ["intro"] })).value.code, "invalid_arguments");
   } finally {
     await client.close();
   }
