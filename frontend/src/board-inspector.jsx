@@ -212,7 +212,7 @@ export function BoardInspector({ id, kind, board, update, setStart, setEnd, remo
               {images.src ? <img src={images.src} alt={t("최종 이미지")} /> : <span className="inspector-image-empty">{t("최종 미정")}</span>}
             </div>
             <p className="inspector-note">{images.status ?? t("후보 없음")}</p>
-            <button type="button" className="quiet inspector-image-open" onClick={images.open}>{t("이미지 고르기")}</button>
+            <button type="button" className="quiet inspector-image-open" onClick={images.open}>{t("이미지 작업")}</button>
           </Section>
         )}
         <Section title={t("시작과 끝")}>

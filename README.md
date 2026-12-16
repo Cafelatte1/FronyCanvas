@@ -74,7 +74,7 @@ A board request is limited to 48 MiB and a project zip to 1 GiB.
 
 ## Image candidates API
 
-Each node can collect image candidates: up to 20 **Retrieval** images, up to 2 of them picked, and up to 5 **Refine** images per pick. **Choose image** on a node, or a double-click on its image, compares them and sets the **Final** one as the node's image. FronyCanvas makes no images itself; other tools add them over the local API. `<p>` and `<c>` are the project and canvas ids from the app's URLs or from `GET /api/projects`, and `<node>` is the node's id in the saved board.
+Each node can collect image candidates: up to 20 **Retrieval** images (shown as **Drafts**, 시안), up to 2 of them picked, and up to 4 **Refine** images per pick (**Refine**, 다듬기). **Image work** on a node, or a double-click on its image, compares them and sets the **Final** one as the node's image. FronyCanvas makes no images itself; other tools add them over the local API. `<p>` and `<c>` are the project and canvas ids from the app's URLs or from `GET /api/projects`, and `<node>` is the node's id in the saved board.
 
 Upload an image to Retrieval in one call, with what made it in `generation` (known keys only: `model`, `provider`, `tool`, `toolVersion`, `createdAt`, `prompt`, `negativePrompt`, `seed`, `size`, `quality`, `style`, `upscale`, `references`) and anything else in `extra`:
 

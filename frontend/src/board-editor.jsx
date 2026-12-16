@@ -214,7 +214,7 @@ function ComponentMenu({ position, actions, close }) {
       onKeyDown={navigate} onContextMenu={(event) => event.preventDefault()}>
       {target ? <>
         {target.kind !== "container" && item(t("내용 편집"), actions.edit)}
-        {target.kind === "node" && item(t("이미지 고르기"), actions.images)}
+        {target.kind === "node" && item(t("이미지 작업"), actions.images)}
         {item(t("복사"), actions.copy, { kbd: "⌘/Ctrl+C" })}
         {item(t("붙여넣기"), actions.paste, { kbd: "⌘/Ctrl+V" })}
         {item(t("복제"), actions.duplicate)}

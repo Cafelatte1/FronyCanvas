@@ -312,8 +312,8 @@ A long canvas need not be read whole. \`find_text\` shows where a phrase appears
 
 ## Image candidates
 Outside image generators add candidates to a node through the app's REST API; they cannot be added here.
-- **Retrieval** candidates are coded R-01, R-02, ... At most two are **picked**.
-- Each pick may get **Refine** images, coded R1-1, R1-2 (first pick), R2-1 (second pick), ...
+- **Retrieval** candidates (the app calls this step 시안, Drafts) are coded R-01, R-02, ... up to 20. At most two are **picked** (찜).
+- Each pick may get up to four **Refine** images (the app's 다듬기), coded R1-1, R1-2 (first pick), R2-1 (second pick), ... Use the app's names when talking to the owner; the tools and fields keep retrieval and refine.
 - The **final** image is the node's \`image\`, chosen with \`set_final_image\` from the node's candidates.
 - \`view_image\` shows a 480 px thumbnail.
 

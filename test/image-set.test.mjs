@@ -57,7 +57,7 @@ test("setPicked allows two picks, refuses a third and an unknown file, and is a 
   assert.deepEqual(summary(setPicked(set, file(2), true)), { retrieval: 3, picked: 2, refine: 0 });
 });
 
-test("addRefine needs a picked parent, holds five unique files per pick and refuses the sixth", () => {
+test("addRefine needs a picked parent, holds four unique files per pick and refuses the fifth (FCV-068)", () => {
   let set = setPicked(filled(2), file(2), true);
   refused(() => addRefine(set, file(1), file(50), at), 409, "not_picked");
   refused(() => addRefine(set, file(9), file(50), at), 400, "unknown_file");
@@ -67,7 +67,12 @@ test("addRefine needs a picked parent, holds five unique files per pick and refu
   refused(() => addRefine(set, file(2), file(200), at), 409, "refine_full");
   refused(() => addRefine(set, file(2), "x", at), 400, "unknown_file");
   assert.deepEqual(set.refine[file(2)][0], { file: file(101), addedAt: at });
-  assert.deepEqual(summary(set), { retrieval: 2, picked: 1, refine: 5 });
+  assert.deepEqual(summary(set), { retrieval: 2, picked: 1, refine: 4 });
+  // A pick saved with five, before the limit was four, still loads and takes no more.
+  const older = validateImageSet({ ...set, refine: { [file(2)]: [...set.refine[file(2)], { file: file(105), addedAt: at }] } });
+  assert.equal(older.refine[file(2)].length, 5);
+  refused(() => addRefine(older, file(2), file(200), at), 409, "refine_full");
+  assert.throws(() => validateImageSet({ ...older, refine: { [file(2)]: [...older.refine[file(2)], { file: file(106), addedAt: at }] } }));
 });
 
 test("a pick with Refine images can be neither unpicked nor removed until they are gone", () => {
@@ -75,7 +80,7 @@ test("a pick with Refine images can be neither unpicked nor removed until they a
   set = addRefine(set, file(2), file(40), at);
   refused(() => setPicked(set, file(2), false), 409, "has_refines");
   refused(() => removeRetrieval(set, file(2)), 409, "has_refines");
-  assert.throws(() => removeRetrieval(set, file(2)), { message: "Refine 이미지를 먼저 빼세요" });
+  assert.throws(() => removeRetrieval(set, file(2)), { message: "다듬은 이미지를 먼저 빼세요" });
   refused(() => removeRefine(set, file(2), file(41)), 400, "unknown_file");
   refused(() => removeRefine(set, file(9), file(40)), 400, "unknown_file");
   set = removeRefine(set, file(2), file(40));
