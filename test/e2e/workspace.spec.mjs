@@ -1161,7 +1161,9 @@ for (const theme of ["light", "dark"]) {
       ["metadata section", ".curation-meta-label"],
       ["metadata label", ".curation-meta dt"],
       ["metadata value", ".curation-meta dd"],
-      ["metadata prompt", ".curation-meta .is-wide dd"],
+      ["fold label", ".curation-fold > summary"],
+      ["prompt box", ".curation-prompt"],
+      ["node body", ".curation-node-body"],
       ["metadata lineage", ".curation-lineage-line"],
       ["node heading", ".curation-node h3"],
       ["node section", ".curation-node .curation-meta-label"],
@@ -1632,6 +1634,50 @@ test("a directed connection shows an arrow and a relation none", async ({ page, 
   const arrow = (label) => page.locator(`.react-flow__edge[aria-label="${label}"] .react-flow__edge-path`);
   await expect(arrow("열어 본다")).toHaveAttribute("marker-end", /url/);
   await expect(arrow("연결")).not.toHaveAttribute("marker-end", /./);
+});
+
+test("image view: the prompt and the node's body fold at one height and scroll past it, the prompt folded and the body open (FCV-075)", async ({ page, request }, info) => {
+  const name = `Folds ${info.project.name}`;
+  const project = await (await request.post("/api/projects", { data: { name } })).json();
+  const body = Array.from({ length: 40 }, (_, n) => `${n + 1}번째 줄`).join("\n");
+  const canvas = await (await request.post(`/api/projects/${project.id}/canvases`, { data: { name: "Board", board: boardV2({
+    nodes: [node("cabin", "산장 발견", { body })], layout: { cabin: { x: 80, y: 60, width: 260, height: 320 } },
+  }) } })).json();
+  const set = `/api/projects/${project.id}/canvases/${canvas.id}/images/cabin`;
+  for (const size of [70, 80]) {
+    const upload = await candidateUpload(size, size);
+    upload.generation.prompt = Array.from({ length: 30 }, (_, n) => `프롬프트 ${n + 1}행`).join("\n");
+    expect((await request.post(`${set}/retrieval`, { data: upload })).status()).toBe(200);
+  }
+  await open(page, name, "Board");
+  await page.locator('[data-item-id="cabin"]').click({ button: "right" });
+  await page.getByRole("menuitem", { name: "이미지 작업" }).click();
+  const view = page.getByRole("dialog", { name: "이미지 작업" });
+  const prompt = view.locator(".curation-fold").filter({ has: page.locator("summary", { hasText: /^프롬프트$/ }) });
+  const bodyFold = view.locator(".curation-fold").filter({ has: page.locator("summary", { hasText: "본문" }) });
+
+  // By default the prompts are folded and the body is open.
+  await expect(bodyFold).toHaveAttribute("open", "");
+  await expect(view.locator(".curation-node-body")).toBeVisible();
+  await expect(prompt).not.toHaveAttribute("open");
+  await expect(view.locator(".curation-prompt").first()).toBeHidden();
+  await prompt.locator("summary").click();
+  await expect(view.locator(".curation-prompt").first()).toBeVisible();
+
+  // Both boxes stop at one height and scroll the rest.
+  const size = (locator) => locator.evaluate((box) => ({ height: box.clientHeight, scroll: box.scrollHeight }));
+  const [promptBox, bodyBox] = [await size(view.locator(".curation-prompt").first()), await size(view.locator(".curation-node-body"))];
+  expect(promptBox.height).toBe(bodyBox.height);
+  expect(promptBox.scroll).toBeGreaterThan(promptBox.height);
+  expect(bodyBox.scroll).toBeGreaterThan(bodyBox.height);
+
+  // What is folded or open stays so while other images are shown.
+  await bodyFold.locator("summary").click();
+  await expect(view.locator(".curation-node-body")).toBeHidden();
+  await button(view.getByRole("navigation", { name: "시안" }), "Draft-01 보기").click();
+  await expect(view.locator(".curation-figure figcaption strong")).toHaveText("Draft-01");
+  await expect(view.locator(".curation-prompt").first()).toBeVisible();
+  await expect(view.locator(".curation-node-body")).toBeHidden();
 });
 
 test("image candidates: a click only shows an image, refined images line up under their draft, any image is the final, and it all persists (FCV-072)", async ({ page, request }, info) => {

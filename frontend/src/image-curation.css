@@ -88,10 +88,15 @@
 .curation-meta { display: flex; flex-direction: column; gap: 8px; }
 .curation-meta + .curation-meta { padding-top: 16px; border-top: 1px solid var(--line); }
 .curation-node .type-chip { align-self: flex-start; }
-/* The body in Markdown, on the same white box as the prompt. */
-.curation .curation-node-body {
-  max-height: 260px; padding: 8px 10px; border-radius: 8px; background: var(--card); line-height: 1.55; font-size: 13px;
+/* The prompts and the node's body (in Markdown): one white box each, folding under its label and scrolling past
+   one height (FCV-075). */
+.curation-fold > summary { width: fit-content; font-size: 12px; color: var(--muted); cursor: pointer; }
+.curation-fold[open] > summary { margin-bottom: 6px; }
+.curation .curation-fold-box {
+  max-height: 200px; overflow: auto; scrollbar-width: thin; padding: 8px 10px; border-radius: 8px;
+  background: var(--card); color: var(--ink); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere;
 }
+.curation-prompt { white-space: pre-wrap; }
 .curation-meta h3 { margin: 0; font-weight: 700; font-size: 17px; line-height: 1.25; }
 .curation-meta p { margin: 0; font-size: 13px; }
 .curation-meta-label { font-size: 11px; letter-spacing: .08em; color: var(--muted); }
@@ -99,10 +104,6 @@
 .curation-meta dl > div { display: contents; }
 .curation-meta dt { color: var(--muted); }
 .curation-meta dd { margin: 0; color: var(--ink); overflow-wrap: anywhere; }
-.curation-meta dl > .is-wide dd {
-  grid-column: 1 / -1; padding: 8px 10px; border-radius: 8px; background: var(--card); line-height: 1.5; white-space: pre-wrap;
-}
-.curation-meta dl > .is-wide dt { grid-column: 1 / -1; }
 .curation-lineage-line { font-weight: 700; font-size: 15px !important; }
 
 /* The card's entry points */

@@ -48,7 +48,18 @@ function fieldValue(key, value, set) {
   return String(value);
 }
 
-function MetaPanel({ item, info, set }) {
+// A box of long text (a prompt, the node's body) that folds under its label and scrolls past one height,
+// the same for each, so a long one never pushes the rest of the panel away (FCV-075).
+function Fold({ label, open, onToggle, className = "", children }) {
+  return (
+    <details className="curation-fold" open={open} onToggle={(event) => onToggle(event.currentTarget.open)}>
+      <summary>{label}</summary>
+      <div className={`curation-fold-box ${className}`.trim()}>{children}</div>
+    </details>
+  );
+}
+
+function MetaPanel({ item, info, set, folds, onFold }) {
   if (!item) {
     return (
       <aside className="curation-meta" aria-label={t("이미지 메타정보")}>
@@ -59,20 +70,21 @@ function MetaPanel({ item, info, set }) {
   }
   const generation = info?.generation ?? {};
   const extra = Object.entries(info?.extra ?? {});
-  const known = generationFields.filter(({ key }) => generation[key] !== undefined);
+  const known = generationFields.filter(({ key }) => generation[key] !== undefined && !wideFields.has(key));
+  const wide = generationFields.filter(({ key }) => generation[key] !== undefined && wideFields.has(key));
   return (
     <aside className="curation-meta" aria-label={t("이미지 메타정보")}>
       <h3>{t("{code} 정보", { code: item.code })}</h3>
       <div className="curation-meta-label">{t("생성")}</div>
-      {known.length ? (
-        <dl>
-          {known.map(({ key }) => (
-            <div key={key} className={wideFields.has(key) ? "is-wide" : undefined}>
-              <dt>{fieldLabels[key]}</dt><dd>{fieldValue(key, generation[key], set)}</dd>
-            </div>
-          ))}
-        </dl>
-      ) : <p className="curation-muted">{t("생성 정보가 없어요.")}</p>}
+      {known.length > 0 && (
+        <dl>{known.map(({ key }) => <div key={key}><dt>{fieldLabels[key]}</dt><dd>{fieldValue(key, generation[key], set)}</dd></div>)}</dl>
+      )}
+      {wide.map(({ key }) => (
+        <Fold key={key} label={fieldLabels[key]} open={folds[key] ?? false} onToggle={(open) => onFold(key, open)} className="curation-prompt">
+          {generation[key]}
+        </Fold>
+      ))}
+      {!known.length && !wide.length && <p className="curation-muted">{t("생성 정보가 없어요.")}</p>}
       {extra.length > 0 && <>
         <div className="curation-meta-label">{t("추가 정보")}</div>
         <dl>{extra.map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{String(value)}</dd></div>)}</dl>
@@ -93,7 +105,7 @@ function MetaPanel({ item, info, set }) {
 }
 
 // The node the images are for, to judge them against: title, type, props and the body rendered as on the card.
-function NodePanel({ node }) {
+function NodePanel({ node, folds, onFold }) {
   return (
     <section className="curation-meta curation-node" aria-label={t("노드 정보")}>
       <div className="curation-meta-label">{t("노드")}</div>
@@ -102,9 +114,11 @@ function NodePanel({ node }) {
       {node.props.length > 0 && (
         <dl>{node.props.map(({ key, value }) => <div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}</dl>
       )}
-      {node.body
-        ? <div className="canvas-markdown curation-node-body"><MarkdownText preserveBlankLines>{node.body}</MarkdownText></div>
-        : <p className="curation-muted">{t("본문이 없어요.")}</p>}
+      {node.body ? (
+        <Fold label={t("본문")} open={folds.body ?? true} onToggle={(open) => onFold("body", open)} className="curation-node-body">
+          <div className="canvas-markdown"><MarkdownText preserveBlankLines>{node.body}</MarkdownText></div>
+        </Fold>
+      ) : <p className="curation-muted">{t("본문이 없어요.")}</p>}
     </section>
   );
 }
@@ -153,6 +167,9 @@ export function ImageCuration({ path, projectPath, node, choose, onSet, close, r
   const [problem, setProblem] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  // Which long boxes are open, kept while the view is open: the prompts folded, the node's body open (FCV-075).
+  const [folds, setFolds] = useState({});
+  const fold = (key, open) => setFolds((current) => current[key] === open ? current : { ...current, [key]: open });
 
   function apply(answer) {
     setSet(answer.set);
@@ -346,8 +363,8 @@ export function ImageCuration({ path, projectPath, node, choose, onSet, close, r
           )}
         </section>
         <div className="curation-side">
-          <NodePanel node={node} />
-          <MetaPanel item={current} info={current ? meta[current.file] : null} set={set ?? { retrieval: [], refine: {} }} />
+          <NodePanel node={node} folds={folds} onFold={fold} />
+          <MetaPanel item={current} info={current ? meta[current.file] : null} set={set ?? { retrieval: [], refine: {} }} folds={folds} onFold={fold} />
         </div>
       </div>
     </div>
