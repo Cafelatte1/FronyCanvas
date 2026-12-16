@@ -2,8 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { validateBoard, validateBoardV2 } from "../shared/board.mjs";
 import {
-  addEdge, childOffsets, containerHeader, containerPadding, containerPropRow, defaultNodeHeight, elementFrame, groupNodes, moveEdge,
-  newId, nextChoices, nodeTextSizes, outline, placeInContainer, propsError, releaseFromContainer, removeElements, setEnd, setStart, stackGap,
+  addEdge, childOffsets, containerHeader, containerPadding, containerPropRow, defaultNodeHeight, elementFrame, groupNodes,
+  newId, nodeTextSizes, outline, placeInContainer, propsError, releaseFromContainer, removeElements, setEnd, setStart, stackGap,
 } from "../shared/board-graph.js";
 
 const png = { mimeType: "image/png", name: "p.png", dataURL: "data:image/png;base64,iVBORw0KGgo=" };
@@ -27,88 +27,11 @@ function apply(input, helper, ...args) {
   return output;
 }
 
-const targets = (choices) => choices.map(({ label, target, edgeId }) => [label, target, edgeId]);
 
 test("newId returns distinct ids that the v2 id pattern accepts", () => {
   const [a, b] = [newId(), newId()];
   assert.notEqual(a, b);
   validateBoardV2(board({ nodes: [node(a), node(b)] }));
-});
-
-test("nextChoices lists the node's own edges in edge order, with label fallbacks", () => {
-  const graph = board({
-    nodes: [node("a"), node("b"), node("c", { title: "" }), node("d")],
-    edges: [edge("ac", "a", "c"), edge("ba", "b", "a", { title: "돌아가기" }), edge("ab", "a", "b", { title: "간다" }), edge("ad", "a", "d")],
-  });
-  assert.deepEqual(targets(nextChoices(graph, "a")), [["다음", "c", "ac"], ["간다", "b", "ab"], ["D", "d", "ad"]]);
-  assert.deepEqual(nextChoices(graph, "c"), []);
-  assert.deepEqual(nextChoices(graph, "missing"), []);
-});
-
-test("nextChoices ignores undirected edges, which are relations rather than choices", () => {
-  const graph = board({ nodes: [node("a"), node("b")], edges: [edge("ab", "a", "b", { directed: false, title: "복선" })] });
-  assert.deepEqual(nextChoices(graph, "a"), []);
-  assert.deepEqual(nextChoices(graph, "b"), []);
-});
-
-test("nextChoices enters a container at its first node", () => {
-  const graph = board({
-    nodes: [node("a"), node("b"), node("c")],
-    containers: [container("act", ["b", "c"])],
-    edges: [edge("in", "a", "act")],
-  });
-  assert.deepEqual(targets(nextChoices(graph, "a")), [["B", "b", "in"]]);
-});
-
-test("nextChoices steps through a container, then leaves by the container's edges", () => {
-  const graph = board({
-    nodes: [node("b"), node("c"), node("x"), node("y")],
-    containers: [container("act", ["b", "c"])],
-    edges: [edge("cx", "c", "x", { title: "직접" }), edge("out", "act", "y"), edge("bx", "b", "x")],
-  });
-  assert.deepEqual(nextChoices(graph, "b"), [
-    { label: "X", target: "x", edgeId: "bx" },
-    { label: "다음", target: "c" },
-  ]);
-  assert.deepEqual(targets(nextChoices(graph, "c")), [["직접", "x", "cx"], ["Y", "y", "out"]]);
-});
-
-test("nextChoices passes through a chain of empty containers", () => {
-  const graph = board({
-    nodes: [node("a"), node("b"), node("c")],
-    containers: [container("e1", []), container("e2", [])],
-    edges: [edge("toE1", "a", "e1", { title: "건너뛰기" }), edge("e1e2", "e1", "e2"), edge("e2b", "e2", "b"), edge("e2c", "e2", "c")],
-  });
-  assert.deepEqual(targets(nextChoices(graph, "a")), [["건너뛰기", "b", "toE1"], ["건너뛰기", "c", "toE1"]]);
-});
-
-test("nextChoices terminates on two empty containers that point at each other", () => {
-  const graph = board({
-    nodes: [node("a"), node("b")],
-    containers: [container("e1", []), container("e2", [])],
-    edges: [edge("toE1", "a", "e1"), edge("e1e2", "e1", "e2"), edge("e2e1", "e2", "e1"), edge("e2b", "e2", "b")],
-  });
-  assert.deepEqual(targets(nextChoices(graph, "a")), [["B", "b", "toE1"]]);
-  const loop = { ...graph, edges: graph.edges.filter((item) => item.id !== "e2b") };
-  assert.deepEqual(nextChoices(loop, "a"), []);
-});
-
-test("nextChoices returns to a non-empty container through an empty one", () => {
-  const graph = board({
-    nodes: [node("a"), node("b")],
-    containers: [container("act", ["a", "b"]), container("e", [])],
-    edges: [edge("toE", "act", "e"), edge("back", "e", "act")],
-  });
-  assert.deepEqual(targets(nextChoices(graph, "b")), [["A", "a", "toE"]]);
-});
-
-test("nextChoices does not walk back along the edge it arrived by into an empty container", () => {
-  const graph = board({
-    nodes: [node("a"), node("b")],
-    containers: [container("e", [])],
-    edges: [edge("ae", "a", "e"), edge("ea", "e", "a"), edge("eb", "e", "b")],
-  });
-  assert.deepEqual(targets(nextChoices(graph, "a")), [["A", "a", "ae"], ["B", "b", "ae"]]);
 });
 
 const shape = (units) => units.map((unit) => unit.children ? [unit.id, unit.children] : unit.id);
@@ -285,15 +208,6 @@ test("addEdge adds an edge with defaults and refuses self, missing and duplicate
   assert.equal(addEdge(input, { from: "a", to: "b" }), input);
   assert.equal(addEdge(input, { id: "ab", from: "b", to: "a" }), input);
   assert.equal(apply(input, addEdge, { from: "b", to: "a" }).edges.length, 6);
-});
-
-test("moveEdge swaps with the nearest edge from the same node", () => {
-  const input = sample();
-  assert.deepEqual(apply(input, moveEdge, "abox", -1).edges.map((item) => item.id), ["abox", "bc", "ab", "boxd", "note"]);
-  assert.deepEqual(apply(input, moveEdge, "ab", 1).edges.map((item) => item.id), ["abox", "bc", "ab", "boxd", "note"]);
-  assert.deepEqual(apply(input, moveEdge, "ab", -1).edges.map((item) => item.id), ["ab", "bc", "abox", "boxd", "note"]);
-  assert.deepEqual(apply(input, moveEdge, "boxd", 1).edges.map((item) => item.id), ["ab", "bc", "abox", "boxd", "note"]);
-  assert.deepEqual(nextChoices(moveEdge(input, "abox", -1), "a").map((choice) => choice.edgeId), ["abox", "ab"]);
 });
 
 test("propsError reports empty and duplicate keys in Korean", () => {

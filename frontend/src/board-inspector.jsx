@@ -1,9 +1,7 @@
 import React, { useEffect, useId, useState } from "react";
-import { nextChoices, nodeTextSizes, propsError, textLimits } from "../../shared/board-graph.js";
+import { nodeTextSizes, propsError, textLimits } from "../../shared/board-graph.js";
 import { defaultLinkColor } from "./board-model.js";
-import { imageSrc } from "./image-files.js";
 import { colorsFor } from "./palette.js";
-import { MarkdownText } from "./markdown.jsx";
 import { t } from "./i18n.js";
 
 function colorValue(value, fallback) {
@@ -192,7 +190,7 @@ function usedTypes(elements) {
 
 // The settings of one selected node, container or connection.
 // `images` (nodes only) carries the final's thumbnail, the candidate summary and the curation dialog's opener.
-export function BoardInspector({ id, kind, board, update, setStart, setEnd, moveEdge, remove, colorMode, images }) {
+export function BoardInspector({ id, kind, board, update, setStart, setEnd, remove, colorMode, images }) {
   const colors = colorsFor(colorMode);
   const set = (patch) => update(id, patch);
   const look = board.layout[id] ?? {};
@@ -241,7 +239,7 @@ export function BoardInspector({ id, kind, board, update, setStart, setEnd, move
       <>
         <Section title={t("내용")}>
           <TypeField value={container.type} used={usedTypes(board.containers)} onChange={(type) => set({ type })} />
-          <p className="inspector-note">{t("노드 {count}개를 순서대로 담고 있습니다.", { count: container.nodes.length })}</p>
+          <p className="inspector-note">{t("노드 {count}개를 담고 있습니다.", { count: container.nodes.length })}</p>
         </Section>
         <Section title={t("속성")}><PropsEditor props={container.props} onChange={(props) => set({ props })} /></Section>
         <details className="inspector-details">
@@ -254,14 +252,11 @@ export function BoardInspector({ id, kind, board, update, setStart, setEnd, move
     );
   } else if (kind === "edge") {
     const edge = board.edges.find((item) => item.id === id);
-    const siblings = board.edges.filter((other) => other.from === edge.from);
-    const order = siblings.indexOf(edge);
     label = t("연결 삭제");
     body = (
       <>
         <Endpoints board={board} from={edge.from} to={edge.to} />
         <Section title={t("내용")}>
-          <p className="inspector-note">{t("제목은 재생할 때 선택지 문구로 쓰입니다.")}</p>
           <TypeField value={edge.type} used={usedTypes(board.edges)} onChange={(type) => set({ type })} />
           <label className="board-check">
             <input type="checkbox" checked={edge.directed !== false}
@@ -270,13 +265,6 @@ export function BoardInspector({ id, kind, board, update, setStart, setEnd, move
           </label>
         </Section>
         <Section title={t("속성")}><PropsEditor props={edge.props} onChange={(props) => set({ props })} /></Section>
-        <Section title={t("재생 순서")}>
-          <div className="edge-order" role="group" aria-label={t("재생 순서")}>
-            <span>{siblings.length > 1 ? t("{number} / {total}번째 선택지", { number: order + 1, total: siblings.length }) : t("하나뿐인 선택지")}</span>
-            <button type="button" className="quiet" disabled={order === 0} onClick={() => moveEdge(id, -1)}>{t("위로")}</button>
-            <button type="button" className="quiet" disabled={order === siblings.length - 1} onClick={() => moveEdge(id, 1)}>{t("아래로")}</button>
-          </div>
-        </Section>
         <details className="inspector-details">
           <summary>{t("모양")}</summary>
           <ColorField label={t("선 색상")} value={look.color} fallback={defaultLinkColor(colorMode)} onChange={(color) => set({ color })} />
@@ -289,48 +277,6 @@ export function BoardInspector({ id, kind, board, update, setStart, setEnd, move
     <div className="board-inspector">
       {body}
       <button type="button" className="quiet inspector-remove" onClick={remove}>{label}</button>
-    </div>
-  );
-}
-
-export function StoryPreview({ board, projectPath, nodeId, history, choose, previous, restart, close }) {
-  const node = board.nodes.find((item) => item.id === nodeId);
-  const image = node ? imageSrc(board, projectPath, node.image) : null;
-  const choices = node ? nextChoices(board, node.id) : [];
-  const end = node && board.ends.includes(node.id);
-
-  return (
-    <div className="board-preview" role="dialog" aria-modal="true" aria-label={t("이야기 미리보기")}>
-      <div className="board-preview-sheet">
-        <div className="board-preview-actions">
-          <button type="button" className="quiet" onClick={close}>{t("닫기")}</button>
-        </div>
-        {node ? (
-          <>
-            <div className="board-preview-head">
-              <h2>{node.title || t("제목 없는 노드")}</h2>
-              {end && <span className="scene-chip chip-end">{t("끝")}</span>}
-            </div>
-            {image && <img src={image} alt={node.title || t("노드 이미지")} />}
-            <div className="markdown">
-              <MarkdownText>{node.body}</MarkdownText>
-            </div>
-            {choices.length ? (
-              <div className="board-choice-list">
-                {choices.map(({ label, target, edgeId }, index) => (
-                  <button type="button" key={`${edgeId ?? "next"}-${target}-${index}`} onClick={() => choose(target)}>
-                    {label}
-                  </button>
-                ))}
-              </div>
-            ) : <p>{t("이야기 끝")}</p>}
-          </>
-        ) : <p>{t("시작할 노드가 없습니다.")}</p>}
-        <div className="board-preview-actions">
-          <button type="button" className="quiet" disabled={!history?.length} onClick={previous}>{t("이전 노드")}</button>
-          <button type="button" className="quiet" onClick={restart}>{t("처음부터")}</button>
-        </div>
-      </div>
     </div>
   );
 }

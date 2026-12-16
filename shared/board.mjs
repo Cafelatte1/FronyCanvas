@@ -105,7 +105,7 @@ export function validateBoard(board) {
 
 // Legacy decorations (v1 text, shapes and images) become plain nodes at the same place and width, at the
 // default node height so a short caption's text shows, and annotation links between them undirected edges,
-// so playback choices stay as they were; pen strokes have no node form and are dropped. Ids are kept, so a
+// relations rather than steps of the story; pen strokes have no node form and are dropped. Ids are kept, so a
 // stored board converts the same way on every read.
 function decorationsAsNodes(board) {
   const nodes = [...board.nodes];

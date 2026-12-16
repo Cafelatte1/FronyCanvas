@@ -6,7 +6,7 @@ export const exampleProject = {
   version: 1,
   project: {
     name: "예시 프로젝트",
-    description: "# 예시 프로젝트\n\n노드를 컨테이너에 묶고 연결해 재생해 보세요.",
+    description: "# 예시 프로젝트\n\n노드를 컨테이너에 묶고 연결해 이야기를 짜 보세요.",
   },
   canvases: [{
     name: "이야기 흐름",
@@ -53,7 +53,7 @@ export const exampleProjectEnglish = {
   version: 1,
   project: {
     name: "Example project",
-    description: "# Example project\n\nGroup nodes into containers, connect them and play the story.",
+    description: "# Example project\n\nGroup nodes into containers and connect them to plan the story.",
   },
   canvases: [{
     name: "Story flow",

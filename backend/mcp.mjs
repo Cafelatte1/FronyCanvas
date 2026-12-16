@@ -25,7 +25,7 @@ import { lockedElements } from "./element-locks.mjs";
 import { errorFields, log, newLogId, shortRevision, withLogContext } from "./log.mjs";
 
 export const instructions = "FronyCanvas is the owner's story-planning canvas: projects hold canvases of nodes " +
-  "(title, Markdown body, image), containers that order nodes, and edges between them, each with a type and " +
+  "(title, Markdown body, image), containers that group nodes, and edges between them, each with a type and " +
   "key-value properties. Ids come from list_projects and read_canvas, never from the person. Every edit carries " +
   "the revision you read and is refused only if someone changed the same thing since. Call help first.";
 
@@ -234,7 +234,7 @@ const changesSchema = object({
   release_nodes: list(elementRef("Node"), "6. Take nodes out of their container."),
   add_edges: list(object({
     ref, from: elementRef("Node or container"), to: elementRef("Node or container"), title, type: typeArg, props,
-    directed: { type: "boolean", description: "true (default): a story choice followed in playback. false: a relation only." },
+    directed: { type: "boolean", description: "true (default): the story leads from one element to the other. false: a relation only." },
   }, ["from", "to"]), "7. New edges."),
   update_edges: list(object({ id: elementRef("Edge"), title, type: typeArg, props, directed: { type: "boolean" } }, ["id"]), "8. Changed fields of edges."),
   remove: list(elementRef("Node, container or edge"), "9. Elements to delete; a node's or container's edges go with it."),
@@ -250,7 +250,7 @@ FronyCanvas is the owner's story-planning canvas. Everything belongs to one pers
 - **Projects** hold a Markdown description and **canvases**.
 - A canvas holds **nodes** (a title, a Markdown body, an optional image), **containers** (a frame around nodes placed freely inside it; a node sits in at most one) and **edges** between nodes or containers.
 - Nodes, containers and edges each have an optional free-form \`type\` (장면, 인물, 복선, ...) and \`props\`, a list of \`{ key, value }\`.
-- A canvas has a \`start\` node and \`ends\` nodes. Playback follows **directed** edges and container order; an undirected edge (\`directed: false\`) is a relation, not a choice.
+- A canvas has a \`start\` node and \`ends\` nodes. A **directed** edge leads the story from one element to the next; an undirected edge (\`directed: false\`) is a relation, such as a friendship or a foreshadowing.
 - Nodes and containers have a place and size on the canvas (see **Layout**); styling such as colours exists only in the app. An open tab reloads by itself after your edit.
 
 ## Tools
@@ -268,7 +268,7 @@ FronyCanvas is the owner's story-planning canvas. Everything belongs to one pers
 \`read_canvas\` and \`find_text\` return a \`revision\`; \`edit_canvas\` and \`set_final_image\` need it. The owner may be editing the same canvas in the browser meanwhile, or another AI through these tools, so a write applies to the canvas as it is now, not as you read it:
 - It goes ahead when nothing it changes was changed since your revision. The answer's \`changed_since_read\` (\`[{ id, parts }]\`) then lists what did change since, which you have not seen.
 - It is refused with \`edit_conflict\` and \`conflicts: [{ id, parts }]\` only when someone changed the same part of the same element since. Read those elements again (\`read_canvas\` with \`bodies: [ids]\`, or \`find_text\`) and redo the change on what they hold now. An element removed since is the part \`exists\`.
-- Parts are an element's own fields (\`title\`, \`body\`, \`type\`, \`props\`, \`image\`, an edge's \`from\`, \`to\`, \`directed\`), \`geometry\` (x, y, width, height), \`style\`, \`nodes\` (a container's nodes and their order), \`container\` (which container holds a node), \`exists\`, \`start\` and \`end\`.
+- Parts are an element's own fields (\`title\`, \`body\`, \`type\`, \`props\`, \`image\`, an edge's \`from\`, \`to\`, \`directed\`), \`geometry\` (x, y, width, height), \`style\`, \`nodes\` (which nodes a container holds), \`container\` (which container holds a node), \`exists\`, \`start\` and \`end\`.
 - A body changed through \`edits\` never conflicts on \`body\`: each \`old_text\` is looked up in the body as it is now.
 - A revision read over an hour ago, or before the server restarted, can no longer be compared: \`stale_revision\`, so read again.
 - An element the owner is editing in the app right now (a card or a panel field in use) is locked: reads mark it \`locked_by: "owner"\`, and a write that would change it, remove it or move it is refused with \`node_locked\`, \`locked: [{ id, locked_by, retry_after }]\` and \`retry_after\` in seconds. Nothing of that call is saved: call again after that time with the same revision, or leave the element out. Adding new elements beside it, and edges to it, goes ahead.

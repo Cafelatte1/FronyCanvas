@@ -144,7 +144,7 @@ test("a tab mid-edit takes in another tab's save, and only the same field change
   expect(await getTitles(base + "/canvases/" + copy.id)).toEqual(["second again", "first tab"]);
 });
 
-test("onboarding, branching preview, whole-project recovery and trash", async ({ page }, info) => {
+test("onboarding, whole-project recovery and trash", async ({ page }, info) => {
   page.on("dialog", dialog => dialog.accept());
   await page.goto("/");
   await button(page, "예시 프로젝트 만들기").click();
@@ -161,12 +161,8 @@ test("onboarding, branching preview, whole-project recovery and trash", async ({
   await firstScene.dblclick();
   await expect(firstScene.getByRole("textbox", { name: "노드 제목" })).toHaveValue("낯선 편지");
   await page.keyboard.press("Escape");
-  await tool(page, "스토리 재생").click();
-  const preview = page.getByRole("dialog", { name: "이야기 미리보기" });
-  await expect(preview.getByRole("heading", { name: "낯선 편지" })).toBeVisible();
-  await button(preview, "열어 본다").click();
-  await expect(preview.getByRole("heading", { name: "편지를 읽는다" })).toBeVisible();
-  await button(preview, "닫기").click();
+  // Story playback is gone (FCV-052).
+  await expect(tool(page, "스토리 재생")).toHaveCount(0);
 
   await button(page, "이야기 흐름 메뉴").click();
   await page.getByRole("menuitem", { name: "휴지통으로 이동" }).click();
@@ -764,14 +760,12 @@ test("connection settings persist and control choice order on a narrow screen", 
   await expect(settings.locator(".selection-kind")).toHaveText("연결");
   await expect(settings.getByLabel("연결 경로")).toContainText("낯선 편지");
   await expect(settings.getByLabel("연결 경로")).toContainText("일상 엔딩");
-  await expect(settings.getByText("재생할 때 선택지 문구")).toBeVisible();
-  for (const removed of ["연결선 이름", "조건·전환 메모", "선택지 순서"]) await expect(settings.getByLabel(removed)).toHaveCount(0);
+  for (const removed of ["연결선 이름", "조건·전환 메모", "선택지 순서", "재생 순서"]) await expect(settings.getByLabel(removed)).toHaveCount(0);
   await settings.getByLabel("제목", { exact: true }).fill("지금은 읽지 않는다");
   await settings.getByLabel("유형").fill("선택");
   await button(settings, "속성 추가").click();
   await settings.getByLabel("키").fill("메모");
   await settings.getByLabel("값").fill("편지를 읽지 않은 상태");
-  await button(settings.getByRole("group", { name: "재생 순서" }), "위로").click();
   await settings.getByText("모양", { exact: true }).click();
   await settings.getByLabel("선 색상").fill("#217055");
   await expect(page.locator('.react-flow__edge[aria-label="지금은 읽지 않는다"] .react-flow__edge-path'))
@@ -780,18 +774,11 @@ test("connection settings persist and control choice order on a narrow screen", 
   await expect.poll(async () => {
     const board = await (await request.get(path + "/canvases/" + canvas.id)).json();
     const edge = board.edges.find(({ id }) => id === "leave-choice");
-    return { ...edge, color: board.layout[edge.id]?.color, order: board.edges.filter(({ from }) => from === "opening").indexOf(edge) };
+    return { ...edge, color: board.layout[edge.id]?.color };
   }).toMatchObject({
-    title: "지금은 읽지 않는다", type: "선택", props: [{ key: "메모", value: "편지를 읽지 않은 상태" }], order: 0, color: "#217055",
+    title: "지금은 읽지 않는다", type: "선택", props: [{ key: "메모", value: "편지를 읽지 않은 상태" }], color: "#217055",
   });
   await savedPill(page);
-
-  await open(page, project.name, canvas.name);
-  await tool(page, "스토리 재생").click();
-  const preview = page.getByRole("dialog", { name: "이야기 미리보기" });
-  const choices = preview.locator(".board-choice-list").getByRole("button");
-  await expect(choices).toHaveText(["지금은 읽지 않는다", "열어 본다"]);
-  await expect(preview.getByText("편지를 읽지 않은 상태")).toHaveCount(0);
 });
 
 test("node cards come from the canvas menu, the empty-canvas button and image drops", async ({ page, request }, info) => {
@@ -1021,8 +1008,7 @@ for (const theme of ["light", "dark"]) {
         "start chip": text(`${card} .scene-chip`),
         "end chip": text('[data-item-id="end"] .scene-chip'),
         "header canvas name": text(".crumbs h2"),
-        "header button": text(".board-toolbar .board-tool:not(.board-primary):not(:disabled)"),
-        "primary button": text(".board-toolbar .board-primary"),
+        "header button": text(".board-toolbar .board-tool:not(:disabled)"),
         "sidebar text": text(".canvas-list .nav-item:not([aria-current])"),
         "sidebar heading": text(".side-label"),
         "selected canvas pill": text('.canvas-list .nav-item[aria-current="page"]'),
@@ -1541,44 +1527,16 @@ test("props, type, and end node are edited in the inspector and shown on the car
   await expect(card.locator(".scene-chip")).toHaveText("끝");
   await expect(card.locator(".type-chip")).toHaveText("엔딩 장면");
   await expect(card.locator(".prop-row")).toHaveText(["날씨:눈보라", "장소:설산"]);
-  await tool(page, "스토리 재생").click();
-  const preview = page.getByRole("dialog", { name: "이야기 미리보기" });
-  await button(preview, "간다").click();
-  await expect(preview.getByRole("heading", { name: "도착" })).toBeVisible();
-  await expect(preview.locator(".scene-chip")).toHaveText("끝");
-  await expect(preview.getByText("이야기 끝")).toBeVisible();
 });
 
-test("playback walks into a container, through its order and out by its own choices", async ({ page, request }, info) => {
+test("a directed connection shows an arrow and a relation none", async ({ page, request }, info) => {
   const project = await (await request.post("/api/projects/import", {
-    data: { ...exampleProject, project: { ...exampleProject.project, name: "재생 검증 " + info.project.name } },
+    data: { ...exampleProject, project: { ...exampleProject.project, name: "화살표 검증 " + info.project.name } },
   })).json();
   await open(page, project.name, project.canvases[0].name);
   const arrow = (label) => page.locator(`.react-flow__edge[aria-label="${label}"] .react-flow__edge-path`);
   await expect(arrow("열어 본다")).toHaveAttribute("marker-end", /url/);
   await expect(arrow("연결")).not.toHaveAttribute("marker-end", /./);
-
-  await tool(page, "스토리 재생").click();
-  const preview = page.getByRole("dialog", { name: "이야기 미리보기" });
-  const heading = (name) => expect(preview.getByRole("heading", { name })).toBeVisible();
-  const choices = preview.locator(".board-choice-list").getByRole("button");
-  await heading("낯선 편지");
-  await button(preview, "열어 본다").click();
-  await heading("편지를 읽는다");
-  await expect(choices).toHaveText(["다음"]);
-  await button(preview, "다음").click();
-  await heading("지도를 펼친다");
-  await expect(choices).toHaveText(["다음"]);
-  await button(preview, "다음").click();
-  await heading("길을 고른다");
-  await expect(choices).toHaveText(["산으로 떠난다", "집에 남는다"]);
-  await button(preview, "산으로 떠난다").click();
-  await heading("산장 엔딩");
-  await expect(preview.locator(".scene-chip")).toHaveText("끝");
-  await button(preview, "이전 노드").click();
-  await heading("길을 고른다");
-  await button(preview, "처음부터").click();
-  await heading("낯선 편지");
 });
 
 test("image candidates: add, pick with P, refine, choose a final with F, and it all persists", async ({ page, request }, info) => {
@@ -2347,7 +2305,6 @@ test.describe("interface language", () => {
 
     await button(page, name).click();
     await button(page.getByRole("navigation", { name: "Canvases" }), "Board").click();
-    await expect(tool(page, "Play story")).toBeVisible();
     await expect(tool(page, "Export")).toBeVisible();
     await expect(page.locator('[data-item-id="a"] .scene-title')).toHaveText("Untitled node");
     await expect(page.getByRole("heading", { name: "Flow", exact: true })).toBeVisible();
