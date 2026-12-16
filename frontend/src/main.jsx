@@ -679,7 +679,9 @@ function App() {
                     <div className={`canvas-list-row${active?.id === canvas.id ? " is-current" : ""}`} key={canvas.id}>
                       <button className="nav-item" title={t("{name} · 두 번 클릭해 이름 바꾸기", { name: canvas.name })}
                         aria-current={active?.id === canvas.id ? "page" : undefined}
-                        onClick={() => openCanvas(canvas)} disabled={busy}
+                        // Not disabled while busy, so the second click of a double-click on another row still lands;
+                        // run() ignores a click while something else runs.
+                        onClick={() => openCanvas(canvas)} aria-disabled={busy || undefined}
                         onDoubleClick={() => setCanvasRename({ id: canvas.id, value: canvas.name })}>{canvas.name}</button>
                       <button type="button" className="quiet more-button" disabled={busy} aria-label={t("{name} 메뉴", { name: canvas.name })}
                         aria-haspopup="menu" aria-expanded={menu?.key === canvas.id}

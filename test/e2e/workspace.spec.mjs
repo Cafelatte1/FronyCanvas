@@ -1472,6 +1472,11 @@ test("a height an AI asked to fit is measured by the open tab and saved, pushing
   // The tab takes the measured board in, so its own next save carries it and nothing conflicts.
   await expect(page.locator('[data-item-id="a"]')).toHaveCSS("height", `${stored.layout.a.height}px`);
   await expect(page.getByText("저장 충돌")).toHaveCount(0);
+  // Measured with the card's own fonts: 높이 맞춤 pressed now finds the same height.
+  await page.locator('[data-item-id="a"]').click();
+  await button(page.locator('[data-item-id="a"]'), "높이 맞춤").click();
+  await savedPill(page);
+  expect((await board.stored()).layout.a.height).toBe(stored.layout.a.height);
 });
 
 test("the open tab reports the canvas area it shows, and again after a wheel pan (FCV-060)", async ({ page, request }, info) => {
@@ -1791,6 +1796,19 @@ test("a canvas is added with ＋ and Enter, renamed and trashed from its ⋯ men
   await page.keyboard.press("Enter");
   await expect(page.locator(".crumbs h2")).toHaveText("셋째 장");
   await expect.poll(async () => (await stored()).canvases.map((canvas) => canvas.name)).toEqual(["셋째 장"]);
+  // A row that is not open renames on a double-click too, and opens.
+  await button(sidebar, "캔버스 추가").click();
+  await page.getByLabel("새 캔버스 이름").fill("넷째 장");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".crumbs h2")).toHaveText("넷째 장");
+  await canvasButton(page, "셋째 장").dblclick();
+  await expect(page.getByLabel("캔버스 이름 변경")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await canvasButton(page, "넷째 장").click();
+  await expect(page.locator(".crumbs h2")).toHaveText("넷째 장");
+  await button(sidebar, "넷째 장 메뉴").click();
+  await page.getByRole("menuitem", { name: "휴지통으로 이동" }).click();
+  await expect(canvasButton(page, "넷째 장")).toHaveCount(0);
 
   await button(sidebar, "셋째 장 메뉴").click();
   await page.getByRole("menuitem", { name: "휴지통으로 이동" }).click();
