@@ -1,4 +1,5 @@
 import { boardType } from "../../shared/board.mjs";
+import { edgeRoutes } from "../../shared/edge-route.js";
 import { containerHeader, containerPadding, containerPropRow, nodeTextSizes } from "../../shared/board-graph.js";
 import { defaultLinkColor, elementFrame, kindChips, nodeKind, plainMarkdown, safeColor } from "./board-model.js";
 import { bodyFontFamily, embeddedCardFontCss } from "./card-fonts.js";
@@ -164,22 +165,6 @@ function drawables(board) {
   return { nodes, containers };
 }
 
-function endpoint(item, other) {
-  const x = Number(item.x) + Number(item.width) / 2;
-  const y = Number(item.y) + Number(item.height) / 2;
-  const targetX = Number(other.x) + Number(other.width) / 2;
-  const targetY = Number(other.y) + Number(other.height) / 2;
-  const dx = targetX - x;
-  const dy = targetY - y;
-  if (!dx && !dy) return { x, y };
-  // Rectangular bounding-box intersections keep the connection outside most shapes.
-  const scale = Math.min(
-    dx ? Math.abs((Number(item.width) / 2) / dx) : Infinity,
-    dy ? Math.abs((Number(item.height) / 2) / dy) : Infinity,
-  );
-  return { x: x + dx * scale, y: y + dy * scale };
-}
-
 function propLine({ key, value }) {
   return `${key}: ${value}`;
 }
@@ -201,18 +186,14 @@ function propRows(props, x, y, width, rowHeight, color = colors.muted) {
   }).join("");
 }
 
-// A dashed edge; `directed` draws an arrowhead.
-function renderLink({ from, to, label, color, directed }, frames) {
-  const source = frames.get(from);
-  const target = frames.get(to);
-  if (!source || !target) return "";
-  const start = endpoint(source, target);
-  const end = endpoint(target, source);
+// A dashed edge along the route the canvas draws it by (FCV-064); `directed` draws an arrowhead.
+function renderLink({ label, color, directed }, route) {
+  if (!route) return "";
+  const { end } = route;
   const stroke = safeColor(color, defaultLinkColor("light"));
   const text = String(label ?? "");
-  const labelX = (start.x + end.x) / 2;
-  const labelY = (start.y + end.y) / 2;
-  const angle = Math.atan2(end.y - start.y, end.x - start.x);
+  const { x: labelX, y: labelY } = route.label;
+  const angle = route.endAngle;
   const arrowSize = 9;
   const arrowLeftX = end.x - arrowSize * Math.cos(angle - Math.PI / 6);
   const arrowLeftY = end.y - arrowSize * Math.sin(angle - Math.PI / 6);
@@ -223,7 +204,7 @@ function renderLink({ from, to, label, color, directed }, frames) {
     ? `<rect x="${labelX - tagWidth / 2}" y="${labelY - 11}" width="${tagWidth}" height="22" rx="6" fill="${colors.card}" stroke="${colors.ink}" stroke-width="1.5"/><text x="${labelX}" y="${labelY + 4}" text-anchor="middle" fill="${colors.ink}" font-family="${escapeXml(bodyFont)}" font-size="12">${escapeXml(text)}</text>`
     : "";
   const arrow = directed ? `<path d="M ${arrowLeftX} ${arrowLeftY} L ${end.x} ${end.y} L ${arrowRightX} ${arrowRightY}"/>` : "";
-  return `<g fill="none" stroke="${escapeXml(stroke)}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M ${start.x} ${start.y} L ${end.x} ${end.y}" stroke-dasharray="6 5"/>${arrow}</g>${tag}`;
+  return `<g fill="none" stroke="${escapeXml(stroke)}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${route.path}" stroke-dasharray="6 5"/>${arrow}</g>${tag}`;
 }
 
 // A container folder: frame, handwritten title, type chip and prop rows; its nodes draw on top.
@@ -323,10 +304,11 @@ export function boardToSvg(board, fontCss = "") {
   const bounds = canvasBounds(boardFrames(board));
   const frames = new Map([...nodes, ...containers.map(({ container, frame }) => ({ ...frame, id: container.id }))]
     .map((frame) => [frame.id, frame]));
-  const links = board.edges.map((edge) => ({
-    from: edge.from, to: edge.to, label: edge.title, color: board.layout[edge.id]?.color, directed: edge.directed !== false,
-  }));
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${bounds.width}" height="${bounds.height}" viewBox="${bounds.x} ${bounds.y} ${bounds.width} ${bounds.height}">${fontCss ? `<defs><style>${escapeXml(fontCss)}</style></defs>` : ""}<rect x="${bounds.x}" y="${bounds.y}" width="${bounds.width}" height="${bounds.height}" fill="${colors.desk}"/>${links.map((link) => renderLink(link, frames)).join("")}${containers.map(({ container, frame }) => renderContainer(container, board, frame)).join("")}${nodes.map((node, index) => renderNode(node, board, `n${index}`)).join("")}</svg>`;
+  const routes = edgeRoutes(board, (id) => frames.get(id) ?? null);
+  const links = board.edges.map((edge) => renderLink({
+    label: edge.title, color: board.layout[edge.id]?.color, directed: edge.directed !== false,
+  }, routes.get(edge.id))).join("");
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${bounds.width}" height="${bounds.height}" viewBox="${bounds.x} ${bounds.y} ${bounds.width} ${bounds.height}">${fontCss ? `<defs><style>${escapeXml(fontCss)}</style></defs>` : ""}<rect x="${bounds.x}" y="${bounds.y}" width="${bounds.width}" height="${bounds.height}" fill="${colors.desk}"/>${containers.map(({ container, frame }) => renderContainer(container, board, frame)).join("")}${links}${nodes.map((node, index) => renderNode(node, board, `n${index}`)).join("")}</svg>`;
 }
 
 function saveBlob(blob, filename) {

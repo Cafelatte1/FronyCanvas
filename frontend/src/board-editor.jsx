@@ -26,6 +26,8 @@ import { sourceOffsetAt, textAt } from "./markdown.jsx";
 import { isIdleFor, useEditLocks, useOwnerView } from "./live-board.js";
 import { ImageCuration, imageStatus } from "./image-curation.jsx";
 import { ContainerCard, NodeCard } from "./board-item.jsx";
+import { StoryEdge } from "./board-edge.jsx";
+import { edgeRoutes } from "../../shared/edge-route.js";
 import { k, t } from "./i18n.js";
 import "./board.css";
 
@@ -39,6 +41,10 @@ const zoomKeys = ["Meta", "Control"];
 const multiSelectKey = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "") ? "Meta" : "Control";
 const reloadedNotice = t("다른 곳에서 바뀐 내용을 불러왔어요");
 const nodeTypes = { node: NodeCard, container: ContainerCard };
+const edgeTypes = { story: StoryEdge };
+// Layers (FCV-064), set by hand: container frames under connections, connections under cards, a selected card
+// over the others, and the connections of what is selected over everything, so their whole path shows.
+const layer = { container: 0, edge: 1, card: 2, selectedCard: 3, relatedEdge: 4 };
 
 function editSelection(ids, changes) {
   const selected = new Set(ids);
@@ -462,7 +468,7 @@ function BoardWorkspace({
       const box = containerBox(board, container);
       const at = view(container.id, { x: (layout.x ?? 0) + box.x, y: (layout.y ?? 0) + box.y, width: box.width });
       return {
-        id: container.id, type: "container",
+        id: container.id, type: "container", zIndex: layer.container,
         position: { x: at.x, y: at.y }, width: at.width, height: box.height,
         selected: selection.items.includes(container.id),
         ariaLabel: container.title || t("컨테이너"),
@@ -484,6 +490,7 @@ function BoardWorkspace({
       const at = view(node.id, base);
       return {
         id: node.id, type: "node", ...(parent && { parentId: parent.id }),
+        zIndex: selection.items.includes(node.id) ? layer.selectedCard : layer.card,
         position: { x: at.x, y: at.y }, width: at.width, height: at.height,
         selected: selection.items.includes(node.id), draggable: !editing,
         ariaLabel: node.title || t("노드"),
@@ -507,21 +514,43 @@ function BoardWorkspace({
 
   const edges = useMemo(() => {
     const colors = colorsFor(colorMode);
+    // Every frame as drawn now, a drag in progress included: `live` holds a free element's canvas position and a
+    // contained node's place in its container's frame.
+    const frames = new Map();
+    const frameOf = (id) => {
+      if (frames.has(id)) return frames.get(id);
+      const stored = elementFrame(board, id);
+      let frame = null;
+      if (stored && stored.x !== null) {
+        const parent = containerOf(board, id);
+        const box = parent && elementFrame(board, parent.id);
+        const boxNow = parent && frameOf(parent.id);
+        const moved = live[id] ?? {};
+        frame = parent && box && boxNow
+          ? { ...stored, ...moved, x: boxNow.x + (moved.x ?? stored.x - box.x), y: boxNow.y + (moved.y ?? stored.y - box.y) }
+          : { ...stored, ...moved };
+      }
+      frames.set(id, frame);
+      return frame;
+    };
+    const routes = edgeRoutes(board, frameOf);
     return board.edges.map((edge) => {
       const selected = selection.links.includes(edge.id);
+      const related = selected || selection.items.includes(edge.from) || selection.items.includes(edge.to);
       // An edge's own colour wins; default-coloured edges turn accent while selected.
       const color = safeColor(board.layout[edge.id]?.color, selected ? colors.accent : defaultLinkColor(colorMode));
       const undirected = edge.directed === false;
       return {
         id: edge.id, source: edge.from, target: edge.to, sourceHandle: "out", targetHandle: "in",
+        type: "story", data: { route: routes.get(edge.id) }, zIndex: related ? layer.relatedEdge : layer.edge,
         ariaLabel: edge.title || t("연결"), interactionWidth: 22,
         ...(!undirected && { markerEnd: { type: MarkerType.Arrow, color, width: 16, height: 16, strokeWidth: 1.6 } }),
         label: edge.title, labelBgPadding: [8, 3], labelBgBorderRadius: 6,
         style: { stroke: color, strokeWidth: 2, strokeDasharray: "6 5" },
-        selected, className: `board-edge story${undirected ? " undirected" : ""}`,
+        selected, className: `board-edge story${undirected ? " undirected" : ""}${related ? " is-related" : ""}`,
       };
     });
-  }, [board.edges, board.layout, selection.links, colorMode]);
+  }, [board, live, selection.items, selection.links, colorMode]);
 
   function selectOne(id) {
     setSelection({ items: [id], links: [] });
@@ -914,7 +943,7 @@ function BoardWorkspace({
           void addImage(file, at, nodeAt(at));
         }}>
         <ReactFlow
-          nodes={nodes} edges={edges} nodeTypes={nodeTypes}
+          nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} zIndexMode="manual"
           onNodesChange={onNodesChange} onEdgesChange={onEdgesChange}
           onNodeDragStart={startDrag} onNodeDragStop={finishDrag}
           onConnect={connect} onConnectEnd={connectEnd} connectionRadius={40}

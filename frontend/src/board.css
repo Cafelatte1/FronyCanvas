@@ -355,3 +355,5 @@
   .board-status { left: 10px; bottom: 10px; }
   .board-zoom.react-flow__panel { margin: 0 10px 30px 0; }
 }
+/* The connections of what is selected are drawn over the cards (FCV-064), a little bolder so the path reads. */
+.board-edge.is-related .react-flow__edge-path { stroke-width: 2.6 !important; }
