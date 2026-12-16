@@ -1059,7 +1059,6 @@ function BoardWorkspace({
         const node = board.nodes.find((item) => item.id === curation);
         return (
           <ImageCuration path={path} projectPath={projectPath} node={node} refresh={curationRefresh}
-            finalSrc={imageSrc(board, projectPath, node.image)}
             choose={(id) => edit((document) => withUsedFiles(updateElement(document, node.id, { image: id })))}
             onSet={(set) => setImageSets((previous) => ({ ...previous, [node.id]: set }))}
             close={() => setCuration(null)} />

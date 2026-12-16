@@ -49,10 +49,9 @@ const errorTable = {
   snapshot_not_found: [false, "list_canvas_versions", "This canvas has no such version. Call list_canvas_versions for the version ids."],
   file_not_found: [false, "list_image_candidates", "This project has no such image file. Take file ids from list_image_candidates or read_canvas."],
   unknown_file: [false, "list_image_candidates", "That file is not one of this node's image candidates. Call list_image_candidates for the node's files."],
-  picks_full: [false, "pick_image_candidate", "Two candidates are already picked. Unpick one with pick_image_candidate (picked: false) first, then pick this one."],
-  has_refines: [false, "list_image_candidates", "This pick has Refine images, so it cannot be unpicked; Refine images are removed in the FronyCanvas app. Call list_image_candidates to see them."],
-  not_picked: [false, "list_image_candidates", "Only a picked Retrieval image can have Refine images."],
-  refine_full: [false, "list_image_candidates", "This pick already has the most Refine images it can hold."],
+  picks_full: [false, "pick_image_candidate", "Four candidates are already picked (focused). Unpick one with pick_image_candidate (picked: false) first, then pick this one."],
+  has_refines: [false, "list_image_candidates", "This Retrieval image has Refine images, so it cannot be removed until they are; images are removed in the FronyCanvas app. Call list_image_candidates to see them."],
+  refine_full: [false, "list_image_candidates", "This Retrieval image already has the most Refine images it can hold."],
   retrieval_full: [false, "list_image_candidates", "This node already has the most Retrieval candidates it can hold."],
   duplicate: [false, "list_image_candidates", "That image is already a candidate of this node."],
   invalid_set: [false, "list_image_candidates", "The node's stored candidate list is damaged and was not changed."],
@@ -329,9 +328,9 @@ A long canvas need not be read whole. \`find_text\` shows where a phrase appears
 
 ## Image candidates
 Outside image generators add candidates to a node through the app's REST API; they cannot be added here.
-- **Retrieval** candidates (the app calls this step 시안, Drafts) are coded R-01, R-02, ... up to 20. At most two are **picked** (찜).
-- Each pick may get up to four **Refine** images (the app's 다듬기), coded R1-1, R1-2 (first pick), R2-1 (second pick), ... Use the app's names when talking to the owner; the tools and fields keep retrieval and refine.
-- The **final** image is the node's \`image\`, chosen with \`set_final_image\` from the node's candidates.
+- **Retrieval** candidates (the app calls this step 시안, Drafts) are coded R-01, R-02, ... up to 20. Up to four are **picked**, which the app calls 포커스 (focus): the owner's shortlist to refine, shown first in the app's 다듬기 view.
+- Any Retrieval image may get up to four **Refine** images (the app's 다듬기), coded after it: R-04-1, R-04-2, ... Use the app's names when talking to the owner; the tools and fields keep retrieval, refine and picked.
+- The **final** image is the node's \`image\`, chosen with \`set_final_image\` from any of the node's candidates, Retrieval or Refine.
 - \`view_image\` shows a 480 px thumbnail.
 
 ## History
@@ -434,13 +433,13 @@ const tools = [
   },
   {
     name: "list_image_candidates",
-    description: "Use when the person asks about the pictures or image options for a scene: which candidates exist, which are picked, which is shown, or how one was generated. Needs project_id and canvas_id from list_projects and node_id from read_canvas. Returns the node's Retrieval candidates (R-01, R-02, ...) and Refine images (R1-1, ...), each with file, picked, addedAt, width, height, its generation details (model, prompt, seed, ...) and extra, plus the node's final image. To look at one, use view_image.",
+    description: "Use when the person asks about the pictures or image options for a scene: which candidates exist, which are focused (picked), which is shown, or how one was generated. Needs project_id and canvas_id from list_projects and node_id from read_canvas. Returns the node's Retrieval candidates (R-01, R-02, ...) and Refine images (R-01-1, ...), each with file, picked, addedAt, width, height, its generation details (model, prompt, seed, ...) and extra, plus the node's final image. To look at one, use view_image.",
     inputSchema: object({ project_id: projectId, canvas_id: canvasId, node_id: nodeId }, ["project_id", "canvas_id", "node_id"]),
     annotations: { readOnlyHint: true },
   },
   {
     name: "pick_image_candidate",
-    description: "Use when the person wants to pick (favourite, shortlist) or unpick an image candidate for a scene. Needs node_id from read_canvas and file from list_image_candidates. At most two Retrieval candidates are picked at once; on picks_full unpick one first. A pick with Refine images cannot be unpicked. Does not change which image the scene shows; use set_final_image for that.",
+    description: "Use when the person wants to focus (포커스, pick, shortlist) or unfocus a draft image for a scene, usually the ones to refine next. Needs node_id from read_canvas and file from list_image_candidates. At most four Retrieval candidates are picked at once; on picks_full unpick one first. Unpicking keeps its Refine images. Does not change which image the scene shows; use set_final_image for that.",
     inputSchema: object({
       project_id: projectId, canvas_id: canvasId, node_id: nodeId, file: fileArg,
       picked: { type: "boolean", description: "true to pick, false to unpick." },
@@ -449,7 +448,7 @@ const tools = [
   },
   {
     name: "set_final_image",
-    description: "Use when the person chooses which image a scene shows (\"use R1-2 for this scene\"). Needs node_id and revision from read_canvas and a file from list_image_candidates; the file must be one of that node's candidates. Saves it as the node's image in one canvas change and returns the new revision. On edit_conflict or stale_revision call read_canvas again.",
+    description: "Use when the person chooses which image a scene shows (\"use R-04-2 for this scene\"). Needs node_id and revision from read_canvas and a file from list_image_candidates; the file must be one of that node's candidates. Saves it as the node's image in one canvas change and returns the new revision. On edit_conflict or stale_revision call read_canvas again.",
     inputSchema: object({ project_id: projectId, canvas_id: canvasId, node_id: nodeId, file: fileArg, revision: revisionArg }, ["project_id", "canvas_id", "node_id", "file", "revision"]),
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
   },
@@ -836,7 +835,7 @@ function handlers(store) {
   };
 }
 
-// "Image 1a2b3c4d (480×320 thumbnail): R1-2 of node <id> in canvas "<name>"", the code taken from the
+// "Image 1a2b3c4d (480×320 thumbnail): R-04-2 of node <id> in canvas "<name>"", the code taken from the
 // first candidate list of the project that holds the file.
 async function captionOf(store, projectDir, file) {
   const info = await fileMeta(projectDir, file);

@@ -29,6 +29,9 @@
 .curation-step[aria-current=step] .curation-step-detail { color: inherit; }
 .curation-step-rule { width: 28px; border-top: 1.5px dashed var(--ink); }
 .curation .curation-close { background: var(--card); border-color: var(--ink); }
+/* 최종 is a mark any image can carry, not a step (FCV-070). */
+.curation-final-status { margin: 0; font-size: 14px; color: var(--muted); white-space: nowrap; }
+.curation-final-status.is-set strong { color: var(--start-ink); }
 
 .curation-main {
   flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 20px; padding: 16px 20px 14px;
@@ -85,13 +88,20 @@
   background: var(--panel); border: 1.5px solid var(--ink); border-radius: 14px;
 }
 .curation-grid, .curation-row { display: flex; flex-wrap: wrap; gap: 8px; }
-.curation-groups { display: flex; flex-wrap: wrap; gap: 12px 28px; }
+/* 다듬기: one row per focused image, the image on the left and what was refined from it on the right. */
+.curation-strip.is-rows { max-height: 55%; }
+.curation-groups { display: flex; flex-direction: column; gap: 12px; }
+.curation-row { flex-wrap: nowrap; align-items: center; }
+.curation-row-arrow { flex: none; padding: 0 4px; font-size: 18px; color: var(--muted); }
 .curation-group h4, .curation-strip-head { margin: 0 0 6px; font-size: 11px; font-weight: 400; letter-spacing: .12em; color: var(--muted); }
 .curation .curation-tile {
-  position: relative; width: 84px; padding: 0; overflow: hidden; flex: none;
+  position: relative; width: 96px; padding: 0; overflow: hidden; flex: none;
   border: 1.5px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink);
 }
-.curation-tile img { display: block; width: 100%; aspect-ratio: 3 / 2; object-fit: cover; background: var(--panel); }
+/* Tiles are 4:5 and show the whole image inside (FCV-070). */
+.curation-tile img { display: block; width: 100%; aspect-ratio: 4 / 5; object-fit: contain; background: var(--panel); }
+.curation .curation-tile.is-focused { border-color: var(--accent); }
+.curation-tile-links { color: var(--muted); }
 .curation-tile-code { display: block; padding: 1px 0 2px; font-size: 11px; text-align: center; color: var(--ink); }
 .curation .curation-tile.is-final { border-color: var(--start); box-shadow: 0 0 0 1.5px var(--start); }
 .curation .curation-tile.is-compared { border-style: dashed; border-color: var(--accent); }
@@ -103,16 +113,13 @@
 .curation-tag.tag-compare { background: var(--card); color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .curation-add-wrap { display: flex; align-items: center; gap: 8px; }
 .curation .curation-add {
-  width: 84px; height: 74px; display: grid; place-content: center; gap: 2px; flex: none;
+  width: 96px; height: 140px; display: grid; place-content: center; gap: 2px; flex: none;
   border: 1.5px dashed var(--accent); border-radius: 8px; background: var(--card); color: var(--accent); font-size: 12px;
 }
 .curation .curation-add span:first-child { font-size: 18px; line-height: 1; }
 .curation .curation-add:hover:not(:disabled) { background: var(--accent-tint); }
 .curation .curation-add:disabled { border-color: var(--line); color: var(--muted); }
 .curation-add-hint { max-width: 180px; font-size: 12px; color: var(--muted); }
-.curation-finals { margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 10px; }
-.curation-finals li { display: grid; gap: 4px; justify-items: center; }
-.curation-finals .curation-final { height: 26px; padding: 0 8px; font-size: 12px; }
 .curation-empty { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 14px; }
 .curation-empty p { margin: 0; color: var(--ink); }
 .curation-empty .board-tool { background: var(--card); }

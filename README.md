@@ -28,7 +28,7 @@ Open [http://127.0.0.1:5000](http://127.0.0.1:5000). Pass `stop`, `status` or `l
 - **Connections.** Drag from the handle on a card's right edge to another node or container. A connection is directed by default, leading the story on; turn that off for a relation such as a friendship or a foreshadowing.
 - **Selecting.** A click selects one element and shows its toolbar: **Add cover image**, **Choose image**, **Fit height** and, inside a container, **Take out of container**. Ctrl+click (Cmd+click on a Mac) adds to the selection; Shift+click selects everything that connects the last clicked element to the clicked one; Shift+drag on the empty canvas draws a selection box.
 - **Details.** Selecting a node, container or connection opens **Details** on the right: title, type, key-value properties, start and end node, image, font, title and body size, alignment and colours. The left sidebar stays for navigation: the project, its canvases and the **Flow** outline of the open canvas.
-- **Images.** Drop an image file on a node, or use **Choose image** to compare candidates and pick the final one (see [Image candidates API](#image-candidates-api)). **Fit height** sizes a node to its whole content.
+- **Images.** Drop an image file on a node, or use **Image work** to compare candidates and choose the final one (see [Image candidates API](#image-candidates-api)). The final image keeps its own ratio on the card, large under the title or as a thumbnail beside it. **Fit height** sizes a node to its whole content.
 - **Settings**, at the top right, switch the theme (system, light, dark) and the language (English, 한국어).
 
 ## Working with an AI (MCP)
@@ -74,7 +74,7 @@ A board request is limited to 48 MiB and a project zip to 1 GiB.
 
 ## Image candidates API
 
-Each node can collect image candidates: up to 20 **Retrieval** images (shown as **Drafts**, 시안), up to 2 of them picked, and up to 4 **Refine** images per pick (**Refine**, 다듬기). **Image work** on a node, or a double-click on its image, compares them and sets the **Final** one as the node's image. FronyCanvas makes no images itself; other tools add them over the local API. `<p>` and `<c>` are the project and canvas ids from the app's URLs or from `GET /api/projects`, and `<node>` is the node's id in the saved board.
+Each node can collect image candidates: up to 20 **Retrieval** images (shown as **Drafts**, 시안), up to 4 of them focused (`picked`, 포커스), and up to 4 **Refine** images (**Refine**, 다듬기) linked to any draft. **Image work** on a node, or a double-click on its image, shows the drafts as 4:5 tiles, lines each focused draft up with the images refined from it, and makes any of them the node's **Final** image. FronyCanvas makes no images itself; other tools add them over the local API. `<p>` and `<c>` are the project and canvas ids from the app's URLs or from `GET /api/projects`, and `<node>` is the node's id in the saved board.
 
 Upload an image to Retrieval in one call, with what made it in `generation` (known keys only: `model`, `provider`, `tool`, `toolVersion`, `createdAt`, `prompt`, `negativePrompt`, `seed`, `size`, `quality`, `style`, `upscale`, `references`) and anything else in `extra`:
 
@@ -90,19 +90,19 @@ curl -X POST http://127.0.0.1:5000/api/projects/<p>/canvases/<c>/images/<node>/r
 
 `data` is the image file as base64 (PNG, JPEG, WebP or GIF, up to 32 MiB). An image already in the project can be added by id instead: `-d '{"file": "<sha256>"}'`. Every call answers `{ "set": …, "meta": { "<sha256>": … } }`.
 
-Pick a Retrieval image, then add a refined version of it:
+Focus a Retrieval image (optional: it only puts it first in 다듬기 and tells a generator what to refine), then add a refined version of it:
 
 ```sh
 curl -X PUT http://127.0.0.1:5000/api/projects/<p>/canvases/<c>/images/<node>/retrieval/<sha256>/picked \
   -H 'Content-Type: application/json' -d '{"picked": true}'
 
-curl -X POST http://127.0.0.1:5000/api/projects/<p>/canvases/<c>/images/<node>/refine/<picked sha256> \
+curl -X POST http://127.0.0.1:5000/api/projects/<p>/canvases/<c>/images/<node>/refine/<draft sha256> \
   -H 'Content-Type: application/json' \
   -d '{"data": "iVBORw0KGgo...", "mimeType": "image/png",
-       "generation": {"model": "gpt-image-1", "upscale": 2, "references": ["<picked sha256>"]}}'
+       "generation": {"model": "gpt-image-1", "upscale": 2, "references": ["<draft sha256>"]}}'
 ```
 
-`GET …/images/<node>` reads the set; `DELETE …/retrieval/<sha256>` and `DELETE …/refine/<parent>/<sha256>` take an image out of it (the stored file stays). An error answers `{ "code": …, "message": … }`: `retrieval_full`, `picks_full`, `refine_full`, `not_picked`, `has_refines` (take the Refine images out first), `duplicate`, `unknown_file`, `file_not_found` or `node_not_found` (save the canvas first).
+`GET …/images/<node>` reads the set; `DELETE …/retrieval/<sha256>` and `DELETE …/refine/<parent>/<sha256>` take an image out of it (the stored file stays). An error answers `{ "code": …, "message": … }`: `retrieval_full`, `picks_full`, `refine_full`, `has_refines` (take the Refine images out before their draft), `duplicate`, `unknown_file`, `file_not_found` or `node_not_found` (save the canvas first).
 
 ## Running on a server
 
