@@ -352,3 +352,10 @@ test("v2 rejects an image that is not in files", () => {
   board.nodes[0].image = "missing";
   rejects(board);
 });
+
+test("v2 keeps a node's memo and refuses one that is not text (FCV-078)", () => {
+  const board = v2Board({ nodes: [node("n1", { memo: "Check the ending" }), node("n2")] });
+  assert.equal(validateBoardV2(board).nodes[0].memo, "Check the ending");
+  rejects(v2Board({ nodes: [node("n1", { memo: 3 })] }));
+  rejects(v2Board({ nodes: [node("n1", { memo: "x".repeat(500_001) })] }));
+});

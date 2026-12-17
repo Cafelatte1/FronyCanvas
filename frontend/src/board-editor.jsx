@@ -293,6 +293,13 @@ function BoardWorkspace({
   const update = useCallback((id, patch) => {
     edit((document) => updateElement(document, id, patch));
   }, [edit]);
+  // The nodes whose memo is open (FCV-078), in this tab only: a memo is a note beside the card, not its look.
+  const [memos, setMemos] = useState(() => new Set());
+  const toggleMemo = useCallback((id) => setMemos((open) => {
+    const next = new Set(open);
+    if (!next.delete(id)) next.add(id);
+    return next;
+  }), []);
   // Heights measured for nodes an AI asked to fit (FCV-059), sent together a moment after the last one; the
   // server's write then comes back like any change made elsewhere.
   const fits = useRef({ heights: {}, timer: null });
@@ -493,7 +500,8 @@ function BoardWorkspace({
       const at = view(node.id, base);
       return {
         id: node.id, type: "node", ...(parent && { parentId: parent.id }),
-        zIndex: selection.items.includes(node.id) ? layer.selectedCard : layer.card,
+        // An open memo reaches past the card, so it is drawn over the cards beside it.
+        zIndex: selection.items.includes(node.id) || memos.has(node.id) ? layer.selectedCard : layer.card,
         position: { x: at.x, y: at.y }, width: at.width, height: at.height,
         selected: selection.items.includes(node.id), draggable: !editing,
         ariaLabel: node.title || t("노드"),
@@ -503,11 +511,12 @@ function BoardWorkspace({
           role: nodeKind(board, node.id), dark, editing, editAt: editing ? editStart.current : null, update, finish: finishEditing, pickImage, openImages,
           alone: selection.items.length === 1 && !selection.links.length,
           imageStatus: imageStatus(imageSets[node.id]), release: parent ? releaseNode : undefined, reportFit,
+          memoOpen: memos.has(node.id), toggleMemo,
         },
       };
     });
     return [...containers, ...cards];
-  }, [board, live, selection.items, selection.links.length, colorMode, editingId, update, finishEditing, pickImage, openImages, releaseNode, reportFit, imageSets, projectPath]);
+  }, [board, live, selection.items, selection.links.length, colorMode, editingId, update, finishEditing, pickImage, openImages, releaseNode, reportFit, imageSets, projectPath, memos, toggleMemo]);
 
   // Fetch the selection's stored images ahead, so a copy can put them inline at once.
   useEffect(() => {

@@ -987,7 +987,7 @@ for (const theme of ["light", "dark"]) {
           type: "장면", props: [{ key: "장소", value: "설산" }],
         }),
         node("middle", "산장 발견", { body: "불빛이 보인다." }),
-        node("end", "사냥꾼 엔딩", { body: "총성이 울린다." }),
+        node("end", "사냥꾼 엔딩", { body: "총성이 울린다.", memo: "엔딩 연출을 다시 볼 것" }),
       ],
       containers: [container("act", "2막", ["middle"], { type: "시퀀스", props: [{ key: "분위기", value: "긴장" }] })],
       edges: [
@@ -1130,6 +1130,18 @@ for (const theme of ["light", "dark"]) {
     }
     info.annotations.push({ type: "sidebar menu contrast", description: JSON.stringify(menus) });
     for (const [label, ratio] of Object.entries(menus)) expect(ratio, label).toBeGreaterThanOrEqual(4.5);
+
+    // A node's memo (FCV-078): the tab on its card, then the open note, with the panel closed so it covers neither.
+    await page.keyboard.press("Escape");
+    await expect(panelOf(page)).toHaveCount(0);
+    const memoMark = '[data-item-id="end"] .node-memo-mark';
+    const memo = await contrastOf(page, [["memo tab", memoMark]]);
+    await page.locator(memoMark).click();
+    Object.assign(memo, await contrastOf(page, [["memo heading", ".node-memo header span"], ["memo text", ".node-memo textarea"]]));
+    info.annotations.push({ type: "memo contrast", description: JSON.stringify(memo) });
+    for (const [label, ratio] of Object.entries(memo)) expect(ratio, label).toBeGreaterThanOrEqual(4.5);
+    await button(page, "메모 닫기").click();
+    await page.locator('[data-item-id="middle"] .scene-title').click();
     await expect(panelOf(page)).toBeVisible();
 
     const zoom = page.locator(".board-zoom output");
@@ -2169,6 +2181,45 @@ test("a node saved as a template makes new nodes from the canvas menu, and the p
   await expect(templates.getByText("아직 템플릿이 없어요.")).toBeVisible();
   await page.reload();
   await expect(templates.getByText("아직 템플릿이 없어요.")).toBeVisible();
+});
+
+test("a node's memo opens from its toolbar as a yellow note, saves with the node and leaves a tab on the card when closed (FCV-078)", async ({ page, request }, info) => {
+  const name = `Memo ${info.project.name}`;
+  const { project, canvas, stored } = await canvasWith(request, name, boardV2({
+    nodes: [node("a", "Scene A", { body: "The body stays." })], layout: { a: { x: 40, y: 40, width: 260, height: 180 } },
+  }));
+  await open(page, project, canvas);
+  await panToOrigin(page);
+  const card = page.locator('[data-item-id="a"]');
+  const note = card.getByRole("textbox", { name: "노드 메모" });
+  await expect(card.getByRole("button", { name: "메모 열기" })).toHaveCount(0);
+  await card.click();
+  const toggle = card.getByRole("button", { name: "메모", exact: true });
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await expect(note).toBeFocused();
+  await page.keyboard.type("Check the ending lines");
+  await savedPill(page);
+  expect((await stored()).nodes[0]).toMatchObject({ body: "The body stays.", memo: "Check the ending lines" });
+
+  // Esc closes the note and keeps the selection; the tab left on the card opens it again.
+  await page.keyboard.press("Escape");
+  await expect(note).toHaveCount(0);
+  await expect(panelOf(page)).toBeVisible();
+  await card.getByRole("button", { name: "메모 열기" }).click();
+  await expect(note).toHaveValue("Check the ending lines");
+  await card.getByRole("button", { name: "메모 닫기" }).click();
+  await page.reload();
+  await expect(card.getByRole("button", { name: "메모 열기" })).toBeVisible();
+  await expect(note).toHaveCount(0);
+
+  // Emptied, the memo leaves the node and so does its tab.
+  await card.getByRole("button", { name: "메모 열기" }).click();
+  await note.fill("");
+  await card.getByRole("button", { name: "메모 닫기" }).click();
+  await savedPill(page);
+  expect((await stored()).nodes[0].memo).toBeUndefined();
+  await expect(card.getByRole("button", { name: "메모 열기" })).toHaveCount(0);
 });
 
 test("a canvas opens fitted to its content, far from the origin too, and again after a reload (FCV-076)", async ({ page, request }, info) => {

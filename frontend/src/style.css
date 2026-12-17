@@ -22,6 +22,10 @@
   --shadow: #2A2520;
   --danger: #963622;
   --notice: #F5E6C8;
+  /* A node's memo, a yellow sticky note in both themes (FCV-078). */
+  --memo: #FFE98A;
+  --memo-edge: #C9A622;
+  --memo-ink: #3A2F10;
   --backdrop: #2A252066;
   --font-hand: Gaegu, cursive;
   /* Node and container text on the canvas: Excalidraw's Excalifont with its Xiaolai Hangul fallback (FCV-034). */
@@ -55,6 +59,9 @@
   --shadow: #0D0B09;
   --danger: #F0A08A;
   --notice: #4A3B22;
+  --memo: #E9D26A;
+  --memo-edge: #A8891E;
+  --memo-ink: #2A2208;
   --backdrop: #0D0B09A6;
 }
 

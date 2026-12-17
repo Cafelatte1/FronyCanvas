@@ -266,6 +266,7 @@ export function validateBoardV2(board) {
     if (
       typeof node.title !== "string" || node.title.length > 500 ||
       typeof node.body !== "string" || node.body.length > 500_000 ||
+      (node.memo !== undefined && (typeof node.memo !== "string" || node.memo.length > 500_000)) ||
       (node.image !== undefined && !imageRef(node.image, board.files))
     ) invalid();
     nodes.add(node.id);
