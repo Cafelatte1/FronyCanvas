@@ -493,6 +493,38 @@ test("copy_nodes and move_nodes take nodes with their bodies, edges, places and 
   }
 });
 
+test("an AI's edits, copies and moves keep a node's memo, which its reads leave out (FCV-078)", async () => {
+  const project = await rest("", "POST", { name: "Memo kept" });
+  const board = {
+    ...emptyBoard(),
+    nodes: [{ id: "a", title: "A", body: "one two", props: [], memo: "owner note" }, { id: "b", title: "B", body: "", props: [], memo: "moved note" }],
+    start: "a", layout: { a: { x: 40, y: 40 }, b: { x: 400, y: 40 } },
+  };
+  const from = await rest(`/${project.id}/canvases`, "POST", { name: "From", board });
+  const to = await rest(`/${project.id}/canvases`, "POST", { name: "To", board: emptyBoard() });
+  const client = await connect();
+  const read = async (canvas) => (await call(client, "read_canvas", { project_id: project.id, canvas_id: canvas })).value;
+  const base = { project_id: project.id, from_canvas_id: from.id, to_canvas_id: to.id };
+  try {
+    const source = await read(from.id);
+    assert.equal(JSON.stringify(source).includes("owner note"), false);
+    const edited = await call(client, "edit_canvas", {
+      project_id: project.id, canvas_id: from.id, revision: source.revision,
+      changes: { update_nodes: [{ id: "a", title: "A2", edits: [{ old_text: "two", new_text: "three" }] }] },
+    });
+    assert.equal(edited.isError, false, JSON.stringify(edited.value));
+    const copied = await call(client, "copy_nodes", { ...base, to_revision: (await read(to.id)).revision, ids: ["a"] });
+    assert.equal(copied.isError, false, JSON.stringify(copied.value));
+    const moved = await call(client, "move_nodes", { ...base, from_revision: (await read(from.id)).revision, to_revision: copied.value.to_revision, ids: ["b"] });
+    assert.equal(moved.isError, false, JSON.stringify(moved.value));
+    const stored = async (canvas) => rest(`/${project.id}/canvases/${canvas.id}`);
+    assert.deepEqual((await stored(from)).nodes.map(({ title, body, memo }) => [title, body, memo]), [["A2", "one three", "owner note"]]);
+    assert.deepEqual((await stored(to)).nodes.map(({ title, memo }) => [title, memo]), [["A2", "owner note"], ["B", "moved note"]]);
+  } finally {
+    await client.close();
+  }
+});
+
 test("create_project, rename_project and rename_canvas make and rename what list_projects shows (FCV-061)", async () => {
   const client = await connect();
   try {

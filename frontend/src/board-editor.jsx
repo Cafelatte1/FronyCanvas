@@ -45,7 +45,7 @@ const nodeTypes = { node: NodeCard, container: ContainerCard };
 const edgeTypes = { story: StoryEdge };
 // Layers (FCV-064), set by hand: container frames under connections, connections under cards, a selected card
 // over the others, and the connections of what is selected over everything, so their whole path shows.
-const layer = { container: 0, edge: 1, card: 2, selectedCard: 3, relatedEdge: 4 };
+const layer = { container: 0, edge: 1, card: 2, selectedCard: 3, relatedEdge: 4, memoCard: 5 };
 
 function editSelection(ids, changes) {
   const selected = new Set(ids);
@@ -500,8 +500,8 @@ function BoardWorkspace({
       const at = view(node.id, base);
       return {
         id: node.id, type: "node", ...(parent && { parentId: parent.id }),
-        // An open memo reaches past the card, so it is drawn over the cards beside it.
-        zIndex: selection.items.includes(node.id) || memos.has(node.id) ? layer.selectedCard : layer.card,
+        // An open memo reaches past the card, so the card goes over everything, its own connections included.
+        zIndex: memos.has(node.id) ? layer.memoCard : selection.items.includes(node.id) ? layer.selectedCard : layer.card,
         position: { x: at.x, y: at.y }, width: at.width, height: at.height,
         selected: selection.items.includes(node.id), draggable: !editing,
         ariaLabel: node.title || t("노드"),
