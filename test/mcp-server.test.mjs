@@ -819,6 +819,42 @@ test("read_canvas gives only the asked Markdown sections, the canvas's headings,
   }
 });
 
+test("read_canvas reports @ref mentions naming no node, refs on several nodes and refs that are not one name (FCV-084)", async () => {
+  const project = await rest("", "POST", { name: "참조 검사" });
+  const ref = (value) => [{ key: "ref", value }];
+  const canvas = await rest(`/${project.id}/canvases`, "POST", {
+    name: "대본",
+    board: { ...emptyBoard(), nodes: [
+      { id: "script", title: "대본 1", body: "@등대지기 [미소]: 안녕.\n[배경: @부두]\n@등대지 와 `@코드`", props: [] },
+      { id: "keeper", title: "등대지기", body: "", props: ref("등대지기") },
+      { id: "dock", title: "부두", body: "", props: ref("부두") },
+    ] },
+  });
+  const ids = { project_id: project.id, canvas_id: canvas.id };
+  const client = await connect();
+  try {
+    const read = await call(client, "read_canvas", { ...ids, bodies: [] });
+    assert.deepEqual(read.value.ref_problems, { broken: [{ node: "script", line: 3, ref: "등대지" }] });
+    const edited = await call(client, "edit_canvas", {
+      ...ids, revision: read.value.revision,
+      changes: { update_nodes: [{ id: "script", edits: [{ old_text: "@등대지 와", new_text: "@등대지기 와" }] }], add_nodes: [{ title: "부두 사본", props: ref("부두") }, { title: "이상한 것", props: ref("젖은 부두") }] },
+    });
+    assert.equal(edited.isError, false, JSON.stringify(edited.value));
+    const again = await call(client, "read_canvas", ids);
+    assert.equal(again.value.ref_problems.broken, undefined);
+    assert.equal(again.value.ref_problems.duplicates[0].ref, "부두");
+    assert.equal(again.value.ref_problems.duplicates[0].nodes.length, 2);
+    assert.equal(again.value.ref_problems.invalid[0].ref, "젖은 부두");
+    // Where a ref is used: find_text with its @.
+    const used = await call(client, "find_text", { ...ids, query: "@부두" });
+    assert.deepEqual(used.value.matches.map((match) => [match.id, match.line]), [["script", 2]]);
+    const help = await client.callTool({ name: "help", arguments: {} });
+    assert.match(help.content[0].text, /## @ references/);
+  } finally {
+    await client.close();
+  }
+});
+
 test("create_canvas, image candidates, view_image and set_final_image", async () => {
   const { project, canvas } = await seededCanvas();
   const client = await connect();
