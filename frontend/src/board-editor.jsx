@@ -38,6 +38,33 @@ const emptySelection = { items: [], links: [] };
 const defaultViewport = { x: 0, y: 0, zoom: 1 };
 // Below this zoom card bodies are hidden (FCV-089).
 const farZoom = 0.35;
+
+// Whether two values draw the same: equal primitives, or objects and arrays whose keys hold the same again.
+function sameDrawn(a, b, depth = 6) {
+  if (Object.is(a, b)) return true;
+  if (!depth || !a || !b || typeof a !== "object" || typeof b !== "object" || Array.isArray(a) !== Array.isArray(b)) return false;
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((key) => Object.hasOwn(b, key) && sameDrawn(a[key], b[key], depth - 1));
+}
+
+// Hands the flow the very card or connection it had when nothing of it changed (FCV-091). A new object makes the
+// flow measure that card again and take its connections down and up, and new objects for all of them redrew every
+// card and connection on each keystroke, drag step or selection. `heldDifferently` says when the flow's own copy
+// no longer matches, so the element goes over anew.
+function useKeptElements(elements, heldDifferently) {
+  const kept = useRef(new Map());
+  return useMemo(() => {
+    const next = new Map();
+    const list = elements.map((element) => {
+      const before = kept.current.get(element.id);
+      const chosen = before && sameDrawn(before, element) && !heldDifferently?.(before) ? before : element;
+      next.set(element.id, chosen);
+      return chosen;
+    });
+    kept.current = next;
+    return list;
+  }, [elements, heldDifferently]);
+}
 // What each canvas was left with when the owner switched away (FCV-063), by canvas path, for this page's life:
 // the view, the selection and, while the canvas is still at the revision it was left at, the undo steps.
 const leftOpen = new Map();
@@ -550,7 +577,8 @@ function BoardWorkspace({
           kind: "node", node, look: { ...layout, width: at.width, height: at.height },
           src: imageSrc(board, projectPath, node.image, { thumb: true }),
           role: nodeKind(board, node.id), dark, editing, editAt: editing ? editStart.current : null, update, finish: finishEditing, pickImage, openImages,
-          alone: selection.items.length === 1 && !selection.links.length,
+          // Only a selected card reads it: on every card, selecting anything would redraw them all.
+          alone: selection.items.length === 1 && !selection.links.length && selection.items[0] === node.id,
           imageStatus: imageStatus(imageSets[node.id]), release: parent ? releaseNode : undefined, reportFit,
           memoOpen: memos.has(node.id), toggleMemo,
           pictures: (pictures.get(node.id) ?? []).map(({ ref, id }) => ({
@@ -607,6 +635,11 @@ function BoardWorkspace({
       };
     });
   }, [board, live, selection.items, selection.links, colorMode]);
+  // The flow writes its own selection into the nodes it holds before the editor settles on one (Shift+click picks
+  // another, FCV-056), so a node it holds as selected differently goes over anew.
+  const selectedDifferently = useCallback((node) => !!flowStore.getState().nodeLookup.get(node.id)?.selected !== !!node.selected, [flowStore]);
+  const drawnNodes = useKeptElements(nodes, selectedDifferently);
+  const drawnEdges = useKeptElements(edges);
 
   function selectOne(id) {
     setSelection({ items: [id], links: [] });
@@ -1028,7 +1061,7 @@ function BoardWorkspace({
           void addImage(file, at, nodeAt(at));
         }}>
         <ReactFlow
-          nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} zIndexMode="manual"
+          nodes={drawnNodes} edges={drawnEdges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} zIndexMode="manual"
           onNodesChange={onNodesChange} onEdgesChange={onEdgesChange}
           onNodeDragStart={startDrag} onNodeDragStop={finishDrag}
           onConnect={connect} onConnectEnd={connectEnd} connectionRadius={40}
