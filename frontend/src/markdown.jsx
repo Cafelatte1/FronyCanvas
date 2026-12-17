@@ -1,6 +1,7 @@
 import React, { memo } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { RefMention, rehypeMentions } from "./node-refs.jsx";
 
 const remarkPlugins = [[remarkGfm, { singleTilde: false }]];
 
@@ -135,10 +136,15 @@ const components = {
   ),
 };
 
-export const MarkdownText = memo(function MarkdownText({ children, preserveBlankLines }) {
+// A node card's body also shows its @ref mentions (FCV-085); memos, descriptions and previews keep them as text.
+const mentionRehypePlugins = [rehypeMentions, ...canvasRehypePlugins];
+const mentionComponents = { ...components, "node-ref": RefMention };
+
+export const MarkdownText = memo(function MarkdownText({ children, preserveBlankLines, mentions }) {
   return (
     <ReactMarkdown remarkPlugins={remarkPlugins}
-      rehypePlugins={preserveBlankLines ? canvasRehypePlugins : rehypePlugins} components={components}>
+      rehypePlugins={mentions ? mentionRehypePlugins : preserveBlankLines ? canvasRehypePlugins : rehypePlugins}
+      components={mentions ? mentionComponents : components}>
       {joinSplitTableRows(children)}
     </ReactMarkdown>
   );

@@ -1,0 +1,201 @@
+import React, { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { backlinks, mentionsOf, refIndex, refOf, resolveMention } from "../../shared/node-refs.mjs";
+import { t } from "./i18n.js";
+
+// @ref mentions on node cards (FCV-085): shown in colour by what they name, a preview of the named node on hover,
+// and Ctrl+click (Cmd+click on a Mac, the same key that adds to a selection) or the preview's 이동 moves there.
+// A plain click stays the card's own: mentions fill script lines, so select, drag and click-to-edit keep working.
+
+export const macLike = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "");
+export const moveKey = (event) => macLike ? event.metaKey : event.ctrlKey;
+
+// What mentions on the open canvas resolve against: { index, nodeOf, reveal, srcOf, show, hide }.
+export const RefContext = createContext(null);
+
+export function useRefCanvas(nodes, reveal, srcOf) {
+  const [preview, setPreview] = useState(null);
+  const closing = useRef(null);
+  const value = useMemo(() => {
+    const byId = new Map(nodes.map((node) => [node.id, node]));
+    return {
+      index: refIndex(nodes), nodeOf: (id) => byId.get(id), reveal, srcOf,
+      show: (next) => { clearTimeout(closing.current); setPreview(next); },
+      hide: () => { clearTimeout(closing.current); closing.current = setTimeout(() => setPreview(null), 200); },
+      hold: () => clearTimeout(closing.current),
+      close: () => { clearTimeout(closing.current); setPreview(null); },
+    };
+  }, [nodes, reveal, srcOf]);
+  useEffect(() => () => clearTimeout(closing.current), []);
+  return { value, preview };
+}
+
+// value index → offset in `source`, each character matched to the next equal one from `from` to `to` (a list or a
+// quote drops its markers from the text), or null when the text is not there in order.
+function alignText(value, source, from, to) {
+  const offsets = new Array(value.length);
+  let at = from;
+  for (let index = 0; index < value.length; index += 1) {
+    while (at < to && source[at] !== value[index]) at += 1;
+    if (at >= to) return null;
+    offsets[index] = at;
+    at += 1;
+  }
+  return offsets;
+}
+
+const at = (start, end) => ({ start: { offset: start }, end: { offset: end } });
+
+// Wraps each mention the shared parser finds in the Markdown source as a `node-ref` element, and the rest of a
+// split text in spans, every piece keeping its exact source offsets so a double-click still starts editing where
+// it landed (FCV-051). Runs before rehypeSourceOffsets.
+export function rehypeMentions() {
+  return (tree, file) => {
+    const source = String(file.value);
+    const found = mentionsOf(source);
+    if (!found.length) return;
+    function split(text) {
+      const start = text.position?.start.offset;
+      const end = text.position?.end.offset;
+      if (start === undefined || end === undefined) return [text];
+      const inside = found.filter((item) => item.start >= start && item.start < end);
+      const offsets = inside.length && alignText(text.value, source, start, end);
+      if (!offsets) return [text];
+      const pieces = [];
+      let from = 0;
+      const plain = (to) => {
+        if (to > from) pieces.push({ type: "element", tagName: "span", properties: {}, children: [{ type: "text", value: text.value.slice(from, to) }], position: at(offsets[from], offsets[to - 1] + 1) });
+      };
+      for (const item of inside) {
+        const name = `@${item.ref}`;
+        const index = offsets.indexOf(item.start, from);
+        if (index < 0 || text.value.slice(index, index + name.length) !== name) continue;
+        plain(index);
+        pieces.push({
+          type: "element", tagName: "node-ref", properties: { dataRef: item.ref, dataTag: item.tag ?? undefined },
+          children: [{ type: "text", value: name }], position: at(offsets[index], offsets[index + name.length - 1] + 1),
+        });
+        from = index + name.length;
+      }
+      if (!pieces.length) return [text];
+      plain(text.value.length);
+      return pieces;
+    }
+    function visit(node) {
+      if (!node.children || (node.type === "element" && ["code", "pre"].includes(node.tagName))) return;
+      node.children = node.children.flatMap((child) => {
+        if (child.type === "text") return split(child);
+        visit(child);
+        return [child];
+      });
+    }
+    visit(tree);
+  };
+}
+
+const stateOf = (ids) => ids.length === 0 ? "broken" : ids.length > 1 ? "duplicate" : "linked";
+
+export function RefMention({ node: _node, children, ...props }) {
+  const refs = useContext(RefContext);
+  const ref = props["data-ref"];
+  const tag = props["data-tag"];
+  const offsets = { "data-offset": props["data-offset"], "data-offset-end": props["data-offset-end"] };
+  if (!refs) return <span {...offsets}>{children}</span>;
+  const { ids } = resolveMention(refs.index, { ref, tag });
+  const state = stateOf(ids);
+  return (
+    <span {...offsets} className={`node-ref is-${state}`} data-ref={ref}
+      onPointerEnter={(event) => refs.show({ ref, tag, rect: event.currentTarget.getBoundingClientRect() })}
+      onPointerLeave={refs.hide}
+      onClick={(event) => {
+        if (!moveKey(event)) return;
+        // The card would add itself to the selection on this click; the mention takes it to move instead.
+        event.stopPropagation();
+        event.preventDefault();
+        refs.close();
+        if (ids.length) refs.reveal(ids[0]);
+      }}>
+      {children}
+    </span>
+  );
+}
+
+// The named node's picture and title beside a hovered mention, outside the canvas so no card covers it.
+export function RefPreview({ preview }) {
+  const refs = useContext(RefContext);
+  const box = useRef(null);
+  const [place, setPlace] = useState(null);
+  useLayoutEffect(() => {
+    if (!preview || !box.current) return;
+    const { height, width } = box.current.getBoundingClientRect();
+    const below = preview.rect.bottom + 6;
+    const top = below + height > window.innerHeight - 8 ? Math.max(8, preview.rect.top - 6 - height) : below;
+    setPlace({ top, left: Math.max(8, Math.min(preview.rect.left, window.innerWidth - width - 8)) });
+  }, [preview]);
+  if (!preview || !refs) return null;
+  const { ref, ids } = resolveMention(refs.index, preview);
+  const targets = ids.map(refs.nodeOf).filter(Boolean);
+  const first = targets[0];
+  const src = first && targets.length === 1 && refs.srcOf(first.image);
+  const go = (id) => { refs.close(); refs.reveal(id); };
+  return createPortal(
+    <div className={`ref-preview is-${stateOf(ids)}`} ref={box} role="tooltip" style={place ?? { top: -9999, left: -9999 }}
+      onPointerEnter={refs.hold} onPointerLeave={refs.hide}>
+      <p className="ref-preview-name">@{ref}</p>
+      {targets.length === 0 && <p className="ref-preview-note">{t("ref가 ‘{ref}’인 노드가 없어요", { ref })}</p>}
+      {targets.length === 1 && (
+        <>
+          {src ? <img src={src} alt="" /> : <p className="ref-preview-note">{t("최종 이미지 없음")}</p>}
+          <div className="ref-preview-row">
+            <strong>{first.title || t("제목 없음")}</strong>
+            <button type="button" className="quiet" onClick={() => go(first.id)}>{t("이동")}</button>
+          </div>
+          <p className="ref-preview-note">{macLike ? t("⌘+클릭으로 바로 이동") : t("Ctrl+클릭으로 바로 이동")}</p>
+        </>
+      )}
+      {targets.length > 1 && (
+        <>
+          <p className="ref-preview-note">{t("같은 ref가 노드 {count}개에 있어요", { count: targets.length })}</p>
+          {targets.map((target) => (
+            <div className="ref-preview-row" key={target.id}>
+              <span>{target.title || t("제목 없음")}</span>
+              <button type="button" className="quiet" onClick={() => go(target.id)}>{t("이동")}</button>
+            </div>
+          ))}
+        </>
+      )}
+    </div>,
+    document.body,
+  );
+}
+
+// 선택 정보's 쓰이는 곳: the node's ref and every body line naming it, each taking you to that node.
+export function RefUses({ board, id, reveal }) {
+  const node = board.nodes.find((item) => item.id === id);
+  const { ref, bad } = refOf(node);
+  const uses = useMemo(() => backlinks(board.nodes).get(id) ?? [], [board.nodes, id]);
+  if (!ref && !bad && !uses.length) return null;
+  const twins = ref ? (refIndex(board.nodes).get(ref)?.length ?? 1) : 0;
+  const lineOf = (use) => board.nodes.find((item) => item.id === use.node)?.body.split("\n")[use.line - 1]?.trim() ?? "";
+  const titleOf = (use) => board.nodes.find((item) => item.id === use.node)?.title || t("제목 없음");
+  return (
+    <section className="inspector-section ref-uses">
+      <h3>{t("쓰이는 곳")}</h3>
+      {ref && <p className="inspector-note">@{ref}</p>}
+      {bad && <p className="inspector-note is-warning">{t("ref ‘{ref}’는 한 단어가 아니라 부를 수 없어요. 글자, 숫자, _만 써 주세요.", { ref: bad })}</p>}
+      {twins > 1 && <p className="inspector-note is-warning">{t("같은 ref가 노드 {count}개에 있어요", { count: twins })}</p>}
+      {uses.length ? (
+        <ul>
+          {uses.map((use) => (
+            <li key={`${use.node}:${use.line}`}>
+              <button type="button" className="ref-use" onClick={() => reveal(use.node)}>
+                <strong>{titleOf(use)}</strong>
+                <span>{lineOf(use)}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : ref && <p className="inspector-note">{t("아직 이 노드를 부르는 곳이 없어요")}</p>}
+    </section>
+  );
+}

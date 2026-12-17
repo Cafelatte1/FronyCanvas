@@ -1,6 +1,8 @@
 ---
 paths:
   - "shared/board.mjs"
+  - "shared/node-refs.mjs"
+  - "test/node-refs.test.mjs"
   - "backend/index.mjs"
   - "frontend/src/board-clipboard.js"
   - "frontend/src/board-export.js"
