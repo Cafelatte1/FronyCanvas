@@ -358,4 +358,7 @@ test("v2 keeps a node's memo and refuses one that is not text (FCV-078)", () => 
   assert.equal(validateBoardV2(board).nodes[0].memo, "Check the ending");
   rejects(v2Board({ nodes: [node("n1", { memo: 3 })] }));
   rejects(v2Board({ nodes: [node("n1", { memo: "x".repeat(500_001) })] }));
+  // Where its note was dragged, from the card's top-left.
+  validateBoardV2(v2Board({ nodes: [node("n1", { memo: "a" })], layout: { n1: { memoX: -320, memoY: 240 } } }));
+  rejects(v2Board({ nodes: [node("n1")], layout: { n1: { memoX: "left" } } }));
 });

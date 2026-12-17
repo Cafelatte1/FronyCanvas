@@ -1137,7 +1137,7 @@ for (const theme of ["light", "dark"]) {
     const memoMark = '[data-item-id="end"] .node-memo-mark';
     const memo = await contrastOf(page, [["memo tab", memoMark]]);
     await page.locator(memoMark).click();
-    Object.assign(memo, await contrastOf(page, [["memo heading", ".node-memo header span"], ["memo text", ".node-memo textarea"]]));
+    Object.assign(memo, await contrastOf(page, [["memo text", ".node-memo-text p"], ["memo button", ".node-memo-bar button"]]));
     info.annotations.push({ type: "memo contrast", description: JSON.stringify(memo) });
     for (const [label, ratio] of Object.entries(memo)) expect(ratio, label).toBeGreaterThanOrEqual(4.5);
     await button(page, "메모 닫기").click();
@@ -2183,7 +2183,7 @@ test("a node saved as a template makes new nodes from the canvas menu, and the p
   await expect(templates.getByText("아직 템플릿이 없어요.")).toBeVisible();
 });
 
-test("a node's memo opens from its toolbar as a yellow note, saves with the node and leaves a tab on the card when closed (FCV-078)", async ({ page, request }, info) => {
+test("a node's memo opens from its toolbar as a yellow Markdown note, moves where dragged until reset, and leaves a tab when closed (FCV-078)", async ({ page, request }, info) => {
   const name = `Memo ${info.project.name}`;
   const { project, canvas, stored } = await canvasWith(request, name, boardV2({
     nodes: [node("a", "Scene A", { body: "The body stays." }), node("b", "Scene B")], edges: [edge("ab", "a", "b")],
@@ -2192,18 +2192,21 @@ test("a node's memo opens from its toolbar as a yellow note, saves with the node
   await open(page, project, canvas);
   await panToOrigin(page);
   const card = page.locator('[data-item-id="a"]');
+  const memo = card.getByRole("complementary", { name: "메모" });
   const note = card.getByRole("textbox", { name: "노드 메모" });
   await expect(card.getByRole("button", { name: "메모 열기" })).toHaveCount(0);
   await card.click();
   const toggle = card.getByRole("button", { name: "메모", exact: true });
   await toggle.click();
   await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  // An empty memo opens to write in, with no title.
   await expect(note).toBeFocused();
-  // The note lies over the next card and over the selected card's connection to it, wherever the two cross.
+  await expect(memo.getByRole("heading")).toHaveCount(0);
   // A connection moves to its layer when the selection changes, drawn again a frame later.
   await expect(page.locator('.react-flow__edge[data-id="ab"]')).toHaveCount(1);
-  const crossing = await page.locator(".node-memo").evaluate((memo) => {
-    const box = memo.getBoundingClientRect();
+  // The note lies over the next card and over the selected card's connection to it, wherever the two cross.
+  const crossing = await memo.evaluate((element) => {
+    const box = element.getBoundingClientRect();
     const path = document.querySelector('.react-flow__edge[data-id="ab"] path');
     const matrix = path.getScreenCTM();
     const points = [];
@@ -2211,29 +2214,55 @@ test("a node's memo opens from its toolbar as a yellow note, saves with the node
       const point = path.getPointAtLength(at).matrixTransform(matrix);
       if (point.x > box.left + 2 && point.x < box.right - 2 && point.y > box.top + 2 && point.y < box.bottom - 2) points.push(point);
     }
-    return { points: points.length, covered: points.every((point) => memo.contains(document.elementFromPoint(point.x, point.y))) };
+    return { points: points.length, covered: points.every((point) => element.contains(document.elementFromPoint(point.x, point.y))) };
   });
   expect(crossing.points).toBeGreaterThan(5);
   expect(crossing.covered).toBe(true);
-  await page.keyboard.type("Check the ending lines");
-  await savedPill(page);
-  expect((await stored()).nodes[0]).toMatchObject({ body: "The body stays.", memo: "Check the ending lines" });
 
-  // Esc closes the note and keeps the selection; the tab left on the card opens it again.
+  // Esc ends writing and shows the Markdown; a click writes in it again.
+  await page.keyboard.type("Check the **ending** lines");
   await page.keyboard.press("Escape");
   await expect(note).toHaveCount(0);
+  await expect(memo.locator("strong")).toHaveText("ending");
   await expect(panelOf(page)).toBeVisible();
-  await card.getByRole("button", { name: "메모 열기" }).click();
-  await expect(note).toHaveValue("Check the ending lines");
-  await card.getByRole("button", { name: "메모 닫기" }).click();
+  await savedPill(page);
+  expect((await stored()).nodes[0]).toMatchObject({ body: "The body stays.", memo: "Check the **ending** lines" });
+  await memo.getByRole("button", { name: "메모 쓰기" }).click();
+  await expect(note).toBeFocused();
+  await page.keyboard.press("Escape");
+
+  // Dragged by its top strip, it stays where it was put, after a reload too, until put back.
+  const offset = async () => {
+    const [from, to] = [await card.boundingBox(), await memo.boundingBox()];
+    return [Math.round(to.x - from.x), Math.round(to.y - from.y)];
+  };
+  const [startX, startY] = await offset();
+  const strip = await memo.locator(".node-memo-bar").boundingBox();
+  await page.mouse.move(strip.x + 20, strip.y + strip.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(strip.x + 20 - 300, strip.y + strip.height / 2 + 220, { steps: 10 });
+  await page.mouse.up();
+  await expect.poll(offset).toEqual([startX - 300, startY + 220]);
+  await savedPill(page);
+  expect((await stored()).layout.a).toMatchObject({ memoX: startX - 300, memoY: startY + 220 });
+  await memo.getByRole("button", { name: "메모 닫기" }).click();
+  await expect(memo).toHaveCount(0);
   await page.reload();
-  await expect(card.getByRole("button", { name: "메모 열기" })).toBeVisible();
-  await expect(note).toHaveCount(0);
+  await card.getByRole("button", { name: "메모 열기" }).click();
+  await expect(memo.locator("strong")).toHaveText("ending");
+  // A reload opens fitted again (FCV-076), so the place is measured at the canvas's zoom.
+  const { zoom } = await viewOf(page);
+  const [x, y] = await offset();
+  expect([Math.round(x / zoom), Math.round(y / zoom)]).toEqual([startX - 300, startY + 220]);
+  await memo.getByRole("button", { name: "메모 위치 초기화" }).click();
+  await savedPill(page);
+  expect((await stored()).layout.a.memoX).toBeUndefined();
+  await expect(memo.getByRole("button", { name: "메모 위치 초기화" })).toHaveCount(0);
 
   // Emptied, the memo leaves the node and so does its tab.
-  await card.getByRole("button", { name: "메모 열기" }).click();
+  await memo.getByRole("button", { name: "메모 쓰기" }).click();
   await note.fill("");
-  await card.getByRole("button", { name: "메모 닫기" }).click();
+  await memo.getByRole("button", { name: "메모 닫기" }).click();
   await savedPill(page);
   expect((await stored()).nodes[0].memo).toBeUndefined();
   await expect(card.getByRole("button", { name: "메모 열기" })).toHaveCount(0);

@@ -184,7 +184,7 @@ export function validateBoardV1(board) {
 // `dx` and `dy` place a node inside its container (FCV-053).
 const nodeLayoutFields = new Set([
   "x", "y", "width", "height", "fill", "stroke", "color", "fontSize", "fontFamily", "textAlign", "roughness", "strokeWidth", "angle",
-  "titleSize", "bodySize", "dx", "dy", "fit", "imageView",
+  "titleSize", "bodySize", "dx", "dy", "fit", "imageView", "memoX", "memoY",
 ]);
 const containerLayoutFields = new Set(["x", "y", "width", "fill", "stroke", "color"]);
 const edgeLayoutFields = new Set(["color"]);
@@ -229,6 +229,9 @@ function validateLayoutEntry(entry, fields) {
       dy: () => number(value, -10_000_000, 10_000_000),
       titleSize: () => number(value, 1, 10_000),
       bodySize: () => number(value, 1, 10_000),
+      // Where the owner dragged a node's memo, from the card's top-left (FCV-078).
+      memoX: () => number(value, -10_000_000, 10_000_000),
+      memoY: () => number(value, -10_000_000, 10_000_000),
       // A height an AI asked to fit to the text, which the next open tab measures (FCV-059).
       fit: () => value === true,
       // The final image as a thumbnail beside the title; absent, it shows large under the title (FCV-069).
