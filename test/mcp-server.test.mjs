@@ -755,6 +755,70 @@ test("find a word, change it with body edits on that revision, and read only wha
   }
 });
 
+test("read_canvas gives only the asked Markdown sections, the canvas's headings, and on an unchanged revision just the asked texts (FCV-082)", async () => {
+  const project = await rest("", "POST", { name: "섹션 읽기" });
+  const dock = "## 장소\n부두 창고.\n### 세부\n녹슨 기중기.\n## 소품\n- 손전등";
+  const roof = "## 소품\n- 밧줄\n## 줄거리\n옥상 추격.";
+  const canvas = await rest(`/${project.id}/canvases`, "POST", {
+    name: "장면들",
+    board: { ...emptyBoard(), nodes: [
+      { id: "dock", title: "부두", body: dock, props: [] },
+      { id: "roof", title: "옥상", body: roof, props: [] },
+      { id: "plain", title: "메모 없음", body: "제목 없는 글", props: [] },
+    ] },
+  });
+  const ids = { project_id: project.id, canvas_id: canvas.id };
+  const client = await connect();
+  try {
+    const read = await call(client, "read_canvas", { ...ids, sections: ["소품", "## 장소"] });
+    assert.equal(read.isError, false, JSON.stringify(read.value));
+    assert.deepEqual(read.value.nodes.map((node) => [node.id, node.body, node.body_length, node.sections?.map((part) => part.text)]), [
+      ["dock", undefined, dock.length, ["## 장소\n부두 창고.\n### 세부\n녹슨 기중기.", "## 소품\n- 손전등"]],
+      ["roof", undefined, roof.length, ["## 소품\n- 밧줄"]],
+      ["plain", undefined, "제목 없는 글".length, undefined],
+    ]);
+    assert.deepEqual(read.value.nodes[1].sections[0], { heading: "## 소품", line: 1, text: "## 소품\n- 밧줄" });
+    assert.deepEqual(read.value.headings, [
+      { heading: "## 소품", nodes: 2 }, { heading: "## 장소", nodes: 1 }, { heading: "### 세부", nodes: 1 }, { heading: "## 줄거리", nodes: 1 },
+    ]);
+    assert.equal(read.value.unmatched, undefined);
+    // A full read stays as it was: whole bodies, no headings.
+    const full = await call(client, "read_canvas", ids);
+    assert.deepEqual([full.value.nodes[0].body, full.value.headings], [dock, undefined]);
+
+    // bodies picks the nodes, sections the parts; an unknown heading comes back named.
+    const some = await call(client, "read_canvas", { ...ids, bodies: ["roof"], sections: ["줄거리", "결말"] });
+    assert.deepEqual(some.value.nodes.map((node) => [node.id, node.sections?.map((part) => part.heading) ?? null]), [["dock", null], ["roof", ["## 줄거리"]], ["plain", null]]);
+    assert.deepEqual(some.value.unmatched, ["결말"]);
+
+    // Unchanged since: only the asked texts, not the structure again.
+    const again = await call(client, "read_canvas", { ...ids, sections: ["소품"], known_revision: read.value.revision });
+    assert.deepEqual(again.value, {
+      revision: read.value.revision, unchanged: true, view: null,
+      nodes: [
+        { id: "dock", sections: [{ heading: "## 소품", line: 5, text: "## 소품\n- 손전등" }], body_length: dock.length },
+        { id: "roof", sections: [{ heading: "## 소품", line: 1, text: "## 소품\n- 밧줄" }], body_length: roof.length },
+      ],
+    });
+    const bodyAgain = await call(client, "read_canvas", { ...ids, bodies: ["plain"], known_revision: read.value.revision });
+    assert.deepEqual(bodyAgain.value.nodes, [{ id: "plain", body: "제목 없는 글" }]);
+    const missing = await call(client, "read_canvas", { ...ids, sections: ["결말"], known_revision: read.value.revision });
+    assert.deepEqual([missing.value.nodes, missing.value.unmatched, missing.value.headings.length], [[], ["결말"], 4]);
+
+    // A section is the body's own text: a piece of it edits the body, and find_text names each line's section.
+    const edited = await call(client, "edit_canvas", {
+      ...ids, revision: read.value.revision, changes: { update_nodes: [{ id: "roof", edits: [{ old_text: "- 밧줄", new_text: "- 밧줄\n- 갈고리" }] }] },
+    });
+    assert.equal(edited.isError, false, JSON.stringify(edited.value));
+    const found = await call(client, "find_text", { ...ids, query: "갈고리" });
+    assert.deepEqual(found.value.matches.map((match) => [match.id, match.line, match.section]), [["roof", 3, "## 소품"]]);
+    const title = await call(client, "find_text", { ...ids, query: "부두" });
+    assert.deepEqual(title.value.matches.map((match) => [match.field, match.section]), [["title", undefined], ["body", "## 장소"]]);
+  } finally {
+    await client.close();
+  }
+});
+
 test("create_canvas, image candidates, view_image and set_final_image", async () => {
   const { project, canvas } = await seededCanvas();
   const client = await connect();
