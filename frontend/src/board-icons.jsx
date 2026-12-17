@@ -5,6 +5,7 @@ const paths = {
   fitHeight: "M5 3.5h14M5 20.5h14M12 7v10M9 9.5l3-3 3 3M9 14.5l3 3 3-3",
   images: "M7.5 7.5h13v12h-13zM3.5 16.5v-12h13M8 16.5l3.5-3.5 3 3 2-2 3.5 3.5",
   release: "M13 4.5H3.5v15H13M9 12h11.5M17.5 9l3 3-3 3",
+  memo: "M4.5 3.5h15v11l-5 5h-10zM14.5 19.5v-5h5M8 8h8M8 11.5h5",
 };
 
 export function BoardIcon({ icon, size = 19 }) {

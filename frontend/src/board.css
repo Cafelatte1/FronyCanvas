@@ -280,6 +280,30 @@
   opacity: 0; transition: opacity .1s;
 }
 .node-edit-actions .icon-tool[data-tip]:is(:hover, :focus-visible)::after { opacity: 1; transition-delay: .15s; }
+.node-edit-actions .icon-tool[aria-pressed=true] { background: var(--memo); color: var(--memo-ink); }
+
+/* A node's memo (FCV-078): a yellow sticky note beside the card, and a tab on the card while it is closed. */
+.node-memo {
+  position: absolute; left: calc(100% + 18px); top: 0; width: 240px; z-index: 4;
+  display: grid; padding: 8px 10px 10px; background: var(--memo); color: var(--memo-ink);
+  border: 1.5px solid var(--memo-edge); border-radius: 3px 3px 14px 3px; box-shadow: 3px 4px 0 var(--shadow);
+  font-family: var(--font-body); cursor: default;
+}
+.node-memo.is-left { left: auto; right: calc(100% + 18px); }
+.node-memo header { display: flex; align-items: center; justify-content: space-between; font-size: 13px; font-weight: 700; }
+.node-memo header button { border: 0; background: transparent; color: inherit; font-size: 18px; line-height: 1; padding: 0 2px; }
+.node-memo textarea {
+  height: 170px; margin-top: 6px; padding: 0; border: 0; background: transparent; color: inherit; resize: none;
+  font: 14px/1.55 var(--font-body); scrollbar-width: thin;
+}
+.node-memo textarea::placeholder { color: inherit; opacity: .6; }
+/* The note itself shows where typing goes, in place of a ring inside it. */
+.workspace .node-memo textarea:focus-visible { outline: none; }
+.node-memo:focus-within { border-color: var(--memo-ink); }
+.node-memo-mark {
+  position: absolute; top: -10px; right: 22px; z-index: 3; display: grid; place-items: center; width: 26px; height: 20px; padding: 0;
+  background: var(--memo); color: var(--memo-ink); border: 1.5px solid var(--memo-edge); border-radius: 4px;
+}
 
 /* Selection panel (FCV-019): the selected element's details, right of the canvas */
 .selection-panel {

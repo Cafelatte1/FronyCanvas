@@ -76,7 +76,7 @@ export function withUsedFiles(board) {
   return { ...board, files: usedFiles(board) };
 }
 
-const nodeContent = new Set(["title", "body", "image", "type", "props"]);
+const nodeContent = new Set(["title", "body", "image", "type", "props", "memo"]);
 const containerContent = new Set(["title", "type", "props"]);
 const containerGeometry = new Set(["x", "y", "width", "fill", "stroke", "color"]);
 

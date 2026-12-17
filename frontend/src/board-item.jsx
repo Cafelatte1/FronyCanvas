@@ -66,9 +66,9 @@ function InlineActions({ children }) {
 
 // A toolbar button whose name shows at once as a tooltip in the interface's look, in place of the browser's
 // late `title` (FCV-054).
-function ToolButton({ label, icon, onClick }) {
+function ToolButton({ label, icon, onClick, pressed }) {
   return (
-    <button type="button" className="board-tool icon-tool" aria-label={label} data-tip={label} onClick={onClick}>
+    <button type="button" className="board-tool icon-tool" aria-label={label} data-tip={label} aria-pressed={pressed} onClick={onClick}>
       <BoardIcon icon={icon} size={16} />
     </button>
   );
@@ -197,9 +197,40 @@ function CardContent({ node, role, src, imageStatus, editing, update, firstEdit,
   );
 }
 
+// A node's memo (FCV-078): a yellow sticky note beside the card, apart from its body, written in place. It opens
+// right of the card, or left of it when the canvas has no room on the right.
+function NodeMemo({ id, memo, update, close }) {
+  const note = useRef(null);
+  const [left, setLeft] = useState(false);
+  useLayoutEffect(() => {
+    const box = note.current.getBoundingClientRect();
+    const area = note.current.closest(".react-flow").getBoundingClientRect();
+    const card = note.current.parentElement.getBoundingClientRect();
+    if (box.right > area.right && card.left - area.left > area.right - card.right) setLeft(true);
+  }, []);
+  return (
+    <aside className={`node-memo nodrag nopan nowheel${left ? " is-left" : ""}`} aria-label={t("메모")} ref={note}
+      onClick={stop} onDoubleClick={stop} onContextMenu={stop}>
+      <header>
+        <span>{t("메모")}</span>
+        <button type="button" aria-label={t("메모 닫기")} onClick={close}>×</button>
+      </header>
+      <textarea aria-label={t("노드 메모")} placeholder={t("이 노드에 남길 메모")} autoFocus maxLength={textLimits.memo}
+        value={memo ?? ""} onChange={(event) => update(id, { memo: event.target.value || undefined })}
+        onKeyDown={(event) => {
+          if (event.key !== "Escape") return;
+          event.stopPropagation();
+          close();
+        }} />
+    </aside>
+  );
+}
+
 // A story node: an index card with its type chip, first props and Markdown body.
 export const NodeCard = memo(function NodeCard({ data, selected, isConnectable, dragging }) {
-  const { node, look, src, role, dark, editing, update, finish, pickImage, openImages, imageStatus, release, reportFit } = data;
+  const {
+    node, look, src, role, dark, editing, update, finish, pickImage, openImages, imageStatus, release, reportFit, memoOpen, toggleMemo,
+  } = data;
   const { id } = node;
   const { width, height, roughness, strokeWidth } = look;
   const connectable = isConnectable && !editing;
@@ -291,6 +322,7 @@ export const NodeCard = memo(function NodeCard({ data, selected, isConnectable, 
             <ToolButton label={src ? t("대표 이미지 변경") : t("대표 이미지 추가")} icon="image" onClick={() => pickImage(id)} />
             <ToolButton label={t("이미지 작업")} icon="images" onClick={() => openImages(id)} />
             <ToolButton label={t("높이 맞춤")} icon="fitHeight" onClick={() => fitHeight()} />
+            <ToolButton label={t("메모")} icon="memo" pressed={memoOpen} onClick={() => toggleMemo(id)} />
             {release && (
               // Dragging a node to its container's edge grows the container, so leaving it is a button (FCV-053).
               <ToolButton label={t("컨테이너에서 빼기")} icon="release" onClick={() => release(id)} />
@@ -298,6 +330,13 @@ export const NodeCard = memo(function NodeCard({ data, selected, isConnectable, 
           </InlineActions>
         )}
       </FlowHandles>
+      {memoOpen ? <NodeMemo id={id} memo={node.memo} update={update} close={() => toggleMemo(id)} /> : node.memo && (
+        // A closed memo leaves a yellow tab on the card's top edge, which opens it again.
+        <button type="button" className="node-memo-mark nodrag" aria-label={t("메모 열기")} title={t("메모 열기")}
+          onClick={(event) => { stop(event); toggleMemo(id); }} onDoubleClick={stop}>
+          <BoardIcon icon="memo" size={13} />
+        </button>
+      )}
     </div>
   );
 });
