@@ -5,7 +5,7 @@ import { fitHeightLimit, nodeTextSizes, textLimits } from "../../shared/board-gr
 import { BoardIcon } from "./board-icons.jsx";
 import { k, locale, t } from "./i18n.js";
 import { MarkdownText } from "./markdown.jsx";
-import { useRefSuggest } from "./node-refs.jsx";
+import { RefStrip, useRefSuggest } from "./node-refs.jsx";
 import { sketchFontFamily } from "./sketch-fonts.js";
 import { canvasInk, rectangleRadius, sceneRadius, sketchShape } from "./sketch-shapes.js";
 
@@ -127,7 +127,7 @@ function FlowHandles({ connectable, children }) {
 // `scroll` keeps how far down the body was read or edited, as a ratio, since the textarea and the rendered text
 // differ in height: entering or leaving editing opens the other at the same place (FCV-046).
 // The final image shows large under the title at its own ratio (FCV-069); there is no thumbnail view (FCV-080).
-function CardContent({ node, role, src, imageStatus, editing, update, firstEdit, image, imageHeight, scroll, editAt }) {
+function CardContent({ node, role, src, imageStatus, pictures, editing, update, firstEdit, image, imageHeight, scroll, editAt }) {
   const { id } = node;
   useGrowingField(firstEdit, editing && node.title);
   const body = useRef(null);
@@ -169,6 +169,7 @@ function CardContent({ node, role, src, imageStatus, editing, update, firstEdit,
         </div>
       ) : <div className="scene-fit-image" style={{ height: imageHeight }} />)}
       {imageStatus && <p className="scene-image-status" title={t("두 번 클릭해 이미지 작업")}>{imageStatus}</p>}
+      <RefStrip pictures={pictures} />
       {editing ? (
         <>
           <textarea className="node-inline-body nodrag nopan nowheel" aria-label={t("노드 설명 (Markdown)")} ref={body} onScroll={keepScroll}
@@ -310,7 +311,7 @@ export const NodeCard = memo(function NodeCard({ data, selected, isConnectable, 
   const inlineProps = editing ? {
     onClick: stop, onDoubleClick: stop, onContextMenu: stop, onKeyDown: finishWith(finish),
   } : undefined;
-  const face = { node, role, src, imageStatus, update };
+  const face = { node, role, src, imageStatus, pictures: data.pictures, update };
 
   return (
     <div className={`flow-item type-node${selected ? " is-selected" : ""}${editing ? " is-editing" : ""}`}

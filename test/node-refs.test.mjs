@@ -52,3 +52,22 @@ test("problems list broken mentions, duplicate refs and refs that are not one na
   assert.deepEqual(links.get("dock"), [{ node: "script", line: 2 }]);
   assert.equal(links.get("odd"), undefined);
 });
+
+test("a node's picture row lists what the nodes related to it name, once each, with a final image (FCV-087)", async () => {
+  const { relatedPictures } = await import("../shared/node-refs.mjs");
+  const nodes = [
+    node("scene", "", undefined), node("script", "@등대지기 [미소]: 안녕.\n[배경: @부두]\n@부두 다시 @없음 @빈그림", undefined),
+    node("next", "", undefined), node("nextScript", "[배경: @창고]", undefined),
+    { ...node("smile", "", "등대지기_미소"), image: "f1" }, { ...node("dock", "", "부두"), image: "f2" },
+    { ...node("store", "", "창고"), image: "f3" }, node("blank", "", "빈그림"),
+  ];
+  const edges = [
+    { id: "a", from: "scene", to: "script", directed: false }, { id: "b", from: "scene", to: "next" },
+    { id: "c", from: "nextScript", to: "next", directed: false },
+  ];
+  const pictures = relatedPictures(nodes, edges);
+  assert.deepEqual(pictures.get("scene"), [{ ref: "등대지기_미소", id: "smile" }, { ref: "부두", id: "dock" }]);
+  assert.deepEqual(pictures.get("next"), [{ ref: "창고", id: "store" }]);
+  // The script's own mentions show inline; the scene's empty body names nothing back.
+  assert.equal(pictures.get("script"), undefined);
+});

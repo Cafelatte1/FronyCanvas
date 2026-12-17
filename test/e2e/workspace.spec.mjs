@@ -2413,6 +2413,41 @@ test("typing @ in a body offers the canvas's refs, picked by keys or a click, an
   expect((await stored()).nodes[0].body).toBe("첫 줄\n[배경: @부두_새벽]\n@등대지기: 안녕. mail@부 @부");
 });
 
+test("a scene card shows the pictures its related script names as a row that previews and leads to them (FCV-087)", async ({ page, request }, info) => {
+  const name = `Picture row ${info.project.name}`;
+  const ref = (value) => [{ key: "ref", value }];
+  const [a, b] = await Promise.all([noiseImage(120, 80), noiseImage(80, 120)]);
+  const file = (data) => ({ mimeType: "image/png", name: "noise.png", dataURL: "data:image/png;base64," + data.toString("base64") });
+  const { project, canvas } = await canvasWith(request, name, boardV2({
+    nodes: [
+      node("scene", "부두 장면", { body: "밤의 부두." }), node("script", "부두 대본", { body: "@등대지기 [미소]: 어서 와.\n[배경: @부두]\n@부두" }),
+      node("smile", "등대지기 미소", { props: ref("등대지기_미소"), image: "fa" }), node("dock", "부두 밤", { props: ref("부두"), image: "fb" }),
+    ],
+    edges: [edge("rel", "scene", "script", { directed: false })],
+    layout: {
+      scene: { x: 40, y: 40, width: 300, height: 260 }, script: { x: 40, y: 360, width: 300, height: 200 },
+      smile: { x: 420, y: 40, width: 220, height: 240 }, dock: { x: 420, y: 340, width: 220, height: 240 },
+    },
+    files: { fa: file(a), fb: file(b) },
+  }));
+  await open(page, project, canvas);
+  const scene = page.locator('[data-item-id="scene"]');
+  const row = scene.getByRole("list", { name: "연결된 노드가 부르는 그림" });
+  await expect(row.getByRole("img")).toHaveCount(2);
+  expect(await row.getByRole("img").evaluateAll((images) => images.map((image) => image.alt))).toEqual(["@등대지기_미소", "@부두"]);
+  // The script's own mentions show in its body, not as a row.
+  await expect(page.locator('[data-item-id="script"] .ref-strip')).toHaveCount(0);
+
+  await row.getByRole("img").nth(1).hover();
+  await expect(page.getByRole("tooltip").getByText("부두 밤")).toBeVisible();
+  await row.getByRole("img").nth(1).click();
+  const selected = (id) => page.locator(`.react-flow__node[data-id="${id}"]`);
+  await expect(selected("scene")).toHaveClass(/selected/);
+  await row.getByRole("img").nth(1).click({ modifiers: ["ControlOrMeta"] });
+  await expect(selected("dock")).toHaveClass(/selected/);
+  await expect(selected("scene")).not.toHaveClass(/selected/);
+});
+
 test("a canvas opens fitted to its content, far from the origin too, and again after a reload (FCV-076)", async ({ page, request }, info) => {
   const name = `Fit open ${info.project.name}`;
   const { project, canvas } = await canvasWith(request, name, boardV2({

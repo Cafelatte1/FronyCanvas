@@ -94,3 +94,28 @@ export function backlinks(nodes) {
   }
   return links;
 }
+
+// The pictures a node's related nodes name (FCV-087): for each node, the nodes with a final image that the bodies
+// of nodes joined to it by an undirected connection (a relation, such as a scene and its script) name, as
+// [{ ref, id }] in edge then body order, each once, never the node itself. Its own body's mentions show inline
+// already, and a directed connection leads the story on, so neither adds to it. A mention naming several nodes
+// or none adds nothing.
+export function relatedPictures(nodes, edges) {
+  const byId = new Map(nodes.map((node) => [node.id, node]));
+  const index = refIndex(nodes);
+  const pictures = new Map();
+  for (const edge of edges) {
+    if (edge.directed !== false) continue;
+    for (const [self, other] of [[edge.from, edge.to], [edge.to, edge.from]]) {
+      if (!byId.has(self) || !byId.has(other)) continue;
+      const list = pictures.get(self) ?? [];
+      for (const item of mentionsOf(byId.get(other).body)) {
+        const { ref, ids } = resolveMention(index, item);
+        if (ids.length !== 1 || ids[0] === self || !byId.get(ids[0]).image || list.some((picture) => picture.id === ids[0])) continue;
+        list.push({ ref, id: ids[0] });
+      }
+      if (list.length) pictures.set(self, list);
+    }
+  }
+  return pictures;
+}
