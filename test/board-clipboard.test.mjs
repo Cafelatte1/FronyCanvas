@@ -92,3 +92,10 @@ test("a fragment that refers to stored images keeps its refs when pasted or dupl
   assert.deepEqual(next.nodes.map((item) => item.image), [stored, stored, stored, stored]);
   assert.deepEqual(next.files, {});
 });
+
+test("a node's memo goes along when copied, pasted or duplicated (FCV-078)", () => {
+  const board = { ...emptyBoard(), nodes: [node("a", { memo: "owner note" })], layout: { a: { x: 0, y: 0 } } };
+  const fragment = readClipboardText(clipboardText(selectedComponents(board, ["a"])));
+  const { board: next } = insertComponents(board, fragment, { x: 25, y: 25 });
+  assert.deepEqual(next.nodes.map((item) => item.memo), ["owner note", "owner note"]);
+});

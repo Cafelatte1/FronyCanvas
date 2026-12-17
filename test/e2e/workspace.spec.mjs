@@ -2186,7 +2186,8 @@ test("a node saved as a template makes new nodes from the canvas menu, and the p
 test("a node's memo opens from its toolbar as a yellow note, saves with the node and leaves a tab on the card when closed (FCV-078)", async ({ page, request }, info) => {
   const name = `Memo ${info.project.name}`;
   const { project, canvas, stored } = await canvasWith(request, name, boardV2({
-    nodes: [node("a", "Scene A", { body: "The body stays." })], layout: { a: { x: 40, y: 40, width: 260, height: 180 } },
+    nodes: [node("a", "Scene A", { body: "The body stays." }), node("b", "Scene B")], edges: [edge("ab", "a", "b")],
+    layout: { a: { x: 40, y: 40, width: 260, height: 180 }, b: { x: 420, y: 40, width: 260, height: 180 } },
   }));
   await open(page, project, canvas);
   await panToOrigin(page);
@@ -2198,6 +2199,22 @@ test("a node's memo opens from its toolbar as a yellow note, saves with the node
   await toggle.click();
   await expect(toggle).toHaveAttribute("aria-pressed", "true");
   await expect(note).toBeFocused();
+  // The note lies over the next card and over the selected card's connection to it, wherever the two cross.
+  // A connection moves to its layer when the selection changes, drawn again a frame later.
+  await expect(page.locator('.react-flow__edge[data-id="ab"]')).toHaveCount(1);
+  const crossing = await page.locator(".node-memo").evaluate((memo) => {
+    const box = memo.getBoundingClientRect();
+    const path = document.querySelector('.react-flow__edge[data-id="ab"] path');
+    const matrix = path.getScreenCTM();
+    const points = [];
+    for (let at = 0; at <= path.getTotalLength(); at += 3) {
+      const point = path.getPointAtLength(at).matrixTransform(matrix);
+      if (point.x > box.left + 2 && point.x < box.right - 2 && point.y > box.top + 2 && point.y < box.bottom - 2) points.push(point);
+    }
+    return { points: points.length, covered: points.every((point) => memo.contains(document.elementFromPoint(point.x, point.y))) };
+  });
+  expect(crossing.points).toBeGreaterThan(5);
+  expect(crossing.covered).toBe(true);
   await page.keyboard.type("Check the ending lines");
   await savedPill(page);
   expect((await stored()).nodes[0]).toMatchObject({ body: "The body stays.", memo: "Check the ending lines" });
