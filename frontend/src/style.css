@@ -243,6 +243,7 @@ body { margin: 0; }
 .notes textarea, .markdown { width: 100%; min-height: 325px; padding: 20px; line-height: 1.65; }
 .notes textarea { resize: vertical; font-family: ui-monospace, monospace; }
 .templates { padding-top: 0; }
+.templates-count { color: var(--muted); font-size: 14px; }
 .templates-hint, .templates-empty, .template-meta { margin: 0 0 12px; color: var(--muted); font-size: 14px; }
 .template-list { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
 .template-row { padding: 12px 14px; border: 1.5px solid var(--line); border-radius: 12px; background: var(--card); }

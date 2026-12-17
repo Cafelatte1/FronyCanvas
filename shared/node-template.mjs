@@ -5,7 +5,7 @@ import { validateBoard } from "./board.mjs";
 import { textLimits } from "./board-graph.js";
 
 export const TEMPLATES_SCHEMA = 1;
-export const templateLimits = { count: 50, name: 50 };
+export const templateLimits = { count: 5, name: 50 };
 // The node layout fields a template keeps: its size and look.
 export const templateLayoutFields = [
   "width", "height", "fill", "stroke", "color", "fontSize", "fontFamily", "textAlign", "roughness", "strokeWidth", "angle",
