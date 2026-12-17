@@ -70,6 +70,35 @@ async function canvasWith(request, name, board) {
   return { stored: async () => (await request.get(`${path}/${canvas.id}`)).json(), project: name, canvas: canvas.name };
 }
 
+// Counts what React draws again, through the DevTools hook it calls on every commit: a host element drew again
+// when its props are a new object. A card is its `.flow-item.type-node` div, a mention its `.node-ref` span and a
+// connection its edge path; mounts are not counted. Add with page.addInitScript before the page loads.
+function countRenders() {
+  const kinds = [["cards", "flow-item type-node"], ["mentions", "node-ref"], ["edges", "react-flow__edge-path"]];
+  const seen = new WeakMap();
+  window.__renders = { cards: 0, mentions: 0, edges: 0 };
+  const visit = (root) => {
+    const stack = [root.current];
+    while (stack.length) {
+      const fiber = stack.pop();
+      if (fiber.child) stack.push(fiber.child);
+      if (fiber.sibling) stack.push(fiber.sibling);
+      const props = fiber.memoizedProps;
+      if (typeof fiber.type !== "string" || typeof props?.className !== "string" || !fiber.stateNode) continue;
+      const kind = kinds.find(([, name]) => props.className.includes(name));
+      if (!kind || seen.get(fiber.stateNode) === props) continue;
+      if (seen.has(fiber.stateNode)) window.__renders[kind[0]] += 1;
+      seen.set(fiber.stateNode, props);
+    }
+  };
+  window.__REACT_DEVTOOLS_GLOBAL_HOOK__ = {
+    supportsFiber: true, renderers: new Map(), inject: () => 1, checkDCE() {},
+    onCommitFiberRoot: (_id, root) => visit(root), onCommitFiberUnmount() {}, onPostCommitFiberRoot() {},
+  };
+}
+const renders = (page) => page.evaluate(() => ({ ...window.__renders }));
+const resetRenders = (page) => page.evaluate(() => { window.__renders = { cards: 0, mentions: 0, edges: 0 }; });
+
 const savedPill = (page) => expect(page.locator(".board-status > span")).toHaveText("저장됨");
 
 // Drags from the centre of `locator` (or `from`) to a point given in flow coordinates at zoom 1.
@@ -2559,6 +2588,53 @@ test("zoomed out past reading size, a card keeps its title and place but draws n
   await expect.poll(zoom).toBeGreaterThanOrEqual(35);
   await expect(body).toBeVisible();
   await expect(strip).toBeVisible();
+});
+
+// A small canvas of cards whose bodies name each other, joined by connections: what the render counts run on.
+async function mentionCanvas(request, name) {
+  const ref = (value) => [{ key: "ref", value }];
+  return canvasWith(request, name, boardV2({
+    nodes: [
+      node("a", "Scene A", { body: "@mira walks in.\n@oak [rain] is wet." }), node("b", "Scene B", { body: "@mira leaves." }),
+      node("c", "Scene C", { body: "Nobody here." }), node("mira", "Mira", { props: ref("mira") }), node("oak", "Oak", { props: ref("oak") }),
+    ],
+    edges: [edge("ab", "a", "b"), edge("bc", "b", "c"), edge("am", "a", "mira", { directed: false })],
+    layout: {
+      a: { x: 40, y: 40, width: 260, height: 200 }, b: { x: 380, y: 40, width: 260, height: 200 }, c: { x: 720, y: 40, width: 260, height: 200 },
+      mira: { x: 40, y: 320, width: 220, height: 160 }, oak: { x: 380, y: 320, width: 220, height: 160 },
+    },
+  }));
+}
+
+test("a pan or a zoom redraws no card, mention or connection, and the view still rides along with the next save (FCV-090)", async ({ page, request }, info) => {
+  const { project, canvas, stored } = await mentionCanvas(request, `Quiet view ${info.project.name}`);
+  await page.addInitScript(countRenders);
+  await open(page, project, canvas);
+  await expect(page.locator(".node-ref")).toHaveCount(3);
+  await page.waitForTimeout(500);
+  await resetRenders(page);
+  const area = await page.locator(".board-surface").boundingBox();
+  await page.mouse.move(area.x + area.width / 2, area.y + area.height / 2);
+  for (let step = 0; step < 4; step += 1) await page.mouse.wheel(10, 15);
+  await page.waitForTimeout(400);
+  // Around card b, which stays on screen for the edit below.
+  const middle = await page.locator('[data-item-id="b"]').boundingBox();
+  await page.mouse.move(middle.x + middle.width / 2, middle.y + middle.height / 2);
+  await page.keyboard.down("Control");
+  for (let step = 0; step < 3; step += 1) await page.mouse.wheel(0, -20);
+  await page.keyboard.up("Control");
+  await page.waitForTimeout(400);
+  expect(await renders(page)).toEqual({ cards: 0, mentions: 0, edges: 0 });
+  // The view is no revision, but the next content save carries it.
+  const view = await viewOf(page);
+  await page.locator('[data-item-id="b"] .canvas-markdown').dblclick();
+  await page.keyboard.type(" Still.");
+  await page.keyboard.press("Escape");
+  await savedPill(page);
+  const { viewport } = await stored();
+  expect(viewport.x).toBeCloseTo(view.x, 0);
+  expect(viewport.y).toBeCloseTo(view.y, 0);
+  expect(viewport.zoom).toBeCloseTo(view.zoom, 2);
 });
 
 test("a canvas opens fitted to its content, far from the origin too, and again after a reload (FCV-076)", async ({ page, request }, info) => {

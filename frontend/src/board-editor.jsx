@@ -132,6 +132,12 @@ function useBoardDocument(initial, save, steps) {
     setBoard(current.current);
   }, []);
 
+  // Where the view is rides along with the next save but draws nothing, so it is kept out of the rendered board:
+  // putting it there redrew every card and connection after each pan or zoom (FCV-090).
+  const keepViewport = useCallback((viewport) => {
+    current.current = { ...current.current, viewport };
+  }, []);
+
   // Takes in `theirs`, stored elsewhere, under what this tab changed since `base` (FCV-041), and answers
   // { board, changed } or { board: null, conflicts } with the unit keys both sides changed. Undo and redo steps are merged the same way, so an undo never
   // drops what came in; the steps furthest back that no longer merge are dropped.
@@ -156,7 +162,7 @@ function useBoardDocument(initial, save, steps) {
   }, []);
 
   return {
-    board, current, edit, history, replace, rebase, past, future, canUndo: past.current.length > 0, canRedo: future.current.length > 0,
+    board, current, edit, history, replace, keepViewport, rebase, past, future, canUndo: past.current.length > 0, canRedo: future.current.length > 0,
   };
 }
 
@@ -252,7 +258,7 @@ function BoardWorkspace({
     useCallback(() => checkRemote.current(), []), useCallback((base, theirs) => rebaseRemote.current(base, theirs), []));
   // Coming back to a canvas finds it as it was left; a reload from a change elsewhere brings its own view.
   const [returning] = useState(() => active.reloaded ? null : leftOpen.get(path) ?? null);
-  const { board, current, edit, history, replace, rebase, past: pastSteps, future: futureSteps, canUndo, canRedo } = useBoardDocument(
+  const { board, current, edit, history, replace, keepViewport, rebase, past: pastSteps, future: futureSteps, canUndo, canRedo } = useBoardDocument(
     active.board, save.onChange, returning?.etag === active.etag ? returning : null);
   stored.current = (files) => replace((document) => withFileRefs(document, files));
   const flow = useReactFlow();
@@ -1060,7 +1066,7 @@ function BoardWorkspace({
           onMoveEnd={(event, viewport) => {
             // A pan or zoom is no revision (FCV-025): the viewport rides along with the next content save.
             if (!event) return;
-            replace((document) => ({ ...document, viewport }));
+            keepViewport(viewport);
           }}
           minZoom={0.1} maxZoom={4}
           panOnDrag={[0, 1, 2]}
