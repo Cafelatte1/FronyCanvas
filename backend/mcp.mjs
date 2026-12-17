@@ -21,6 +21,7 @@ import { readSet, updateSet } from "./image-sets.mjs";
 import { AuthUnavailable, createVerifier } from "./mcp-auth.mjs";
 import { applyChanges, bodyView, copyElements, counts, editDescription, findText, readView } from "./mcp-edit.mjs";
 import { headingKey, headingTally, headingsOf } from "../shared/markdown-sections.mjs";
+import { refProblems } from "../shared/node-refs.mjs";
 import { fingerprint, recall, remember } from "./read-revisions.mjs";
 import { lockedElements } from "./element-locks.mjs";
 import { ownerView } from "./owner-views.mjs";
@@ -334,6 +335,9 @@ A long canvas need not be read whole. \`find_text\` shows where a phrase appears
 
 Bodies often share Markdown headings (\`## Notes\` in every scene). \`read_canvas\` with \`sections: ["Notes"]\` gives each node (or each node in \`bodies\`) only that section, from its heading to the next heading of the same or a higher level, as \`sections: [{ heading, line, text }]\` beside \`body_length\`; a node without it shows \`body_length\` alone. Headings match by their text, case and \`#\` level ignored, and \`#\` lines inside fenced code are not headings. Any read that leaves body text out lists \`headings\`, each heading on the canvas with how many nodes carry it, and \`unmatched\` names an asked heading no node has. A section is the body's own text, so any piece of it can be an \`old_text\`; but a node read by sections holds more than you saw, so change it with \`edits\`, never a whole \`body\`. \`find_text\` names the \`section\` each body line sits under.
 
+## @ references
+A node can be named by a \`ref\` prop (one name of letters, digits and \`_\`, such as \`ref: harbour_night\`), and a body names it as \`@harbour_night\` at the start of a line or after a space, outside code. The name runs while letters, digits or \`_\` follow, so \`@harbour_night]\` and \`@harbour_night:\` name it but \`@harbour_nights\` does not; it links only to a ref written exactly so. \`@keeper [smile]\` names the node with \`ref: keeper_smile\` when there is one, else \`keeper\`. The app shows each mention with the named node's picture and lists where a node is named. \`read_canvas\` gives \`ref_problems\` when there are any: \`broken\` mentions naming no node, \`duplicates\` (one ref on several nodes; copies keep props, so give a copy its own ref) and \`invalid\` refs that are not one name. To find where a ref is used, \`find_text\` it with its \`@\`.
+
 ## Image candidates
 Outside image generators add candidates to a node through the app's REST API; they cannot be added here.
 - **Retrieval** candidates (the app calls them 시안, Drafts) are coded Draft-01, Draft-02, ..., in any number.
@@ -370,7 +374,7 @@ const tools = [
   },
   {
     name: "read_canvas",
-    description: "Use when the person asks what is on a canvas, wants a plot or branch summarised, asks about a scene or character, or before changing a canvas. Needs project_id and canvas_id from list_projects. Returns the revision (pass it to edit_canvas or set_final_image), start and ends, nodes with their Markdown bodies, containers with their children, edges, the outline in reading order, view (the area the owner's open tab shows, or null) and, per node with image candidates, how many there are and the final one. Read only what you need: bodies picks the nodes whose body comes back (the rest show body_length, [] gives the structure alone); sections gives only the Markdown sections under the named headings (a node read so holds more: change it with edits, never a whole body); known_revision answers only { revision, unchanged: true, view } when nothing changed since, plus the asked bodies or sections. To find a word or name across the canvas use find_text instead. Each node and container also has x, y, width and height in canvas pixels (x and y null until placed); help explains the layout. An element the owner is editing in the app now carries locked_by. Styling is left out.",
+    description: "Use when the person asks what is on a canvas, wants a plot or branch summarised, asks about a scene or character, or before changing a canvas. Needs project_id and canvas_id from list_projects. Returns the revision (pass it to edit_canvas or set_final_image), start and ends, nodes with their Markdown bodies, containers with their children, edges, the outline in reading order, view (the area the owner's open tab shows, or null) and, per node with image candidates, how many there are and the final one. Read only what you need: bodies picks the nodes whose body comes back (the rest show body_length, [] gives the structure alone); sections gives only the Markdown sections under the named headings (a node read so holds more: change it with edits, never a whole body); known_revision answers only { revision, unchanged: true, view } when nothing changed since, plus the asked bodies or sections. To find a word or name across the canvas use find_text instead. Each node and container also has x, y, width and height in canvas pixels (x and y null until placed); help explains the layout. An element the owner is editing in the app now carries locked_by. ref_problems lists @ref mentions naming no node and refs on several nodes. Styling is left out.",
     inputSchema: object({
       project_id: projectId, canvas_id: canvasId,
       bodies: list(nodeId, "Node ids whose Markdown body to include; the other nodes show body_length. Leave out for every body, [] for none."),
@@ -718,9 +722,12 @@ function handlers(store) {
           final: node.image ? { file: node.image, code: locate(set, node.image)?.code ?? null } : null,
         };
       }
+      // Mentions that name no node and refs on more than one node, only when there are any (FCV-084).
+      const problems = Object.entries(refProblems(board.nodes)).filter(([, items]) => items.length);
       return text({
         revision, name: canvas.name, view, ...lockedView(key, readView(board, bodies, sections)),
-        ...(partial && { headings: headingTally(board.nodes) }), ...missed, images,
+        ...(partial && { headings: headingTally(board.nodes) }), ...missed,
+        ...(problems.length && { ref_problems: Object.fromEntries(problems) }), images,
       });
     },
 
