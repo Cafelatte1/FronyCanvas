@@ -29,7 +29,7 @@ import { ContainerCard, NodeCard } from "./board-item.jsx";
 import { StoryEdge } from "./board-edge.jsx";
 import { edgeRoutes } from "../../shared/edge-route.js";
 import { templateFrom } from "../../shared/node-template.mjs";
-import { RefContext, RefPreview, useRefCanvas } from "./node-refs.jsx";
+import { RefContext, RefLiveContext, RefPreview, useRefCanvas } from "./node-refs.jsx";
 import { relatedPictures } from "../../shared/node-refs.mjs";
 import { k, t } from "./i18n.js";
 import "./board.css";
@@ -947,6 +947,7 @@ function BoardWorkspace({
 
   return (
     <RefContext.Provider value={refCanvas.value}>
+    <RefLiveContext.Provider value={refCanvas.live}>
     <div className="board-workspace" inert={busy ? "" : undefined} ref={workspace}
       onBlur={() => setTimeout(() => { void checkRemote.current(); })}>
       <input ref={fileInput} className="board-image-input" type="file" hidden
@@ -1121,6 +1122,7 @@ function BoardWorkspace({
 
       <RefPreview preview={refCanvas.preview} />
     </div>
+    </RefLiveContext.Provider>
     </RefContext.Provider>
   );
 }

@@ -12,6 +12,9 @@ export const moveKey = (event) => macLike ? event.metaKey : event.ctrlKey;
 
 // What mentions on the open canvas resolve against: { index, nodeOf, reveal, srcOf, show, hide }.
 export const RefContext = createContext(null);
+// The same, as a ref that never changes, for the body field: subscribing would draw the field again with the card's
+// old text on every keystroke, before the flow hands it the new one, and move the caret to the end (FCV-086).
+export const RefLiveContext = createContext(null);
 
 export function useRefCanvas(nodes, reveal, srcOf) {
   const [preview, setPreview] = useState(null);
@@ -27,7 +30,9 @@ export function useRefCanvas(nodes, reveal, srcOf) {
     };
   }, [nodes, reveal, srcOf]);
   useEffect(() => () => clearTimeout(closing.current), []);
-  return { value, preview };
+  const live = useRef(value);
+  live.current = value;
+  return { value, live, preview };
 }
 
 // value index → offset in `source`, each character matched to the next equal one from `from` to `to` (a list or a
@@ -241,7 +246,7 @@ function caretPoint(field, position) {
 // Suggests the canvas's refs while an @mention is typed in `field` (a ref to a textarea), and writes the chosen one
 // in place of what was typed. Spread `fieldProps` on the textarea and render `list`.
 export function useRefSuggest(field, text, write) {
-  const refs = useContext(RefContext);
+  const live = useContext(RefLiveContext);
   const [open, setOpen] = useState(null);
   const caretTo = useRef(null);
   // The mention just picked or dismissed, so the list does not open again on it until something else is typed.
@@ -253,8 +258,17 @@ export function useRefSuggest(field, text, write) {
     caretTo.current = null;
   }, [text, field]);
 
+  // Checked a moment after the event, once the card holds the typed text: a state change during the keystroke
+  // would draw the field with the card's old text and move the caret to the end.
+  const timer = useRef(null);
+  useEffect(() => () => clearTimeout(timer.current), []);
   function refresh() {
+    clearTimeout(timer.current);
+    timer.current = setTimeout(check, 0);
+  }
+  function check() {
     const element = field.current;
+    const refs = live?.current;
     if (!refs || !element || element.selectionStart !== element.selectionEnd) return setOpen(null);
     const typed = typedMention(element.value, element.selectionStart);
     if (typed && settled.current?.from === typed.from && settled.current.query === typed.query) return setOpen(null);
