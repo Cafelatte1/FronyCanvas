@@ -19,7 +19,8 @@ import { isSnapshotId, listHistory, readSnapshot } from "./board-history.mjs";
 import { isFileId, meta as fileMeta, read as readFileBytes } from "./file-store.mjs";
 import { readSet, updateSet } from "./image-sets.mjs";
 import { AuthUnavailable, createVerifier } from "./mcp-auth.mjs";
-import { applyChanges, copyElements, counts, editDescription, findText, readView } from "./mcp-edit.mjs";
+import { applyChanges, bodyView, copyElements, counts, editDescription, findText, readView } from "./mcp-edit.mjs";
+import { headingKey, headingTally, headingsOf } from "../shared/markdown-sections.mjs";
 import { fingerprint, recall, remember } from "./read-revisions.mjs";
 import { lockedElements } from "./element-locks.mjs";
 import { ownerView } from "./owner-views.mjs";
@@ -285,7 +286,7 @@ This guide is for FronyCanvas ${packageInfo.version}. If a tool named here is mi
 - \`list_projects\`: every project and canvas with ids and counts. Start here; never ask the person for an id. A canvas marked \`legacy\` (an old drawing not yet opened in the app) or \`damaged\` has no counts and cannot be read here.
 - \`read_project\`: a project's description, its \`revision\`, and canvases.
 - \`edit_project_description\`: change a project's description, by edits or whole.
-- \`read_canvas\`: a canvas's content, its \`revision\`, the reading-order \`outline\` and a per-node summary of image candidates. \`bodies\` limits which node bodies come back; \`known_revision\` answers only \`unchanged\` when nothing changed.
+- \`read_canvas\`: a canvas's content, its \`revision\`, the reading-order \`outline\` and a per-node summary of image candidates. \`bodies\` limits which node bodies come back and \`sections\` which Markdown sections; \`known_revision\` answers only \`unchanged\` when nothing changed.
 - \`find_text\`: where a word or phrase appears on a canvas, line by line, with the \`revision\`.
 - \`create_project\`, \`create_canvas\`: a new project, a new empty canvas.
 - \`rename_project\`, \`rename_canvas\`: a new name.
@@ -327,7 +328,9 @@ The owner arranges the canvas on purpose (the flow's direction, notes set aside)
 - A drag in the app changes only the \`geometry\` of what was dragged, so it stops your edit only when you place the same element (see **Revisions**).
 
 ## Reading only what you need
-A long canvas need not be read whole. \`find_text\` shows where a phrase appears (titles, bodies, props), one entry per line with up to 40 characters around it, cut without a marker so any piece of it can be an \`old_text\`, plus the \`revision\`: enough to write \`edits\` and call \`edit_canvas\` directly. \`read_canvas\` with \`bodies: [ids]\` returns those node bodies only and \`body_length\` for the rest; \`bodies: []\` gives the structure alone. Pass \`known_revision\` to get just \`{ revision, unchanged: true, view }\` when nothing changed since.
+A long canvas need not be read whole. \`find_text\` shows where a phrase appears (titles, bodies, props), one entry per line with up to 40 characters around it, cut without a marker so any piece of it can be an \`old_text\`, plus the \`revision\`: enough to write \`edits\` and call \`edit_canvas\` directly. \`read_canvas\` with \`bodies: [ids]\` returns those node bodies only and \`body_length\` for the rest; \`bodies: []\` gives the structure alone. Pass \`known_revision\` to get just \`{ revision, unchanged: true, view }\` when nothing changed since; with \`bodies\` or \`sections\` as well, that answer carries the asked texts as \`nodes\`, without the structure again.
+
+Bodies often share Markdown headings (\`## Notes\` in every scene). \`read_canvas\` with \`sections: ["Notes"]\` gives each node (or each node in \`bodies\`) only that section, from its heading to the next heading of the same or a higher level, as \`sections: [{ heading, line, text }]\` beside \`body_length\`; a node without it shows \`body_length\` alone. Headings match by their text, case and \`#\` level ignored, and \`#\` lines inside fenced code are not headings. Any read that leaves body text out lists \`headings\`, each heading on the canvas with how many nodes carry it, and \`unmatched\` names an asked heading no node has. A section is the body's own text, so any piece of it can be an \`old_text\`; but a node read by sections holds more than you saw, so change it with \`edits\`, never a whole \`body\`. \`find_text\` names the \`section\` each body line sits under.
 
 ## Image candidates
 Outside image generators add candidates to a node through the app's REST API; they cannot be added here.
@@ -365,10 +368,14 @@ const tools = [
   },
   {
     name: "read_canvas",
-    description: "Use when the person asks what is on a canvas, wants a plot or branch summarised, asks about a scene or character, or before changing a canvas. Needs project_id and canvas_id from list_projects. Returns the revision (pass it to edit_canvas or set_final_image), start and ends, nodes with their Markdown bodies, containers with their children, edges, the outline in reading order, view (the area the owner's open tab shows, or null) and, per node with image candidates, how many there are and the final one. Read only what you need: bodies picks the nodes whose body comes back (the rest show body_length, [] gives the structure alone), and known_revision answers only { revision, unchanged: true, view } when nothing changed since. To find a word or name across the canvas use find_text instead. Each node and container also has x, y, width and height in canvas pixels (x and y null until placed); help explains the layout. An element the owner is editing in the app now carries locked_by. Styling is left out.",
+    description: "Use when the person asks what is on a canvas, wants a plot or branch summarised, asks about a scene or character, or before changing a canvas. Needs project_id and canvas_id from list_projects. Returns the revision (pass it to edit_canvas or set_final_image), start and ends, nodes with their Markdown bodies, containers with their children, edges, the outline in reading order, view (the area the owner's open tab shows, or null) and, per node with image candidates, how many there are and the final one. Read only what you need: bodies picks the nodes whose body comes back (the rest show body_length, [] gives the structure alone); sections gives only the Markdown sections under the named headings (a node read so holds more: change it with edits, never a whole body); known_revision answers only { revision, unchanged: true, view } when nothing changed since, plus the asked bodies or sections. To find a word or name across the canvas use find_text instead. Each node and container also has x, y, width and height in canvas pixels (x and y null until placed); help explains the layout. An element the owner is editing in the app now carries locked_by. Styling is left out.",
     inputSchema: object({
       project_id: projectId, canvas_id: canvasId,
       bodies: list(nodeId, "Node ids whose Markdown body to include; the other nodes show body_length. Leave out for every body, [] for none."),
+      sections: {
+        type: "array", minItems: 1, maxItems: 50, items: { type: "string", minLength: 1, maxLength: 200 },
+        description: "Markdown heading names (\"Notes\" or \"## Notes\"; case and # level ignored): each node, or each node in bodies, gives only those sections, as sections: [{ heading, line, text }] beside body_length, never its whole body.",
+      },
       known_revision: string("A revision you already read; if the canvas still has it, the answer is only { revision, unchanged: true, view }.", { pattern: "^[0-9a-f]{64}$", maxLength: 64 }),
     }, ["project_id", "canvas_id"]),
     annotations: { readOnlyHint: true },
@@ -678,14 +685,26 @@ function handlers(store) {
       return text({ revision: written.revision, ...(edited.length && { edited }) });
     },
 
-    async read_canvas({ project_id, canvas_id, bodies, known_revision }) {
+    async read_canvas({ project_id, canvas_id, bodies, sections, known_revision }) {
       const { path, canvas, board, etag } = await readBoard(project_id, canvas_id);
       const revision = toRevision(etag);
-      const view = ownerView(`${project_id}/${canvas_id}`);
-      if (known_revision === revision) return text({ revision, unchanged: true, view });
+      const key = `${project_id}/${canvas_id}`;
+      const view = ownerView(key);
       bodies?.forEach((id, index) => {
         if (!board.nodes.some((node) => node.id === id)) failWith("unknown_node", `bodies[${index}]: no node "${id}" on this canvas; read_canvas with bodies: [] lists every node id.`);
       });
+      const partial = bodies !== undefined || sections !== undefined;
+      // An asked heading no node has comes back named, with the canvas's headings to choose from (FCV-082).
+      const present = sections && new Set(board.nodes.flatMap((node) => headingsOf(node.body).headings.map((heading) => headingKey(heading.text))));
+      const unmatched = sections?.filter((name) => !present.has(headingKey(name))) ?? [];
+      const missed = unmatched.length ? { unmatched } : {};
+      if (known_revision === revision) {
+        if (!partial) return text({ revision, unchanged: true, view });
+        // Nothing changed since: only the asked bodies or sections, not the structure read before (FCV-082).
+        const bodyOf = bodyView(board, bodies, sections);
+        const nodes = board.nodes.map((node) => ({ id: node.id, ...bodyOf(node) })).filter((item) => item.body !== undefined || item.sections);
+        return text({ revision, unchanged: true, view, ...lockedView(key, { nodes }), ...missed, ...(unmatched.length && { headings: headingTally(board.nodes) }) });
+      }
       const images = {};
       for (const node of board.nodes) {
         if (!isNodeId(node.id)) continue;
@@ -697,7 +716,10 @@ function handlers(store) {
           final: node.image ? { file: node.image, code: locate(set, node.image)?.code ?? null } : null,
         };
       }
-      return text({ revision, name: canvas.name, view, ...lockedView(`${project_id}/${canvas_id}`, readView(board, bodies)), images });
+      return text({
+        revision, name: canvas.name, view, ...lockedView(key, readView(board, bodies, sections)),
+        ...(partial && { headings: headingTally(board.nodes) }), ...missed, images,
+      });
     },
 
     async find_text({ project_id, canvas_id, query }) {

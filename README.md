@@ -39,6 +39,7 @@ With the MCP listener on, Claude (claude.ai on the web and phone, Claude Desktop
 - **Edits merge.** You and the AI can work on the same canvas at once. Changes combine element by element and field by field; only when both of you changed the same field of the same element does the second edit stop, and nothing is lost.
 - **What you are editing is yours.** The node you are typing in, or the element whose details you are changing, is locked against AI edits until your last change is saved. The AI is told to try again a few seconds later.
 - **Every AI edit is a version** in the canvas's **History**, so any of them can be undone.
+- **Reading by heading.** When bodies share Markdown headings (`## Notes` in every scene), the AI can read just those sections across the canvas instead of every whole body.
 
 ### Setup
 

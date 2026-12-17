@@ -8,6 +8,7 @@ import {
   updateContent,
 } from "../shared/board-graph.js";
 import { validateBoard } from "../shared/board.mjs";
+import { headingKey, headingsOf, sectionOfLine, sectionsOf } from "../shared/markdown-sections.mjs";
 
 export class ChangeError extends Error {
   constructor(path, message, code = "invalid_change") {
@@ -89,19 +90,31 @@ function geometryView(board, id) {
   return round({ x: null, y: null, width, height: board.layout[id]?.height ?? nodeSize[1] });
 }
 
-// The board as the AI reads it: content and each node's and container's drawn frame, no styling, viewport or
-// decorations. With `bodies`, a list of node ids, only those nodes carry their Markdown body and the rest show
-// its length (FCV-037).
-export function readView(board, bodies) {
+// What of a node's body a read gives: the whole body, or with `bodies` (node ids) only those nodes' bodies and the
+// rest's length (FCV-037). With `sections` (heading names) a node gives only those Markdown sections beside its
+// length, never as `body`, so a part is never sent back as a whole body (FCV-082).
+export function bodyView(board, bodies, sections) {
   const withBody = bodies && new Set(bodies);
+  const keys = sections && new Set(sections.map(headingKey));
+  return (node) => {
+    if (withBody && !withBody.has(node.id)) return { body_length: node.body.length };
+    if (!keys) return { body: node.body };
+    const found = sectionsOf(node.body, keys);
+    return found.length ? { sections: found, body_length: node.body.length } : { body_length: node.body.length };
+  };
+}
+
+// The board as the AI reads it: content and each node's and container's drawn frame, no styling, viewport or
+// decorations, and each node's body as `bodyView` gives it.
+export function readView(board, bodies, sections) {
+  const bodyOf = bodyView(board, bodies, sections);
   const parentOf = new Map(board.containers.flatMap((container) => container.nodes.map((id) => [id, container.id])));
   const typed = (element) => element.type === undefined ? {} : { type: element.type };
   return {
     start: board.start,
     ends: board.ends,
     nodes: board.nodes.map((node) => ({
-      id: node.id, title: node.title, ...typed(node),
-      ...(!withBody || withBody.has(node.id) ? { body: node.body } : { body_length: node.body.length }), props: node.props,
+      id: node.id, title: node.title, ...typed(node), ...bodyOf(node), props: node.props,
       image: node.image ?? null, container: parentOf.get(node.id) ?? null, ...geometryView(board, node.id),
     })),
     containers: board.containers.map((container) => ({
@@ -492,7 +505,7 @@ export function findText(board, query) {
   const matches = [];
   let total = 0;
   let lines = 0;
-  const search = (kind, element, field, value) => String(value ?? "").split(/\r?\n/).forEach((line, index) => {
+  const search = (kind, element, field, value, headings) => String(value ?? "").split(/\r?\n/).forEach((line, index) => {
     const found = [...line.matchAll(pattern)];
     if (!found.length) return;
     total += found.length;
@@ -503,14 +516,16 @@ export function findText(board, query) {
     const end = last - first > shownChars ? first + found[0][0].length : last;
     const from = Math.max(0, first - contextChars);
     const to = Math.min(line.length, end + contextChars);
+    // A body line names the Markdown heading it sits under, when there is one (FCV-082).
+    const section = headings && sectionOfLine(headings, index + 1);
     matches.push({
-      kind, id: element.id, title: element.title, field, line: index + 1, count: found.length,
+      kind, id: element.id, title: element.title, field, line: index + 1, ...(section && { section }), count: found.length,
       text: line.slice(from, to),
     });
   });
   const searchElement = (kind, element, body) => {
     search(kind, element, "title", element.title);
-    if (body) search(kind, element, "body", element.body);
+    if (body) search(kind, element, "body", element.body, headingsOf(element.body).headings);
     for (const prop of element.props ?? []) search(kind, element, `props.${prop.key}`, prop.value);
   };
   board.nodes.forEach((node) => searchElement("node", node, true));
