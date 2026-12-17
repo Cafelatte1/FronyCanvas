@@ -424,3 +424,8 @@
 .ref-suggest li[aria-selected=true] { background: var(--accent-tint); }
 .ref-suggest strong { color: var(--accent); }
 .ref-suggest span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12px; }
+/* The pictures a card's related nodes name (FCV-087). */
+.ref-strip { display: flex; align-items: center; gap: 4px; margin: 6px 0 2px; overflow: hidden; }
+.ref-strip-item { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border: 1px solid var(--line); border-radius: 5px; overflow: hidden; background: var(--desk); font-size: 10px; }
+.ref-strip-item img { width: 100%; height: 100%; object-fit: cover; }
+.ref-strip-more { flex: none; color: var(--muted); font-size: 12px; }

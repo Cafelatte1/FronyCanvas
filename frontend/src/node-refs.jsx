@@ -309,3 +309,31 @@ export function useRefSuggest(field, text, write) {
   );
   return { fieldProps, list, refresh };
 }
+
+// A card's row of the pictures its related nodes name (FCV-087): each previews on hover and, like a mention, goes to
+// its node on Ctrl+click (Cmd+click on a Mac), a plain click staying the card's.
+const stripLimit = 8;
+export function RefStrip({ pictures }) {
+  const refs = useContext(RefContext);
+  if (!pictures?.length) return null;
+  const shown = pictures.slice(0, stripLimit);
+  return (
+    <div className="ref-strip" role="list" aria-label={t("연결된 노드가 부르는 그림")}>
+      {shown.map((item) => (
+        <span key={item.id} className="ref-strip-item" role="listitem" data-ref={item.ref}
+          onPointerEnter={(event) => refs?.show({ ref: item.ref, tag: null, rect: event.currentTarget.getBoundingClientRect() })}
+          onPointerLeave={refs?.hide}
+          onClick={(event) => {
+            if (!refs || !moveKey(event)) return;
+            event.stopPropagation();
+            event.preventDefault();
+            refs.close();
+            refs.reveal(item.id);
+          }}>
+          {item.src ? <img src={item.src} alt={`@${item.ref}`} draggable={false} /> : <span>@{item.ref}</span>}
+        </span>
+      ))}
+      {pictures.length > shown.length && <span className="ref-strip-more">+{pictures.length - shown.length}</span>}
+    </div>
+  );
+}

@@ -30,6 +30,7 @@ import { StoryEdge } from "./board-edge.jsx";
 import { edgeRoutes } from "../../shared/edge-route.js";
 import { templateFrom } from "../../shared/node-template.mjs";
 import { RefContext, RefPreview, useRefCanvas } from "./node-refs.jsx";
+import { relatedPictures } from "../../shared/node-refs.mjs";
 import { k, t } from "./i18n.js";
 import "./board.css";
 
@@ -489,6 +490,9 @@ function BoardWorkspace({
         data: { kind: "container", container, look: layout, dark },
       };
     });
+    // The pictures each node's related nodes name, as a row on its card (FCV-087).
+    const pictures = relatedPictures(board.nodes, board.edges);
+    const nodeById = new Map(board.nodes.map((node) => [node.id, node]));
     const cards = board.nodes.map((node) => {
       const parent = containerOf(board, node.id);
       const layout = board.layout[node.id] ?? {};
@@ -516,6 +520,9 @@ function BoardWorkspace({
           alone: selection.items.length === 1 && !selection.links.length,
           imageStatus: imageStatus(imageSets[node.id]), release: parent ? releaseNode : undefined, reportFit,
           memoOpen: memos.has(node.id), toggleMemo,
+          pictures: (pictures.get(node.id) ?? []).map(({ ref, id }) => ({
+            ref, id, title: nodeById.get(id).title, src: imageSrc(board, projectPath, nodeById.get(id).image, { thumb: true }),
+          })),
         },
       };
     });
