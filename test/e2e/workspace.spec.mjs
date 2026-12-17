@@ -2374,7 +2374,7 @@ test("typing @ in a body offers the canvas's refs, picked by keys or a click, an
   const ref = (value) => [{ key: "ref", value }];
   const { project, canvas, stored } = await canvasWith(request, name, boardV2({
     nodes: [
-      node("script", "대본 2", { body: "첫 줄" }), node("dock", "부두 밤", { props: ref("부두") }),
+      node("script", "대본 2", { body: "첫 줄\n끝 줄" }), node("dock", "부두 밤", { props: ref("부두") }),
       node("dock2", "부두 새벽", { props: ref("부두_새벽") }), node("keeper", "등대지기", { props: ref("등대지기") }),
     ],
     layout: { script: { x: 40, y: 40, width: 360, height: 260 }, dock: { x: 460, y: 40 }, dock2: { x: 460, y: 240 }, keeper: { x: 760, y: 40 } },
@@ -2384,7 +2384,8 @@ test("typing @ in a body offers the canvas's refs, picked by keys or a click, an
   await script.locator(".canvas-markdown").dblclick();
   const field = page.getByRole("textbox", { name: "노드 설명 (Markdown)" });
   await expect(field).toBeFocused();
-  await page.keyboard.press("ControlOrMeta+End");
+  // Typed in the middle of the body: the caret stays where the typing is, the list open or not.
+  await field.evaluate((element) => element.setSelectionRange(3, 3));
   await page.keyboard.type("\n[배경: @부");
   const list = page.getByRole("listbox", { name: "참조 제안" });
   await expect(list.getByRole("option")).toHaveText(["@부두부두 밤", "@부두_새벽부두 새벽"]);
@@ -2398,7 +2399,7 @@ test("typing @ in a body offers the canvas's refs, picked by keys or a click, an
   await list.getByRole("option", { name: /@등대지기/ }).click();
   await expect(field).toBeFocused();
   await page.keyboard.type(": 안녕.");
-  await expect(field).toHaveValue("첫 줄\n[배경: @부두_새벽]\n@등대지기: 안녕.");
+  await expect(field).toHaveValue("첫 줄\n[배경: @부두_새벽]\n@등대지기: 안녕.\n끝 줄");
   // No @ after a letter, and Escape closes the list but not the editing.
   await page.keyboard.type(" mail@부");
   await expect(list).toHaveCount(0);
@@ -2410,7 +2411,7 @@ test("typing @ in a body offers the canvas's refs, picked by keys or a click, an
   await page.keyboard.press("Escape");
   await expect(field).toHaveCount(0);
   await savedPill(page);
-  expect((await stored()).nodes[0].body).toBe("첫 줄\n[배경: @부두_새벽]\n@등대지기: 안녕. mail@부 @부");
+  expect((await stored()).nodes[0].body).toBe("첫 줄\n[배경: @부두_새벽]\n@등대지기: 안녕. mail@부 @부\n끝 줄");
 });
 
 test("a scene card shows the pictures its related script names as a row that previews and leads to them (FCV-087)", async ({ page, request }, info) => {
