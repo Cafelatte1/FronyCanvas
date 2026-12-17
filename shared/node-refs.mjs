@@ -1,6 +1,6 @@
 // @ref mentions in node bodies (FCV-084). A node is named by its `ref` property (letters, digits and _), and a
 // body names it as `@ref` at the start of a line or right after whitespace, outside code; the name runs while
-// letters, digits or _ follow, so `@능선]` and `@능선:` name 능선 but `@능선이` names 능선이. A mention links only
+// letters, digits or _ follow, so `@부두]` and `@부두:` name 부두 but `@부두에` names 부두에. A mention links only
 // to a ref written exactly so: a typo shows as broken instead of landing on a near name. One ref on two nodes is
 // a duplicate, shown and reported but never refused, since copies, templates and pastes repeat props.
 // `@ref [tag]` names the node `ref_tag` when the canvas has it (an expression, a pose), else `ref`.
