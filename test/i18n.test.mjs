@@ -13,7 +13,7 @@ const frontendFiles = readdirSync(new URL("frontend/src/", root))
 // Every message the server can send to the app, and the shared helpers whose messages it shows.
 const messageFiles = [
   "backend/index.mjs", "backend/project-archive.mjs", "backend/image-sets.mjs", "backend/file-store.mjs",
-  "backend/externalize.mjs", "shared/image-set.mjs", "shared/board.mjs", "shared/board-graph.js",
+  "backend/externalize.mjs", "shared/image-set.mjs", "shared/board.mjs", "shared/board-graph.js", "shared/node-template.mjs",
 ];
 
 // Korean allowed outside t() in frontend/src, each with its reason.

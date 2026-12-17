@@ -1302,15 +1302,15 @@ test("a reload reopens the project and canvas that were open, and falls back whe
   await expect(canvasButton(page, canvas.name)).toHaveAttribute("aria-current", "page");
   await expect(page.locator('[data-item-id="a"]')).toBeVisible();
 
-  await button(page, "프로젝트 설명").click();
+  await button(page, "프로젝트 홈").click();
   await expect(page).toHaveURL(new RegExp(`/#/${project.id}$`));
   await page.reload();
-  await expect(button(page, "프로젝트 설명")).toHaveAttribute("aria-current", "page");
+  await expect(button(page, "프로젝트 홈")).toHaveAttribute("aria-current", "page");
 
   // A canvas in the trash leaves its project open; a project that does not exist leaves the list.
   await request.put(`${path}/${canvas.id}/archive`, { data: { archived: true } });
   await reopen(`/#/${project.id}/${canvas.id}`);
-  await expect(button(page, "프로젝트 설명")).toHaveAttribute("aria-current", "page");
+  await expect(button(page, "프로젝트 홈")).toHaveAttribute("aria-current", "page");
   await expect(page).toHaveURL(new RegExp(`/#/${project.id}$`));
   await reopen("/#/00000000-0000-0000-0000-000000000000/missing");
   await expect(page.locator(".project-card").filter({ hasText: name })).toBeVisible();
@@ -2122,6 +2122,54 @@ async function panBy(page, dx, dy) {
   await page.mouse.up();
 }
 
+test("a node saved as a template makes new nodes from the canvas menu, and the project home renames and deletes it (FCV-077)", async ({ page, request }, info) => {
+  const name = `Templates ${info.project.name}`;
+  const { project, canvas, stored } = await canvasWith(request, name, boardV2({
+    nodes: [node("model", "Scene form", { type: "scene", body: "## Overview\n- place:\n\n## Beats\n1. ", props: [{ key: "mood", value: "calm" }] })],
+    layout: { model: { x: 40, y: 40, width: 420, height: 300, fill: "#fff3c4" } },
+  }));
+  await open(page, project, canvas);
+  await panToOrigin(page);
+  const menu = page.getByRole("menu");
+  await page.locator('[data-item-id="model"]').click({ button: "right" });
+  await menu.getByRole("menuitem", { name: "템플릿으로 저장" }).click();
+  await expect(page.locator(".board-status")).toContainText("템플릿 ‘Scene form’을 저장했어요");
+
+  // The canvas menu offers it under 노드 만들기, and the node it makes carries its content, size and look.
+  await page.locator(".board-surface").click({ button: "right", position: { x: 620, y: 120 } });
+  await expect(menu.getByRole("menuitem")).toHaveText([/노드 만들기/, /Scene form/, /컨테이너 만들기/, /붙여넣기/]);
+  await menu.getByRole("menuitem", { name: "Scene form" }).click();
+  await expect(page.getByRole("textbox", { name: "노드 제목" })).toHaveValue("Scene form");
+  await page.keyboard.press("Escape");
+  await savedPill(page);
+  const board = await stored();
+  expect(board.nodes).toHaveLength(2);
+  const made = board.nodes.find((item) => item.id !== "model");
+  expect(made).toMatchObject({ title: "Scene form", type: "scene", body: "## Overview\n- place:\n\n## Beats\n1. ", props: [{ key: "mood", value: "calm" }] });
+  expect(board.layout[made.id]).toMatchObject({ width: 420, height: 300, fill: "#fff3c4" });
+
+  // Saving a node of the same name again replaces the template.
+  await page.locator('[data-item-id="model"]').click({ button: "right" });
+  await menu.getByRole("menuitem", { name: "템플릿으로 저장" }).click();
+  await expect(page.locator(".board-status")).toContainText("템플릿 ‘Scene form’을 새 내용으로 바꿨어요");
+
+  await button(page, "프로젝트 홈").click();
+  const templates = page.getByRole("region", { name: "노드 템플릿" });
+  await expect(templates.getByRole("heading", { name: "Scene form" })).toBeVisible();
+  await expect(templates.locator(".template-meta")).toHaveText("scene · 속성 1개");
+  await templates.getByRole("button", { name: "이름 변경" }).click();
+  await templates.getByRole("textbox", { name: "템플릿 이름" }).fill("장면");
+  await page.keyboard.press("Enter");
+  await expect(templates.getByRole("heading", { name: "장면" })).toBeVisible();
+  await page.reload();
+  await expect(templates.getByRole("heading", { name: "장면" })).toBeVisible();
+  page.once("dialog", (dialog) => dialog.accept());
+  await templates.getByRole("button", { name: "삭제" }).click();
+  await expect(templates.getByText("아직 템플릿이 없어요.")).toBeVisible();
+  await page.reload();
+  await expect(templates.getByText("아직 템플릿이 없어요.")).toBeVisible();
+});
+
 test("a canvas opens fitted to its content, far from the origin too, and again after a reload (FCV-076)", async ({ page, request }, info) => {
   const name = `Fit open ${info.project.name}`;
   const { project, canvas } = await canvasWith(request, name, boardV2({
@@ -2279,7 +2327,7 @@ test("the description takes in an AI's change on focus, and a stale save is refu
   await notes.focus();
   await expect(notes).toHaveValue("AI가 쓴 소개");
   await notes.fill("내가 고친 소개");
-  await page.locator(".notes-head h2").click();
+  await page.getByRole("heading", { name: "프로젝트 설명" }).click();
   await outside("AI가 다시 쓴 소개");
   await button(page, "설명 저장").click();
   await expect(page.getByText("다른 곳에서 프로젝트 설명이 바뀌었어요")).toBeVisible();

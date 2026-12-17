@@ -41,7 +41,7 @@
 
 /* Context menu */
 .board-component-menu {
-  position: fixed; z-index: 12; min-width: 210px;
+  position: fixed; z-index: 12; min-width: 210px; max-width: 360px; max-height: calc(100vh - 12px); overflow-y: auto;
   display: grid; gap: 2px; padding: 6px; border: 1.5px solid var(--ink); border-radius: 12px;
   background: var(--card); box-shadow: 4px 5px 0 var(--shadow);
 }
@@ -54,7 +54,7 @@
 .board-component-menu .menu-create { background: var(--accent-tint); color: var(--accent); font-weight: 700; }
 .board-component-menu .menu-create:hover, .board-component-menu .menu-create:focus-visible { background: var(--accent-tint); outline-offset: -2px; }
 .menu-create::before { content: "＋"; content: "＋" / ""; margin-inline-end: 6px; }
-.menu-create > span:first-child { margin-inline-end: auto; }
+.menu-create > span:first-child { margin-inline-end: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .board-component-menu .error-text, .board-status .error-text, .board-notice.error-text { color: var(--danger); }
 .board-component-menu :is(kbd, .menu-hint) { color: var(--muted); font: inherit; font-weight: 400; font-size: 12px; }
 .board-notice { padding: 7px 14px; background: var(--notice); border-bottom: 1.5px solid var(--line); font-size: 13px; }

@@ -24,6 +24,7 @@ Open [http://127.0.0.1:5000](http://127.0.0.1:5000). Pass `stop`, `status` or `l
 ## Using the canvas
 
 - **Nodes.** Right-click an empty spot and choose **Create node**; an empty canvas also shows the button. Double-click a node to write its title and Markdown body in place: the caret lands on the line you double-clicked. A click on the empty canvas or Esc ends editing.
+- **Templates.** Right-click a node and choose **Save as template** to reuse its title, type, properties, body, size and colours; the menu on an empty spot then lists each template under **Create node**. Saving a node whose title matches a template replaces it. **Project home** shows the project's description and its templates, where you rename or delete them.
 - **Containers.** Choose **Create container**, or select several nodes and choose **Group into container**. Nodes move freely inside a container, and it sizes itself around them; drop a node on a container to add it, and use **Take out of container** on the node to remove it.
 - **Connections.** Drag from the handle on a card's right edge to another node or container. A connection is directed by default, leading the story on; turn that off for a relation such as a friendship or a foreshadowing.
 - **Selecting.** A click selects one element and shows its toolbar: **Add cover image**, **Choose image**, **Fit height** and, inside a container, **Take out of container**. Ctrl+click (Cmd+click on a Mac) adds to the selection; Shift+click selects everything that connects the last clicked element to the clicked one; Shift+drag on the empty canvas draws a selection box.
@@ -67,7 +68,7 @@ Projects live in `data/projects/`, which Docker Compose mounts into the containe
 
 - **Saving.** A canvas saves itself after every change; panning and zooming alone save nothing. A canvas opens fitted to all its content, and coming back to one in the same tab keeps the view it had. An open tab takes in changes made elsewhere, in another tab or by an AI, as they land.
 - **History.** A canvas's ⋯ menu opens **History**: earlier versions kept on this computer, any of which **Restore this version** brings back. Backups leave the history out.
-- **Backups.** **Back up project** downloads a `.fronycanvas-project.zip` with the project's canvases, images and image candidates; importing one creates a new project. For a full copy, stop the app and copy the whole `data/` folder.
+- **Backups.** **Back up project** downloads a `.fronycanvas-project.zip` with the project's canvases, templates, images and image candidates; importing one creates a new project. For a full copy, stop the app and copy the whole `data/` folder.
 - **Export and import.** A canvas exports as PNG, SVG or an editable `.fronycanvas.json`. **Import canvas file** opens a `.fronycanvas.json`, or an `.excalidraw` drawing, whose objects become nodes and whose original is kept beside the canvas.
 
 A board request is limited to 48 MiB and a project zip to 1 GiB.

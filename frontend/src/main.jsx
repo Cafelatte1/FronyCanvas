@@ -5,6 +5,7 @@ import { convertExcalidraw } from "./board-import.js";
 import { BoardEditor } from "./board-editor.jsx";
 import { loadBoard } from "./board-model.js";
 import { MarkdownText } from "./markdown.jsx";
+import { ProjectTemplates } from "./project-templates.jsx";
 import { sketchFontCss } from "./sketch-fonts.js";
 import { cardFontCss } from "./card-fonts.js";
 import { downloadProject, exampleProject, exampleProjectEnglish } from "./project-files.js";
@@ -107,7 +108,6 @@ function Notes({ draft, setDraft, dirty, busy, onSave, onFocusChange }) {
     <section className="notes">
       <div className="notes-head">
         <div>
-          <div className="eyebrow">MARKDOWN</div>
           <h2>{t("프로젝트 설명")}</h2>
         </div>
         <div className="actions">
@@ -307,6 +307,16 @@ function App() {
     if (!dirty) return;
     const { descriptionRevision } = await request(base + "/description", "PUT", { description: draft, revision: project.descriptionRevision });
     setProject((current) => ({ ...current, description: draft, descriptionRevision }));
+  }
+
+  // Node templates (FCV-077): each change answers the project's list as stored.
+  const setTemplates = useCallback((templates) => setProject((current) => current && { ...current, templates }), []);
+  async function renameTemplate(id, name) {
+    setTemplates((await request(`${base}/templates/${id}/name`, "PUT", { name })).templates);
+  }
+  function deleteTemplate(template) {
+    if (!window.confirm(t("'{name}' 템플릿을 삭제할까요?", { name: template.name }))) return;
+    return run(async () => setTemplates((await request(`${base}/templates/${template.id}`, "DELETE")).templates));
   }
 
   async function saveBeforeLeaving() {
@@ -682,7 +692,7 @@ function App() {
                 )}
                 <button className="nav-item" aria-current={!active ? "page" : undefined} disabled={busy}
                   onClick={showDescription}>
-                  {t("프로젝트 설명")}
+                  {t("프로젝트 홈")}
                 </button>
                 <div className="side-heading">
                   <span className="side-label">{t("캔버스")} <span className="side-count">{project.canvases.length}</span></span>
@@ -770,12 +780,16 @@ function App() {
                   busy={busy || settingsOpen || Boolean(historyFor)}
                   path={activePath} projectPath={base} register={register}
                   outlineTarget={outlineTarget} toolbarTarget={toolbarTarget}
-                  colorMode={colorMode} saveCopy={saveCopy}
+                  colorMode={colorMode} saveCopy={saveCopy} templates={project.templates} onTemplates={setTemplates}
                   remote={remoteEtag} reload={(next) => reloadCanvas(active.id, next)} />
               </div>
             ) : (
-              <Notes key={project.id} draft={draft} setDraft={setDraft} dirty={dirty} busy={busy} onSave={() => run(saveNotes)}
-                onFocusChange={notesFocusChanged} />
+              <>
+                <Notes key={project.id} draft={draft} setDraft={setDraft} dirty={dirty} busy={busy} onSave={() => run(saveNotes)}
+                  onFocusChange={notesFocusChanged} />
+                <ProjectTemplates templates={project.templates} busy={busy} onDelete={deleteTemplate}
+                  onRename={(id, name) => run(() => renameTemplate(id, name))} />
+              </>
             )}
           </main>
         </div>
