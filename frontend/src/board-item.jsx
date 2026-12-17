@@ -1,5 +1,5 @@
 import React, { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Handle, NodeResizer, Position } from "@xyflow/react";
+import { Handle, NodeResizer, Position, useStore } from "@xyflow/react";
 import { kindChips, safeColor } from "./board-model.js";
 import { fitHeightLimit, nodeTextSizes, textLimits } from "../../shared/board-graph.js";
 import { BoardIcon } from "./board-icons.jsx";
@@ -197,31 +197,74 @@ function CardContent({ node, role, src, imageStatus, editing, update, firstEdit,
   );
 }
 
-// A node's memo (FCV-078): a yellow sticky note beside the card, apart from its body, written in place. It opens
-// right of the card, or left of it when the canvas has no room on the right.
-function NodeMemo({ id, memo, update, close }) {
+// A node's memo (FCV-078): a yellow sticky note with no title, its Markdown shown until clicked to write in. It
+// opens right of the card, or left of it when the canvas has no room there, until dragged by its top strip; the
+// place it was dragged to stays in the node's layout as memoX, memoY from the card's top-left, until reset.
+function NodeMemo({ id, memo, place, update, close }) {
   const note = useRef(null);
   const [left, setLeft] = useState(false);
+  const [writing, setWriting] = useState(!memo);
+  const [dragged, setDragged] = useState(null);
+  const zoom = useStore((state) => state.transform[2]);
   useLayoutEffect(() => {
+    if (place) return;
     const box = note.current.getBoundingClientRect();
     const area = note.current.closest(".react-flow").getBoundingClientRect();
     const card = note.current.parentElement.getBoundingClientRect();
     if (box.right > area.right && card.left - area.left > area.right - card.right) setLeft(true);
-  }, []);
+  }, [place]);
+
+  function startDrag(event) {
+    if (event.button !== 0 || event.target.closest("button")) return;
+    event.preventDefault();
+    const card = note.current.parentElement.getBoundingClientRect();
+    const box = note.current.getBoundingClientRect();
+    const from = { x: event.clientX, y: event.clientY, left: (box.left - card.left) / zoom, top: (box.top - card.top) / zoom };
+    let to = null;
+    const move = (moving) => {
+      to = { x: Math.round(from.left + (moving.clientX - from.x) / zoom), y: Math.round(from.top + (moving.clientY - from.y) / zoom) };
+      setDragged(to);
+    };
+    const end = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", end);
+      setDragged(null);
+      if (to) update(id, { memoX: to.x, memoY: to.y });
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", end);
+  }
+
+  const at = dragged ?? place;
   return (
-    <aside className={`node-memo nodrag nopan nowheel${left ? " is-left" : ""}`} aria-label={t("메모")} ref={note}
+    <aside className={`node-memo nodrag nopan nowheel${left && !at ? " is-left" : ""}`} aria-label={t("메모")} ref={note}
+      style={at ? { left: at.x, top: at.y, right: "auto" } : undefined}
       onClick={stop} onDoubleClick={stop} onContextMenu={stop}>
-      <header>
-        <span>{t("메모")}</span>
-        <button type="button" aria-label={t("메모 닫기")} onClick={close}>×</button>
-      </header>
-      <textarea aria-label={t("노드 메모")} placeholder={t("이 노드에 남길 메모")} autoFocus maxLength={textLimits.memo}
-        value={memo ?? ""} onChange={(event) => update(id, { memo: event.target.value || undefined })}
-        onKeyDown={(event) => {
-          if (event.key !== "Escape") return;
-          event.stopPropagation();
-          close();
-        }} />
+      <div className="node-memo-bar" title={t("끌어서 옮기기")} onPointerDown={startDrag}>
+        <span className="node-memo-grip" aria-hidden="true">⠿</span>
+        {place && (
+          <button type="button" aria-label={t("메모 위치 초기화")} title={t("메모 위치 초기화")}
+            onClick={() => update(id, { memoX: undefined, memoY: undefined })}>↺</button>
+        )}
+        <button type="button" aria-label={t("메모 닫기")} title={t("메모 닫기")} onClick={close}>×</button>
+      </div>
+      {writing ? (
+        <textarea aria-label={t("노드 메모")} placeholder={t("이 노드에 남길 메모 (Markdown)")} autoFocus maxLength={textLimits.memo}
+          value={memo ?? ""} onChange={(event) => update(id, { memo: event.target.value || undefined })}
+          onBlur={() => setWriting(false)}
+          onKeyDown={(event) => {
+            if (event.key !== "Escape") return;
+            event.stopPropagation();
+            setWriting(false);
+          }} />
+      ) : (
+        // Clicking the shown memo writes in it; a link inside it still opens.
+        <div className="node-memo-text canvas-markdown" role="button" tabIndex={0} aria-label={t("메모 쓰기")}
+          onClick={(event) => { if (!event.target.closest("a")) setWriting(true); }}
+          onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); setWriting(true); } }}>
+          {memo ? <MarkdownText>{memo}</MarkdownText> : <p className="node-memo-empty">{t("눌러서 메모를 쓰세요")}</p>}
+        </div>
+      )}
     </aside>
   );
 }
@@ -330,7 +373,10 @@ export const NodeCard = memo(function NodeCard({ data, selected, isConnectable, 
           </InlineActions>
         )}
       </FlowHandles>
-      {memoOpen ? <NodeMemo id={id} memo={node.memo} update={update} close={() => toggleMemo(id)} /> : node.memo && (
+      {memoOpen ? (
+        <NodeMemo id={id} memo={node.memo} update={update} close={() => toggleMemo(id)}
+          place={look.memoX === undefined ? null : { x: look.memoX, y: look.memoY }} />
+      ) : node.memo && (
         // A closed memo leaves a yellow tab on the card's top edge, which opens it again.
         <button type="button" className="node-memo-mark nodrag" aria-label={t("메모 열기")} title={t("메모 열기")}
           onClick={(event) => { stop(event); toggleMemo(id); }} onDoubleClick={stop}>
