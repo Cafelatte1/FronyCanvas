@@ -234,7 +234,7 @@ function validateLayoutEntry(entry, fields) {
       memoY: () => number(value, -10_000_000, 10_000_000),
       // A height an AI asked to fit to the text, which the next open tab measures (FCV-059).
       fit: () => value === true,
-      // The final image as a thumbnail beside the title; absent, it shows large under the title (FCV-069).
+      // The thumbnail view from FCV-069: still accepted so boards that chose it load, but nothing reads it (FCV-080).
       imageView: () => value === "thumb",
       strokeWidth: () => number(value, 0, 1000),
       roughness: () => number(value, 0, 2),

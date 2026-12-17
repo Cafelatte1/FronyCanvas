@@ -124,22 +124,8 @@ function FlowHandles({ connectable, children }) {
 // `imageHeight` stands a block of that height in for the image, so 높이 맞춤 can measure without waiting for it to load.
 // `scroll` keeps how far down the body was read or edited, as a ratio, since the textarea and the rendered text
 // differ in height: entering or leaving editing opens the other at the same place (FCV-046).
-// The final image shows at its own ratio, large under the title or as a thumbnail beside it (FCV-069); a menu on
-// it switches between the two.
-function ImageViewMenu({ id, thumb, update, shown }) {
-  const choose = (view) => (event) => {
-    event.stopPropagation();
-    update(id, { imageView: view });
-  };
-  return (
-    <span className={`scene-image-menu nodrag nopan${shown ? " is-shown" : ""}`} role="group" aria-label={t("이미지 보기")} onDoubleClick={stop}>
-      <button type="button" aria-pressed={thumb} onClick={choose("thumb")}>{t("썸네일")}</button>
-      <button type="button" aria-pressed={!thumb} onClick={choose(undefined)}>{t("크게")}</button>
-    </span>
-  );
-}
-
-function CardContent({ node, role, src, imageStatus, editing, update, firstEdit, image, imageHeight, scroll, editAt, thumb, menu }) {
+// The final image shows large under the title at its own ratio (FCV-069); there is no thumbnail view (FCV-080).
+function CardContent({ node, role, src, imageStatus, editing, update, firstEdit, image, imageHeight, scroll, editAt }) {
   const { id } = node;
   useGrowingField(firstEdit, editing && node.title);
   const body = useRef(null);
@@ -155,12 +141,6 @@ function CardContent({ node, role, src, imageStatus, editing, update, firstEdit,
   return (
     <>
       <div className="scene-card-head">
-        {src && thumb && (
-          <span className="scene-thumb">
-            <img src={src} alt="" draggable={false} />
-            {menu && <ImageViewMenu id={node.id} thumb update={update} shown={menu.shown} />}
-          </span>
-        )}
         {editing ? (
           <textarea className="node-inline-title nodrag nopan" ref={firstEdit} aria-label={t("노드 제목")} rows={1}
             value={node.title} maxLength={textLimits.title} placeholder={t("제목 없는 노드")}
@@ -178,11 +158,10 @@ function CardContent({ node, role, src, imageStatus, editing, update, firstEdit,
           <PropRows props={node.props} />
         </div>
       )}
-      {((src && !thumb) || imageStatus || editing || node.body) && <hr className="scene-divider" aria-hidden="true" />}
-      {src && !thumb && (imageHeight === undefined ? (
+      {(src || imageStatus || editing || node.body) && <hr className="scene-divider" aria-hidden="true" />}
+      {src && (imageHeight === undefined ? (
         <div className="scene-image">
           <img ref={image} src={src} alt="" draggable={false} />
-          {menu && <ImageViewMenu id={node.id} thumb={false} update={update} shown={menu.shown} />}
         </div>
       ) : <div className="scene-fit-image" style={{ height: imageHeight }} />)}
       {imageStatus && <p className="scene-image-status" title={t("두 번 클릭해 이미지 작업")}>{imageStatus}</p>}
@@ -320,7 +299,7 @@ export const NodeCard = memo(function NodeCard({ data, selected, isConnectable, 
   const inlineProps = editing ? {
     onClick: stop, onDoubleClick: stop, onContextMenu: stop, onKeyDown: finishWith(finish),
   } : undefined;
-  const face = { node, role, src, imageStatus, update, thumb: look.imageView === "thumb" };
+  const face = { node, role, src, imageStatus, update };
 
   return (
     <div className={`flow-item type-node${selected ? " is-selected" : ""}${editing ? " is-editing" : ""}`}
@@ -344,8 +323,7 @@ export const NodeCard = memo(function NodeCard({ data, selected, isConnectable, 
           }}><div className="scene-band" /></div>
           <SketchOutline width={width} height={height} paths={outline} />
           <div className="scene-card-content">
-            <CardContent {...face} editing={editing} firstEdit={firstEdit} image={image} scroll={scroll} editAt={data.editAt}
-              menu={!editing && { shown: selected && data.alone && !dragging }} />
+            <CardContent {...face} editing={editing} firstEdit={firstEdit} image={image} scroll={scroll} editAt={data.editAt} />
           </div>
           {fitting && (
             <div className="scene-card-content scene-fit-measure" ref={measure} aria-hidden="true">
