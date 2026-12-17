@@ -348,11 +348,9 @@ test("estimateHeight grows with the text and the image, from the default height 
   assert.equal(estimateHeight({ title: "끝", body: "가".repeat(3000) }, 244), 1000);
 });
 
-test("a node's image view is a thumbnail or absent, and a thumbnail adds no image height to the estimate (FCV-069)", () => {
+test("a board that chose the thumbnail view still loads, though nothing reads it any more (FCV-069, FCV-080)", () => {
   const withView = (imageView) => board({ nodes: [{ id: "a", title: "A", body: "", props: [], image: "a".repeat(64) }], layout: { a: { x: 0, y: 0, imageView } } });
   assert.equal(validateBoard(withView("thumb")).layout.a.imageView, "thumb");
   assert.throws(() => validateBoard(withView("large")));
   assert.throws(() => validateBoard(withView(true)));
-  const node = { title: "표지", body: "", image: "f" };
-  assert.ok(estimateHeight(node, 244, true) < estimateHeight(node, 244));
 });
