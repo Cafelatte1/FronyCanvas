@@ -70,13 +70,14 @@ async function canvasWith(request, name, board) {
   return { stored: async () => (await request.get(`${path}/${canvas.id}`)).json(), project: name, canvas: canvas.name };
 }
 
-// Counts what React draws again, through the DevTools hook it calls on every commit: a host element drew again
-// when its props are a new object. A card is its `.flow-item.type-node` div, a mention its `.node-ref` span and a
-// connection its edge path; mounts are not counted. Add with page.addInitScript before the page loads.
+// Records what React draws, through the DevTools hook it calls on every commit: a host element is drawn when it
+// mounts or its props are a new object. A card is its `.flow-item.type-node` div (by item id), a connection its
+// edge path (by edge id) and a mention its `.node-ref` span (counted). Add with page.addInitScript before the page
+// loads, and reset once it has.
 function countRenders() {
-  const kinds = [["cards", "flow-item type-node"], ["mentions", "node-ref"], ["edges", "react-flow__edge-path"]];
+  const kinds = [["cards", "flow-item type-node", "data-item-id"], ["mentions", "node-ref"], ["edges", "react-flow__edge-path", "id"]];
   const seen = new WeakMap();
-  window.__renders = { cards: 0, mentions: 0, edges: 0 };
+  window.__renders = { cards: [], mentions: 0, edges: [] };
   const visit = (root) => {
     const stack = [root.current];
     while (stack.length) {
@@ -87,7 +88,9 @@ function countRenders() {
       if (typeof fiber.type !== "string" || typeof props?.className !== "string" || !fiber.stateNode) continue;
       const kind = kinds.find(([, name]) => props.className.includes(name));
       if (!kind || seen.get(fiber.stateNode) === props) continue;
-      if (seen.has(fiber.stateNode)) window.__renders[kind[0]] += 1;
+      const [name, , key] = kind;
+      if (key) window.__renders[name].push(props[key]);
+      else window.__renders[name] += 1;
       seen.set(fiber.stateNode, props);
     }
   };
@@ -96,8 +99,11 @@ function countRenders() {
     onCommitFiberRoot: (_id, root) => visit(root), onCommitFiberUnmount() {}, onPostCommitFiberRoot() {},
   };
 }
-const renders = (page) => page.evaluate(() => ({ ...window.__renders }));
-const resetRenders = (page) => page.evaluate(() => { window.__renders = { cards: 0, mentions: 0, edges: 0 }; });
+const renders = (page) => page.evaluate(() => {
+  const { cards, mentions, edges } = window.__renders;
+  return { cards: [...new Set(cards)].sort(), mentions, edges: [...new Set(edges)].sort() };
+});
+const resetRenders = (page) => page.evaluate(() => { window.__renders = { cards: [], mentions: 0, edges: [] }; });
 
 const savedPill = (page) => expect(page.locator(".board-status > span")).toHaveText("저장됨");
 
@@ -2629,7 +2635,7 @@ test("a pan or a zoom redraws no card, mention or connection, and the view still
   for (let step = 0; step < 3; step += 1) await page.mouse.wheel(0, -20);
   await page.keyboard.up("Control");
   await page.waitForTimeout(400);
-  expect(await renders(page)).toEqual({ cards: 0, mentions: 0, edges: 0 });
+  expect(await renders(page)).toEqual({ cards: [], mentions: 0, edges: [] });
   // The view is no revision, but the next content save carries it.
   const view = await viewOf(page);
   await page.locator('[data-item-id="b"] .canvas-markdown').dblclick();
@@ -2640,6 +2646,45 @@ test("a pan or a zoom redraws no card, mention or connection, and the view still
   expect(viewport.x).toBeCloseTo(view.x, 0);
   expect(viewport.y).toBeCloseTo(view.y, 0);
   expect(viewport.zoom).toBeCloseTo(view.zoom, 2);
+});
+
+test("selecting, typing and dragging redraw only the cards and connections they touch, and a ref change only the mentions it changes (FCV-091)", async ({ page, request }, info) => {
+  const { project, canvas, stored } = await mentionCanvas(request, `Quiet cards ${info.project.name}`);
+  await page.addInitScript(countRenders);
+  await open(page, project, canvas);
+  await expect(page.locator(".node-ref")).toHaveCount(3);
+  await page.waitForTimeout(500);
+  const card = (id) => page.locator(`[data-item-id="${id}"]`);
+  await resetRenders(page);
+  await card("b").locator(".scene-title").click();
+  await expect(card("b")).toHaveClass(/is-selected/);
+  await page.waitForTimeout(300);
+  expect(await renders(page)).toMatchObject({ cards: ["b"], mentions: 0 });
+  await card("b").locator(".canvas-markdown").dblclick();
+  await page.waitForTimeout(300);
+  await resetRenders(page);
+  await page.keyboard.type(" Rain.");
+  await page.waitForTimeout(300);
+  expect(await renders(page)).toMatchObject({ cards: ["b"], mentions: 0 });
+  await page.keyboard.press("Escape");
+  await savedPill(page);
+  await page.waitForTimeout(300);
+  // The dragged card and its own connections are drawn again, nothing else.
+  await resetRenders(page);
+  await dragTo(page, card("b").locator(".scene-title"), { x: 500, y: 100 });
+  await page.waitForTimeout(300);
+  expect(await renders(page)).toEqual({ cards: ["b"], mentions: 0, edges: ["ab", "bc"] });
+  // Deleting oak breaks the one mention naming it; the two naming mira stay as drawn.
+  await card("oak").locator(".scene-title").click();
+  await page.waitForTimeout(300);
+  await resetRenders(page);
+  await page.keyboard.press("Backspace");
+  await expect(card("oak")).toHaveCount(0);
+  await expect(card("a").locator('.node-ref[data-ref="oak"]')).toHaveClass(/is-broken/);
+  await expect(card("a").locator('.node-ref[data-ref="mira"]')).toHaveClass(/is-linked/);
+  expect((await renders(page)).mentions).toBe(1);
+  await savedPill(page);
+  expect((await stored()).nodes.map((node) => node.id)).toEqual(["a", "b", "c", "mira"]);
 });
 
 test("a canvas opens fitted to its content, far from the origin too, and again after a reload (FCV-076)", async ({ page, request }, info) => {

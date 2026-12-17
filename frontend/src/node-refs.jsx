@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { backlinks, mentionsOf, refIndex, refOf, resolveMention } from "../../shared/node-refs.mjs";
 import { t } from "./i18n.js";
@@ -10,7 +10,9 @@ import { t } from "./i18n.js";
 export const macLike = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "");
 export const moveKey = (event) => macLike ? event.metaKey : event.ctrlKey;
 
-// What mentions on the open canvas resolve against: { index, nodeOf, reveal, srcOf, show, hide }.
+// What mentions on the open canvas resolve against: { index, nodeOf, reveal, srcOf, subscribe, show, hide }. The
+// value never changes, its fields read the canvas as it is now, and `subscribe` tells mentions the refs changed, so
+// a change redraws only the mentions whose link it changed, not every one on the canvas (FCV-091).
 export const RefContext = createContext(null);
 // The same, as a ref that never changes, for the body field: subscribing would draw the field again with the card's
 // old text on every keystroke, before the flow hands it the new one, and move the caret to the end (FCV-086).
@@ -19,16 +21,26 @@ export const RefLiveContext = createContext(null);
 export function useRefCanvas(nodes, reveal, srcOf) {
   const [preview, setPreview] = useState(null);
   const closing = useRef(null);
-  const value = useMemo(() => {
-    const byId = new Map(nodes.map((node) => [node.id, node]));
-    return {
-      index: refIndex(nodes), nodeOf: (id) => byId.get(id), reveal, srcOf,
-      show: (next) => { clearTimeout(closing.current); setPreview(next); },
-      hide: () => { clearTimeout(closing.current); closing.current = setTimeout(() => setPreview(null), 200); },
-      hold: () => clearTimeout(closing.current),
-      close: () => { clearTimeout(closing.current); setPreview(null); },
-    };
-  }, [nodes, reveal, srcOf]);
+  const index = useMemo(() => refIndex(nodes), [nodes]);
+  const byId = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes]);
+  const now = useRef(null);
+  now.current = { index, byId, reveal, srcOf };
+  const listeners = useRef(new Set());
+  useLayoutEffect(() => { for (const listener of listeners.current) listener(); }, [index]);
+  const [value] = useState(() => ({
+    get index() { return now.current.index; },
+    nodeOf: (id) => now.current.byId.get(id),
+    reveal: (id) => now.current.reveal(id),
+    srcOf: (file) => now.current.srcOf(file),
+    subscribe: (listener) => {
+      listeners.current.add(listener);
+      return () => listeners.current.delete(listener);
+    },
+    show: (next) => { clearTimeout(closing.current); setPreview(next); },
+    hide: () => { clearTimeout(closing.current); closing.current = setTimeout(() => setPreview(null), 200); },
+    hold: () => clearTimeout(closing.current),
+    close: () => { clearTimeout(closing.current); setPreview(null); },
+  }));
   useEffect(() => () => clearTimeout(closing.current), []);
   const live = useRef(value);
   live.current = value;
@@ -99,15 +111,17 @@ export function rehypeMentions() {
 }
 
 const stateOf = (ids) => ids.length === 0 ? "broken" : ids.length > 1 ? "duplicate" : "linked";
+const subscribeNone = () => () => {};
 
 export function RefMention({ node: _node, children, ...props }) {
   const refs = useContext(RefContext);
   const ref = props["data-ref"];
   const tag = props["data-tag"];
   const offsets = { "data-offset": props["data-offset"], "data-offset-end": props["data-offset-end"] };
+  // Drawn again only when what it names changes state, not on every change to the canvas (FCV-091).
+  const state = useSyncExternalStore(refs?.subscribe ?? subscribeNone,
+    () => refs && stateOf(resolveMention(refs.index, { ref, tag }).ids));
   if (!refs) return <span {...offsets}>{children}</span>;
-  const { ids } = resolveMention(refs.index, { ref, tag });
-  const state = stateOf(ids);
   return (
     <span {...offsets} className={`node-ref is-${state}`} data-ref={ref}
       onPointerEnter={(event) => refs.show({ ref, tag, rect: event.currentTarget.getBoundingClientRect() })}
@@ -118,6 +132,7 @@ export function RefMention({ node: _node, children, ...props }) {
         event.stopPropagation();
         event.preventDefault();
         refs.close();
+        const { ids } = resolveMention(refs.index, { ref, tag });
         if (ids.length) refs.reveal(ids[0]);
       }}>
       {children}

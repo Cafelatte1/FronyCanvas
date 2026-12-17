@@ -36,8 +36,14 @@ const withoutCode = (line) => line.replace(/(`+)(?:(?!\1)[\s\S])*?\1/g, (span) =
 
 // Every mention in `body` as { ref, tag, line, start, end }: line counted from 1, start and end offsets in the body
 // covering `@ref` and, when given, its ` [tag]`.
+// Bodies parsed lately: a canvas changes one body a keystroke, and the others need no parsing again (FCV-091).
+// Callers only read what mentionsOf returns.
+const parsed = new Map();
+
 export function mentionsOf(body) {
   const text = String(body ?? "");
+  const known = parsed.get(text);
+  if (known) return known;
   const found = [];
   let fence = null;
   let offset = 0;
@@ -57,6 +63,8 @@ export function mentionsOf(body) {
     }
     offset += line.length + 1;
   });
+  if (parsed.size >= 1000) parsed.clear();
+  parsed.set(text, found);
   return found;
 }
 
