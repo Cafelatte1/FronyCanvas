@@ -2369,6 +2369,50 @@ test("@ref mentions on a card show what they name, preview it on hover, move the
   }
 });
 
+test("typing @ in a body offers the canvas's refs, picked by keys or a click, and Escape closes only the list (FCV-086)", async ({ page, request }, info) => {
+  const name = `Ref suggest ${info.project.name}`;
+  const ref = (value) => [{ key: "ref", value }];
+  const { project, canvas, stored } = await canvasWith(request, name, boardV2({
+    nodes: [
+      node("script", "대본 2", { body: "첫 줄" }), node("dock", "부두 밤", { props: ref("부두") }),
+      node("dock2", "부두 새벽", { props: ref("부두_새벽") }), node("keeper", "등대지기", { props: ref("등대지기") }),
+    ],
+    layout: { script: { x: 40, y: 40, width: 360, height: 260 }, dock: { x: 460, y: 40 }, dock2: { x: 460, y: 240 }, keeper: { x: 760, y: 40 } },
+  }));
+  await open(page, project, canvas);
+  const script = page.locator('[data-item-id="script"]');
+  await script.locator(".canvas-markdown").dblclick();
+  const field = page.getByRole("textbox", { name: "노드 설명 (Markdown)" });
+  await expect(field).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+End");
+  await page.keyboard.type("\n[배경: @부");
+  const list = page.getByRole("listbox", { name: "참조 제안" });
+  await expect(list.getByRole("option")).toHaveText(["@부두부두 밤", "@부두_새벽부두 새벽"]);
+  await expect(field).toHaveAttribute("aria-expanded", "true");
+  await page.keyboard.press("ArrowDown");
+  await expect(list.getByRole("option", { selected: true })).toContainText("@부두_새벽");
+  await page.keyboard.press("Enter");
+  await expect(list).toHaveCount(0);
+  await page.keyboard.type("]\n@등");
+  // A click picks too; the field keeps its focus and the caret follows the name.
+  await list.getByRole("option", { name: /@등대지기/ }).click();
+  await expect(field).toBeFocused();
+  await page.keyboard.type(": 안녕.");
+  await expect(field).toHaveValue("첫 줄\n[배경: @부두_새벽]\n@등대지기: 안녕.");
+  // No @ after a letter, and Escape closes the list but not the editing.
+  await page.keyboard.type(" mail@부");
+  await expect(list).toHaveCount(0);
+  await page.keyboard.type(" @부");
+  await expect(list).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(list).toHaveCount(0);
+  await expect(field).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(field).toHaveCount(0);
+  await savedPill(page);
+  expect((await stored()).nodes[0].body).toBe("첫 줄\n[배경: @부두_새벽]\n@등대지기: 안녕. mail@부 @부");
+});
+
 test("a canvas opens fitted to its content, far from the origin too, and again after a reload (FCV-076)", async ({ page, request }, info) => {
   const name = `Fit open ${info.project.name}`;
   const { project, canvas } = await canvasWith(request, name, boardV2({
