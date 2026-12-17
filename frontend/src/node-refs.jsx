@@ -280,15 +280,34 @@ export function useRefSuggest(field, text, write) {
       active: previous?.from === typed.from && previous.query === typed.query ? previous.active : 0,
     } : null);
   }
+  // Hangul is typed through an input method: the last syllable is still being composed when an option is picked.
+  const composing = useRef(false);
+  const applying = useRef(null);
+  useEffect(() => () => clearTimeout(applying.current), []);
   function pick(item) {
-    const value = field.current.value;
-    caretTo.current = open.from + 1 + item.name.length;
-    settled.current = { from: open.from, query: item.name };
-    write(`${value.slice(0, open.from)}@${item.name}${value.slice(open.caret)}`);
+    clearTimeout(timer.current);
     setOpen(null);
+    if (!composing.current) return apply(item);
+    // That syllable is committed first, or the input method would write it again after the name; the name then
+    // replaces the mention as it stands once committed.
+    field.current.blur();
+    field.current.focus({ preventScroll: true });
+    // Its own timer: committing fires a change, whose list check must not cancel the pick.
+    clearTimeout(applying.current);
+    applying.current = setTimeout(() => apply(item), 0);
+  }
+  function apply(item) {
+    const element = field.current;
+    const caret = element?.selectionStart;
+    const typed = element && typedMention(element.value, caret);
+    if (!typed) return;
+    caretTo.current = typed.from + 1 + item.name.length;
+    settled.current = { from: typed.from, query: item.name };
+    write(`${element.value.slice(0, typed.from)}@${item.name}${element.value.slice(caret)}`);
   }
   function onKeyDown(event) {
-    if (!open || event.nativeEvent.isComposing) return;
+    // The keys work mid-composition too, so a syllable being composed never has to be finished by hand first.
+    if (!open) return;
     const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
     if (step) {
       event.preventDefault();
@@ -306,6 +325,8 @@ export function useRefSuggest(field, text, write) {
 
   const fieldProps = {
     onKeyDown, onSelect: refresh, onBlur: () => setOpen(null),
+    onCompositionStart: () => { composing.current = true; },
+    onCompositionEnd: () => { composing.current = false; refresh(); },
     "aria-autocomplete": "list", "aria-expanded": open ? "true" : "false", "aria-controls": open ? listId : undefined,
     "aria-activedescendant": open ? `${listId}-${open.active}` : undefined,
   };

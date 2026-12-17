@@ -2356,6 +2356,15 @@ test("@ref mentions on a card show what they name, preview it on hover, move the
   expect(body.slice(0, caret).split("\n").length).toBe(3);
   expect(body.slice(caret - 1, caret + 2)).toContain("오");
   await page.keyboard.press("Escape");
+  // On a mention itself too: the caret lands in its name, on its line.
+  await expect(field).toHaveCount(0);
+  await mentions.nth(1).dblclick();
+  await expect(field).toBeFocused();
+  const onName = await field.evaluate((element) => element.selectionStart);
+  expect(body.slice(0, onName).split("\n").length).toBe(2);
+  expect(onName).toBeGreaterThanOrEqual(body.indexOf("@부두"));
+  expect(onName).toBeLessThanOrEqual(body.indexOf("@부두") + 3);
+  await page.keyboard.press("Escape");
 
   // Readable in both themes.
   for (const theme of ["light", "dark"]) {
@@ -2447,6 +2456,45 @@ test("a scene card shows the pictures its related script names as a row that pre
   await row.getByRole("img").nth(1).click({ modifiers: ["ControlOrMeta"] });
   await expect(selected("dock")).toHaveClass(/selected/);
   await expect(selected("scene")).not.toHaveClass(/selected/);
+});
+
+test("the @ list works while a Hangul syllable is still being composed: it opens, the keys and a click pick once (FCV-086)", async ({ page, request }, info) => {
+  // Composition is driven through Chromium's DevTools protocol, as a Korean input method would.
+  test.skip(info.project.name !== "chromium", "IME composition is simulated through CDP");
+  const name = `Ref IME ${info.project.name}`;
+  const ref = (value) => [{ key: "ref", value }];
+  const { project, canvas } = await canvasWith(request, name, boardV2({
+    nodes: [
+      node("script", "대본 3", { body: "첫 줄" }), node("dock", "부두 밤", { props: ref("부두") }),
+      node("dock2", "부두 새벽", { props: ref("부두_새벽") }), node("keeper", "등대지기", { props: ref("등대지기") }),
+    ],
+    layout: { script: { x: 40, y: 40, width: 360, height: 260 }, dock: { x: 460, y: 40 }, dock2: { x: 460, y: 240 }, keeper: { x: 760, y: 40 } },
+  }));
+  await open(page, project, canvas);
+  await page.locator('[data-item-id="script"] .canvas-markdown').dblclick();
+  const field = page.getByRole("textbox", { name: "노드 설명 (Markdown)" });
+  await expect(field).toBeFocused();
+  await field.evaluate((element) => element.setSelectionRange(element.value.length, element.value.length));
+  const cdp = await page.context().newCDPSession(page);
+  const compose = (text) => cdp.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
+  const list = page.getByRole("listbox", { name: "참조 제안" });
+
+  await page.keyboard.type("\n@");
+  await compose("부");
+  await expect(list.getByRole("option")).toHaveCount(2);
+  await page.keyboard.press("ArrowDown");
+  await expect(list.getByRole("option", { selected: true })).toContainText("@부두_새벽");
+  await page.keyboard.press("Enter");
+  await expect(list).toHaveCount(0);
+  await expect(field).toHaveValue("첫 줄\n@부두_새벽");
+
+  await page.keyboard.type(" @");
+  await compose("드");
+  await compose("등");
+  await list.getByRole("option", { name: /@등대지기/ }).click();
+  await expect(field).toHaveValue("첫 줄\n@부두_새벽 @등대지기");
+  await page.keyboard.type(":");
+  await expect(field).toHaveValue("첫 줄\n@부두_새벽 @등대지기:");
 });
 
 test("a canvas opens fitted to its content, far from the origin too, and again after a reload (FCV-076)", async ({ page, request }, info) => {
