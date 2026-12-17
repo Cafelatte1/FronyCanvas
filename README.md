@@ -75,7 +75,7 @@ A board request is limited to 48 MiB and a project zip to 1 GiB.
 
 ## Image candidates API
 
-Each node can collect image candidates: up to 20 **Retrieval** images (shown as **Drafts**, 시안) and up to 4 **Refine** images (**Refine**, 다듬기) linked to any draft. **Image work** on a node, or a double-click on its image, lists the drafts as 4:5 tiles, shows the one you click large with its draft and the images refined from it underneath, and makes any of them the node's **Final** image. Each image keeps the name it was added with — Draft-01, Draft-02, and Draft-01a, Draft-01b for the images refined from Draft-01 — so taking one out leaves a gap instead of renaming the rest. FronyCanvas makes no images itself; other tools add them over the local API. `<p>` and `<c>` are the project and canvas ids from the app's URLs or from `GET /api/projects`, and `<node>` is the node's id in the saved board.
+Each node can collect any number of image candidates: **Retrieval** images (shown as **Drafts**, 시안) and **Refine** images (**Refine**, 다듬기) linked to any draft; the view counts them. **Image work** on a node, or a double-click on its image, lists the drafts as 4:5 tiles, shows the one you click large with its draft and the images refined from it underneath, and makes any of them the node's **Final** image. Each image keeps the name it was added with — Draft-01, Draft-02, and Draft-01a, Draft-01b for the images refined from Draft-01 — so taking one out leaves a gap instead of renaming the rest. FronyCanvas makes no images itself; other tools add them over the local API. `<p>` and `<c>` are the project and canvas ids from the app's URLs or from `GET /api/projects`, and `<node>` is the node's id in the saved board.
 
 Upload an image to Retrieval in one call, with what made it in `generation` (known keys only: `model`, `provider`, `tool`, `toolVersion`, `createdAt`, `prompt`, `negativePrompt`, `seed`, `size`, `quality`, `style`, `upscale`, `references`) and anything else in `extra`:
 
@@ -100,7 +100,7 @@ curl -X POST http://127.0.0.1:5000/api/projects/<p>/canvases/<c>/images/<node>/r
        "generation": {"model": "gpt-image-1", "upscale": 2, "references": ["<draft sha256>"]}}'
 ```
 
-`GET …/images/<node>` reads the set; `DELETE …/retrieval/<sha256>` and `DELETE …/refine/<parent>/<sha256>` take an image out of it (the stored file stays). An error answers `{ "code": …, "message": … }`: `retrieval_full`, `refine_full`, `has_refines` (take the Refine images out before their draft), `duplicate`, `unknown_file`, `file_not_found` or `node_not_found` (save the canvas first).
+`GET …/images/<node>` reads the set; `DELETE …/retrieval/<sha256>` and `DELETE …/refine/<parent>/<sha256>` take an image out of it (the stored file stays). An error answers `{ "code": …, "message": … }`: `has_refines` (take the Refine images out before their draft), `duplicate`, `unknown_file`, `file_not_found` or `node_not_found` (save the canvas first).
 
 ## Running on a server
 

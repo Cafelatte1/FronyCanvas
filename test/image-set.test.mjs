@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  addRefine, addRetrieval, emptySet, finalCandidates, lineage, locate, maxRefine, maxRetrieval, refineLetters,
+  addRefine, addRetrieval, emptySet, finalCandidates, lineage, locate, refineLetters,
   removeRefine, removeRetrieval, retrievalCode, setFiles, summary, validateImageSet,
 } from "../shared/image-set.mjs";
 
@@ -43,12 +43,13 @@ test("addRetrieval appends without changing the input and refuses duplicates, ba
   assert.equal(next.next, 2);
   refused(() => addRetrieval(next, file(1), at), 409, "duplicate");
   refused(() => addRetrieval(next, "not-a-sha", at), 400, "unknown_file");
-  const full = filled(maxRetrieval);
-  assert.equal(full.retrieval.length, 20);
-  refused(() => addRetrieval(full, file(99), at), 409, "retrieval_full");
-  assert.equal(retrievalCode(full, file(4)), "Draft-04");
-  assert.equal(retrievalCode(full, file(20)), "Draft-20");
-  assert.equal(retrievalCode(full, file(99)), null);
+  // There is no limit (FCV-079): a hundred-and-first draft goes in like the first.
+  const many = filled(100);
+  assert.equal(addRetrieval(many, file(101), at).retrieval.length, 101);
+  assert.equal(validateImageSet(JSON.parse(JSON.stringify(addRetrieval(many, file(101), at)))).retrieval.length, 101);
+  assert.equal(retrievalCode(many, file(4)), "Draft-04");
+  assert.equal(retrievalCode(many, file(100)), "Draft-100");
+  assert.equal(retrievalCode(many, file(101)), null);
 });
 
 test("a Retrieval image stored with picked from the focus days loads and keeps it, in any number (FCV-072)", () => {
@@ -63,24 +64,21 @@ test("a Retrieval image stored with picked from the focus days loads and keeps i
   refused(() => validateImageSet({ ...stored, retrieval: [{ ...stored.retrieval[0], picked: "yes" }] }), 400, "invalid_set");
 });
 
-test("addRefine links up to four unique files to any Retrieval image and refuses the fifth (FCV-068, FCV-070)", () => {
+test("addRefine links any number of unique files to any Retrieval image (FCV-068, FCV-070, FCV-079)", () => {
   let set = filled(2);
   assert.equal(addRefine(set, file(1), file(50), at).refine[file(1)].length, 1);
   refused(() => addRefine(set, file(9), file(50), at), 400, "unknown_file");
   refused(() => addRefine(set, file(2), file(2), at), 409, "duplicate");
-  for (let n = 1; n <= maxRefine; n += 1) set = addRefine(set, file(2), file(100 + n), at);
+  for (let n = 1; n <= 6; n += 1) set = addRefine(set, file(2), file(100 + n), at);
   refused(() => addRefine(set, file(2), file(101), at), 409, "duplicate");
-  refused(() => addRefine(set, file(2), file(200), at), 409, "refine_full");
   refused(() => addRefine(set, file(2), "x", at), 400, "unknown_file");
   assert.deepEqual(set.refine[file(2)][0], { file: file(101), addedAt: at, n: 1 });
-  assert.deepEqual(summary(set), { retrieval: 2, refine: 4 });
-  // A draft saved with five, before the limit was four, still loads, lettered a to e, and takes no more.
+  assert.deepEqual(summary(set), { retrieval: 2, refine: 6 });
+  assert.deepEqual(finalCandidates(validateImageSet(JSON.parse(JSON.stringify(set)))).slice(2).map(({ code }) => code),
+    ["Draft-02a", "Draft-02b", "Draft-02c", "Draft-02d", "Draft-02e", "Draft-02f"]);
+  // A set stored without numbers takes them from its order, however long (FCV-074).
   const stored = legacy(set);
-  const older = validateImageSet({ ...stored, refine: { [file(2)]: [...stored.refine[file(2)], { file: file(105), addedAt: at }] } });
-  assert.equal(older.refine[file(2)].length, 5);
-  assert.deepEqual(finalCandidates(older).slice(2).map(({ code }) => code), ["Draft-02a", "Draft-02b", "Draft-02c", "Draft-02d", "Draft-02e"]);
-  refused(() => addRefine(older, file(2), file(200), at), 409, "refine_full");
-  assert.throws(() => validateImageSet({ ...older, refine: { [file(2)]: [...older.refine[file(2)], { file: file(106), addedAt: at }] } }));
+  assert.equal(validateImageSet(stored).refine[file(2)].length, 6);
 });
 
 test("an image with Refine images cannot be removed until they are gone (FCV-070)", () => {
@@ -116,7 +114,7 @@ test("finalCandidates, locate and lineage name every image, Refine images after 
   assert.deepEqual(setFiles(set).length, 15);
 });
 
-test("validateImageSet keeps a stored set and refuses any broken limit or shape", () => {
+test("validateImageSet keeps a stored set and refuses any broken shape", () => {
   let set = filled(3);
   set = addRefine(set, file(1), file(30), at);
   assert.deepEqual(validateImageSet(JSON.parse(JSON.stringify(set))), set);
@@ -127,10 +125,8 @@ test("validateImageSet keeps a stored set and refuses any broken limit or shape"
     { ...set, retrieval: [...set.retrieval, set.retrieval[0]] },
     { ...set, retrieval: [{ ...set.retrieval[0], addedAt: "yesterday" }] },
     { ...set, retrieval: [{ ...set.retrieval[0], file: "abc" }] },
-    { ...filled(20), retrieval: [...filled(20).retrieval, { file: file(77), addedAt: at, n: 21, nextRefine: 1 }], next: 22 },
     { ...set, refine: { [file(9)]: [{ file: file(30), addedAt: at }] } },
     { ...set, refine: { [file(1)]: [{ file: file(30), addedAt: at }, { file: file(30), addedAt: at }] } },
-    { ...legacy(set), refine: { [file(1)]: Array.from({ length: 6 }, (_, n) => ({ file: file(300 + n), addedAt: at })) } },
     { ...set, refine: [] },
   ];
   for (const value of broken) refused(() => validateImageSet(value), 400, "invalid_set");

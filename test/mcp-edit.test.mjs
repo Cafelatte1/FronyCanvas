@@ -432,7 +432,7 @@ test("errors map to { code, message, retryable, next_tool } with an English mess
     assert.deepEqual([answer.code, answer.retryable, answer.next_tool], [code, retryable, next], code);
     assert.doesNotMatch(answer.message, /[가-힣]/, code);
   }
-  for (const code of ["has_refines", "refine_full", "retrieval_full", "duplicate"]) {
+  for (const code of ["has_refines", "duplicate"]) {
     assert.notEqual(toolError({ code }).message, code);
   }
   const change = toolError(Object.assign(new Error("add_edges[2].to: no node"), { code: "invalid_change" }));

@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { generationFields } from "../../shared/image-meta.mjs";
-import { finalCandidates, lineage, locate, maxRefine, maxRetrieval, summary } from "../../shared/image-set.mjs";
+import { finalCandidates, lineage, locate, summary } from "../../shared/image-set.mjs";
 import { fileUrl, uploadBody } from "./image-files.js";
 import { MarkdownText } from "./markdown.jsx";
 import { request } from "./storage.js";
@@ -15,12 +15,11 @@ const fieldLabels = {
 };
 const wideFields = new Set(["prompt", "negativePrompt"]);
 
-// "시안 12/20 · 다듬기 7": the card's compact line and the view's count, or null without candidates. The app
-// names the API's retrieval and refine 시안 and 다듬기 (FCV-068).
+// "총 19장 · 시안 12 · 다듬기 7": the card's compact line and the view's count, or null without candidates; there is
+// no limit to count against (FCV-079). The app names the API's retrieval and refine 시안 and 다듬기 (FCV-068).
+const countLine = ({ retrieval, refine }) => t("총 {total}장 · 시안 {retrieval} · 다듬기 {refine}", { total: retrieval + refine, retrieval, refine });
 export function imageStatus(set) {
-  if (!set?.retrieval.length) return null;
-  const { retrieval, refine } = summary(set);
-  return t("시안 {retrieval}/{max} · 다듬기 {refine}", { retrieval, max: maxRetrieval, refine });
+  return set?.retrieval.length ? countLine(summary(set)) : null;
 }
 
 function formatBytes(bytes) {
@@ -140,11 +139,11 @@ function Tile({ item, src, current, related, final, links, onSelect }) {
   );
 }
 
-function AddTile({ label, text, full, hint, onPick }) {
+function AddTile({ label, text, onPick }) {
   return (
-    <button type="button" className="curation-add" disabled={full} onClick={onPick} aria-label={label} title={full ? hint : label}>
+    <button type="button" className="curation-add" onClick={onPick} aria-label={label} title={label}>
       <span aria-hidden="true">＋</span>
-      <span>{full ? t("가득 참") : text}</span>
+      <span>{text}</span>
     </button>
   );
 }
@@ -284,11 +283,7 @@ export function ImageCuration({ path, projectPath, node, choose, onSet, close, r
     <Tile key={item.file} item={item} src={srcOf(item, true)} current={item.file === current?.file}
       related={Boolean(current?.parent) && item.file === current.parent} final={item.file === finalId} links={links} onSelect={show} />
   );
-  const draftsFull = (set?.retrieval.length ?? 0) >= maxRetrieval;
-  const draftsHint = t("시안은 {max}장까지예요. 하나를 빼면 더 넣을 수 있어요.", { max: maxRetrieval });
   const refines = draft ? set.refine[draft.file] ?? [] : [];
-  const refinesFull = refines.length >= maxRefine;
-  const refinesHint = t("시안 하나에 다듬은 이미지는 {max}장까지예요.", { max: maxRefine });
   const isFinal = current?.file === finalId;
 
   return (
@@ -304,19 +299,18 @@ export function ImageCuration({ path, projectPath, node, choose, onSet, close, r
         }} />
       <header className="curation-head">
         <h2><span>{node.title || t("제목 없는 노드")}</span> · {t("이미지 작업")}</h2>
-        <p className="curation-count">{set && (imageStatus(set) ?? t("시안 {retrieval}/{max} · 다듬기 {refine}", { retrieval: 0, max: maxRetrieval, refine: 0 }))}</p>
+        <p className="curation-count">{set && (imageStatus(set) ?? countLine({ retrieval: 0, refine: 0 }))}</p>
         <p className="curation-notice" role="status">{notice}</p>
         <p className={`curation-final-status${finalId ? " is-set" : ""}`}>{t("최종")} <strong>{finalCode}</strong></p>
         <button type="button" className="board-tool curation-close" onClick={close}>{t("닫기")}</button>
       </header>
       <div className="curation-main">
         <nav className="curation-rail" aria-label={t("시안")} ref={rail}>
-          <h3>{t("시안 {count}/{max}", { count: set?.retrieval.length ?? 0, max: maxRetrieval })}</h3>
+          <h3>{t("시안 {count}장", { count: set?.retrieval.length ?? 0 })}</h3>
           <div className="curation-rail-grid">
             {drafts.map((item) => tile(item))}
-            <AddTile label={t("시안 이미지 추가")} text={t("이미지 추가")} full={draftsFull} hint={draftsHint} onPick={() => pickFiles(null)} />
+            <AddTile label={t("시안 이미지 추가")} text={t("이미지 추가")} onPick={() => pickFiles(null)} />
           </div>
-          {draftsFull && <p className="curation-hint">{draftsHint}</p>}
         </nav>
         <section className="curation-work" aria-label={t("이미지")}>
           {problem && <p className="curation-problem" role="alert">{t(problem)}</p>}
@@ -348,16 +342,15 @@ export function ImageCuration({ path, projectPath, node, choose, onSet, close, r
             <section className="curation-family" data-refine-of={draft.file} aria-label={t("{code}에서 다듬은 이미지", { code: draft.code })}>
               <h3>
                 {draft.code} <span className="curation-muted">· {refines.length
-                  ? t("다듬은 이미지 {count}/{max}", { count: refines.length, max: maxRefine })
+                  ? t("다듬은 이미지 {count}장", { count: refines.length })
                   : t("아직 다듬은 이미지가 없어요. ＋로 붙여요.")}</span>
-                {refinesFull && <span className="curation-muted"> · {refinesHint}</span>}
               </h3>
               <div className="curation-row">
                 {tile(family[0], false)}
                 <span className="curation-row-arrow" aria-hidden="true">→</span>
                 {family.slice(1).map((item) => tile(item))}
                 <AddTile label={t("{code}에 다듬은 이미지 추가", { code: draft.code })} text={t("다듬은 이미지")}
-                  full={refinesFull} hint={refinesHint} onPick={() => pickFiles(draft.file)} />
+                  onPick={() => pickFiles(draft.file)} />
               </div>
             </section>
           )}

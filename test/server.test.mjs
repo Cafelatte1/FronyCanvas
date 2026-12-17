@@ -559,29 +559,26 @@ test("image candidate endpoints add, refine and remove, and answer { set, meta }
   assert.equal((await request(`/${project.id}/files/${sha(a)}/meta`)).status, 200);
 });
 
-test("image candidate limits hold through the API: the 21st file and a 5th Refine are refused", async () => {
-  const { project, set } = await canvasWithNode("Candidate limits");
+test("image candidates take any number through the API: 21 parallel drafts and a 5th Refine all land (FCV-079)", async () => {
+  const { project, set } = await canvasWithNode("Candidate counts");
   const ids = [];
   for (let n = 0; n < 21; n += 1) {
     const png = await noisePng(8 + n, 8);
     ids.push((await (await request(`/${project.id}/files`, "POST", { data: png.toString("base64"), mimeType: "image/png" })).json()).id);
   }
-  // Twenty-one parallel adds: the queue lets exactly twenty in.
+  // Twenty-one parallel adds: the queue takes them one at a time, each with its own number.
   const responses = await Promise.all(ids.map((file) => request(`${set}/retrieval`, "POST", { file })));
-  assert.equal(responses.filter((response) => response.status === 200).length, 20);
-  await refusedWith(responses.find((response) => response.status !== 200), 409, "retrieval_full");
-  const { set: full } = await (await request(set)).json();
-  assert.equal(full.retrieval.length, 20);
+  assert.ok(responses.every((response) => response.status === 200));
+  const { set: stored } = await (await request(set)).json();
+  assert.equal(stored.retrieval.length, 21);
+  assert.deepEqual(stored.retrieval.map((item) => item.n).toSorted((x, y) => x - y), Array.from({ length: 21 }, (_, n) => n + 1));
 
-  const [first] = full.retrieval.map((item) => item.file);
-
-  for (let n = 0; n < 4; n += 1) {
+  const [first] = stored.retrieval.map((item) => item.file);
+  for (let n = 0; n < 5; n += 1) {
     const png = await noisePng(30, 10 + n);
     assert.equal((await request(`${set}/refine/${first}`, "POST", { data: png.toString("base64"), mimeType: "image/png" })).status, 200);
   }
-  const sixth = await noisePng(31, 31);
-  await refusedWith(await request(`${set}/refine/${first}`, "POST", { data: sixth.toString("base64"), mimeType: "image/png" }), 409, "refine_full");
-  assert.equal((await request(`/${project.id}/files/${sha(sixth)}/meta`)).status, 404);
+  assert.equal((await (await request(set)).json()).set.refine[first].length, 5);
 });
 
 test("image candidates need a node in the stored board, and every API error carries a code", async () => {
