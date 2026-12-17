@@ -184,6 +184,61 @@ test("a zip backup restores boards, candidate sets, files and metadata as they w
   assert.equal((await request(`/${restored.id}/files/${finalId}`)).status, 200);
 });
 
+test("node templates save, replace by name, rename and delete one at a time, and a zip backup restores them (FCV-077)", async () => {
+  const project = await created("", { name: "Templates" });
+  assert.deepEqual(project.templates, []);
+  const path = `/${project.id}/templates`;
+  const scene = {
+    name: "Scene", title: "Scene title", type: "scene", body: "## Overview\n- place:", props: [{ key: "mood", value: "" }],
+    layout: { width: 874, height: 1150, fill: "#fff8d6" },
+  };
+  const first = await request(path, "POST", scene);
+  assert.equal(first.status, 201);
+  const { templates: [saved], replaced } = await first.json();
+  assert.equal(replaced, false);
+  assert.deepEqual({ ...saved, id: undefined }, { ...scene, id: undefined });
+
+  // The same name replaces the template and keeps its id.
+  const again = await request(path, "POST", { ...scene, body: "## Overview\n- place:\n- time:" });
+  assert.equal(again.status, 200);
+  const replacedList = (await again.json()).templates;
+  assert.equal(replacedList.length, 1);
+  assert.equal(replacedList[0].id, saved.id);
+  assert.match(replacedList[0].body, /time:/);
+  const line = (await created(path, { name: "Line", title: "Line", body: "- speaker:", props: [], layout: {} })).templates[1];
+
+  // A place, an image or a body past the app's limit is no part of a template.
+  for (const bad of [
+    { ...scene, name: "Placed", layout: { x: 10, y: 20 } },
+    { ...scene, name: "Pictured", image: "a".repeat(64) },
+    { ...scene, name: "Long", body: "x".repeat(3001) },
+    { ...scene, name: " " },
+  ]) {
+    const response = await request(path, "POST", bad);
+    if (bad.image) assert.equal(response.status, 201, "an unknown field is left out, not stored");
+    else assert.equal(response.status, 400, bad.name);
+  }
+  let list = (await (await request(`/${project.id}`)).json()).templates;
+  assert.deepEqual(list.map((item) => item.name), ["Scene", "Line", "Pictured"]);
+  assert.equal(list[2].image, undefined);
+
+  const rename = (id, name) => request(`${path}/${id}/name`, "PUT", { name });
+  assert.equal((await rename(line.id, "Scene")).status, 409);
+  assert.equal((await rename("missing", "Other")).status, 404);
+  assert.equal((await rename(line.id, "Dialogue")).status, 200);
+  assert.equal((await request(`${path}/${list[2].id}`, "DELETE")).status, 200);
+  list = (await (await request(`/${project.id}`)).json()).templates;
+  assert.deepEqual(list.map((item) => item.name), ["Scene", "Dialogue"]);
+
+  const zip = Buffer.from(await (await request(`/${project.id}/backup`)).arrayBuffer());
+  assert.ok(unzipSync(zip)["templates.json"]);
+  const restored = await (await fetch(base + "/import", { method: "POST", headers: { "Content-Type": "application/zip" }, body: zip })).json();
+  assert.deepEqual(restored.templates, list);
+  // A project without templates backs up without the file.
+  const plain = await created("", { name: "No templates" });
+  assert.equal(unzipSync(Buffer.from(await (await request(`/${plain.id}/backup`)).arrayBuffer()))["templates.json"], undefined);
+});
+
 test("a zip backup keeps Excalidraw originals, with or without a saved board", async () => {
   const project = await created("", { name: "옛 그림" });
   const scene = { type: "excalidraw", version: 2, elements: [], appState: {}, files: {} };

@@ -239,10 +239,20 @@ body { margin: 0; }
 .project-body { min-height: 0; min-width: 0; overflow: auto; background: var(--desk); }
 .notes { width: min(830px, 100%); margin: 0 auto; padding: 40px 28px 30px; }
 .notes-head { display: flex; justify-content: space-between; align-items: end; gap: 15px; margin-bottom: 15px; flex-wrap: wrap; }
-.eyebrow { font-size: 12px; font-weight: 700; letter-spacing: .08em; color: var(--accent); }
 .notes-head h2 { margin: 4px 0 0; font-family: var(--font-hand); font-weight: 700; font-size: 34px; line-height: 1.05; }
 .notes textarea, .markdown { width: 100%; min-height: 325px; padding: 20px; line-height: 1.65; }
 .notes textarea { resize: vertical; font-family: ui-monospace, monospace; }
+.templates { padding-top: 0; }
+.templates-hint, .templates-empty, .template-meta { margin: 0 0 12px; color: var(--muted); font-size: 14px; }
+.template-list { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.template-row { padding: 12px 14px; border: 1.5px solid var(--line); border-radius: 12px; background: var(--card); }
+.template-head { display: flex; align-items: center; gap: 10px; }
+.template-head h3, .template-rename { flex: 1; min-width: 0; margin: 0; font-size: 17px; overflow-wrap: anywhere; }
+.template-rename input { width: 100%; }
+.template-row .template-meta { margin: 4px 0 0; overflow-wrap: anywhere; }
+.template-body { margin-top: 8px; }
+.template-body > summary { width: fit-content; color: var(--muted); font-size: 13px; cursor: pointer; }
+.template-body .markdown { min-height: 0; margin-top: 8px; max-height: 360px; overflow: auto; }
 .markdown { border: 1.5px solid var(--line); border-radius: 12px; background: var(--card); overflow-wrap: anywhere; }
 .markdown > :first-child { margin-top: 0; }
 .markdown pre { overflow: auto; padding: 12px; background: var(--panel); border-radius: 8px; }

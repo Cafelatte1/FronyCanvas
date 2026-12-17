@@ -1,6 +1,7 @@
 // Project backups as zip archives (FCV-026). The archive holds the stored boards, the image candidate
 // sidecars and the image files with their metadata as they are on disk, so nothing is re-encoded:
 //   manifest.json                     { type, version, createdAt, project: { name, description }, canvases: [{ dir, name, archived }] }
+//   templates.json                    the project's node templates, when it has any (FCV-077)
 //   canvases/c<n>/board.json          the stored board (image refs are file ids, `files` is {})
 //   canvases/c<n>/images/<node>.json  the node's candidate sidecar
 //   canvases/c<n>/drawing.excalidraw  the canvas's Excalidraw original, when it has one
@@ -15,6 +16,7 @@ import { validateBoard } from "../shared/board.mjs";
 import { imageRefs } from "../shared/board-graph.js";
 import { validateImageMeta } from "../shared/image-meta.mjs";
 import { setFiles, validateImageSet } from "../shared/image-set.mjs";
+import { emptyTemplates, validateTemplates } from "../shared/node-template.mjs";
 
 export const ARCHIVE_TYPE = "fronycanvas-project-archive";
 export const ARCHIVE_VERSION = 1;
@@ -62,7 +64,7 @@ async function readOptional(path) {
 // Builds the archive of one project. `canvases` are { name, archived, path } in the project's
 // canvas order. Sidecars are taken for the board's nodes only, so the archive always restores;
 // a sidecar whose node was deleted stays behind. Returns the zip bytes.
-export async function buildArchive(projectDir, { name, description: note, canvases }) {
+export async function buildArchive(projectDir, { name, description: note, templates = [], canvases }) {
   const entries = {};
   const deflated = (value) => [encoder.encode(json(value)), { level: 6 }];
   const ids = new Set();
@@ -97,6 +99,7 @@ export async function buildArchive(projectDir, { name, description: note, canvas
     manifest.canvases.push({ dir, name: canvas.name, archived: canvas.archived });
   }
   entries["manifest.json"] = deflated(manifest);
+  if (templates.length) entries["templates.json"] = deflated(validateTemplates({ ...emptyTemplates(), templates }));
   for (const id of [...ids].sort()) {
     const files = join(projectDir, "files");
     const metaBytes = await readOptional(join(files, `${id}.json`));
@@ -138,6 +141,7 @@ export async function buildArchive(projectDir, { name, description: note, canvas
 const unsafePath = /(?:^|\/)\.\.(?:\/|$)|\\|^\/|^[A-Za-z]:/;
 const allowed = [
   { pattern: /^manifest\.json$/, kind: "manifest", max: archiveLimits.jsonBytes },
+  { pattern: /^templates\.json$/, kind: "templates", max: archiveLimits.jsonBytes },
   { pattern: /^canvases\/(c[1-9][0-9]{0,3})\/board\.json$/, kind: "board", max: archiveLimits.jsonBytes },
   { pattern: /^canvases\/(c[1-9][0-9]{0,3})\/drawing\.excalidraw$/, kind: "original", max: archiveLimits.jsonBytes },
   { pattern: /^canvases\/(c[1-9][0-9]{0,3})\/images\/([A-Za-z0-9_-]{1,128})\.json$/, kind: "sidecar", max: archiveLimits.jsonBytes },
@@ -216,7 +220,7 @@ async function checkWebp(name, data) {
   if (info?.format !== "webp") invalid(`백업 파일의 ${name}을 WebP로 읽을 수 없습니다.`);
 }
 
-// Parses and validates an uploaded archive. Returns { project: { name, description }, canvases:
+// Parses and validates an uploaded archive. Returns { project: { name, description }, templates, canvases:
 // [{ name, archived, board?, original?, sets }], files: [{ id, webp, thumb, meta }] }, where `meta` is the
 // metadata bytes as archived. Throws a 400 (or 413 for sizes) naming the first problem.
 export async function parseArchive(bytes) {
@@ -232,10 +236,12 @@ export async function parseArchive(bytes) {
     return files.get(id);
   };
   let manifest;
+  let templates;
   for (const [name, data] of Object.entries(entries)) {
     const rule = allowed.find((item) => item.pattern.test(name));
     const [, first, second] = name.match(rule.pattern);
     if (rule.kind === "manifest") manifest = parseJson(name, data);
+    else if (rule.kind === "templates") templates = checked(name, validateTemplates, parseJson(name, data)).templates;
     else if (rule.kind === "board") dirOf(first).board = { name, data };
     else if (rule.kind === "original") dirOf(first).original = { name, data };
     else if (rule.kind === "sidecar") dirOf(first).sets.set(second, { name, data });
@@ -310,6 +316,7 @@ export async function parseArchive(bytes) {
 
   return {
     project,
+    templates: templates ?? [],
     canvases,
     files: [...files].map(([id, file]) => ({ id, webp: file.webp, thumb: file.thumb, meta: file.meta })),
   };

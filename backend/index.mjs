@@ -4,6 +4,7 @@ import { access, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs
 import { dirname, join, resolve } from "node:path";
 import { emptyBoard, validateBoard } from "../shared/board.mjs";
 import { applyMeasuredHeights } from "../shared/board-graph.js";
+import { emptyTemplates, templateLimits, templateName, validateTemplate, validateTemplates } from "../shared/node-template.mjs";
 import { isSnapshotId, listHistory, readSnapshot, recordWrite, sourceOf } from "./board-history.mjs";
 import { emit, endAll, subscribe } from "./events.mjs";
 import { holdElements } from "./element-locks.mjs";
@@ -180,18 +181,40 @@ async function writeDescription(projectId, change) {
   });
 }
 
+// A project's node templates (FCV-077): none until the first is saved, so a missing file reads as an empty list.
+async function readTemplates(path) {
+  try {
+    return validateTemplates(JSON.parse(await readFile(join(path, "templates.json"), "utf8")));
+  } catch (error) {
+    if (error.code === "ENOENT") return emptyTemplates();
+    throw error;
+  }
+}
+
+// Rewrites a project's templates under the project lock: `change(list)` returns the new list or throws.
+async function writeTemplates(projectId, change) {
+  return withProjectLock(projectId, async () => {
+    const { path } = await projectMetadata(projectId);
+    const stored = validateTemplates({ ...emptyTemplates(), templates: change((await readTemplates(path)).templates) });
+    await writeAtomic(join(path, "templates.json"), json(stored));
+    return stored.templates;
+  });
+}
+
 async function projectDetail(projectId) {
   const { path, project } = await projectMetadata(projectId);
   const parent = join(path, "canvases");
-  const [note, canvases] = await Promise.all([
+  const [note, canvases, templates] = await Promise.all([
     readFile(join(path, "description.md"), "utf8"),
     listFolders(parent, "canvas.json"),
+    readTemplates(path),
   ]);
   const detailed = await Promise.all(canvases.map((canvas) => canvasWithOriginal(parent, canvas)));
   return {
     ...project,
     description: note,
     descriptionRevision: descriptionRevision(note),
+    templates: templates.templates,
     canvases: detailed.filter((canvas) => !isArchived(canvas)),
     archivedCanvases: detailed.filter(isArchived),
   };
@@ -393,6 +416,7 @@ app.post("/api/projects/import", async (req, res) => {
   await createFolder(projects, project.id, async (path) => {
     await writeFile(join(path, "project.json"), json(project));
     await writeFile(join(path, "description.md"), backup.project.description);
+    if (backup.templates?.length) await writeFile(join(path, "templates.json"), json({ ...emptyTemplates(), templates: backup.templates }));
     if (backup.files?.length) {
       // Archived files go in as they are; the metadata last, as file-store writes them.
       const dir = join(path, "files");
@@ -433,7 +457,7 @@ async function createProject({ name, description: text = "" }) {
     await writeFile(join(path, "description.md"), note);
     await mkdir(join(path, "canvases"));
   });
-  return { ...project, description: note, canvases: [], archivedCanvases: [] };
+  return { ...project, description: note, templates: [], canvases: [], archivedCanvases: [] };
 }
 
 async function renameProject(projectId, name) {
@@ -488,7 +512,8 @@ app.get("/api/projects/:projectId/backup", async (req, res) => {
       name: canvas.name, archived: isArchived(canvas), path: folder(parent, canvas.id),
     }));
     const note = await readFile(join(path, "description.md"), "utf8");
-    return { name: project.name, archive: await buildArchive(path, { name: project.name, description: note, canvases }) };
+    const { templates } = await readTemplates(path);
+    return { name: project.name, archive: await buildArchive(path, { name: project.name, description: note, templates, canvases }) };
   });
   res.attachment(archiveName(name)).type("application/zip")
     .send(Buffer.from(archive.buffer, archive.byteOffset, archive.byteLength));
@@ -506,6 +531,39 @@ app.put("/api/projects/:projectId/description", async (req, res) => {
     return note;
   });
   res.json({ descriptionRevision: written.revision });
+});
+
+// Node templates (FCV-077), changed one at a time so two tabs never overwrite each other's list; each answers
+// `{ templates }`, the list as now stored. Saving takes a template's fields and replaces the one of the same name.
+app.post("/api/projects/:projectId/templates", async (req, res) => {
+  const { name, title: nodeTitle, type, body, props, layout } = req.body ?? {};
+  const template = validateTemplate({ name, title: nodeTitle, ...(type !== undefined && { type }), body, props, layout });
+  let replaced = false;
+  const templates = await writeTemplates(req.params.projectId, (list) => {
+    const same = list.find((item) => item.name === template.name);
+    replaced = Boolean(same);
+    if (same) return list.map((item) => item === same ? { ...template, id: same.id } : item);
+    if (list.length >= templateLimits.count) fail(409, "템플릿은 50개까지 저장할 수 있어요.", "too_many_templates");
+    return [...list, { ...template, id: randomUUID() }];
+  });
+  res.status(replaced ? 200 : 201).json({ templates, replaced });
+});
+
+app.put("/api/projects/:projectId/templates/:templateId/name", async (req, res) => {
+  const name = templateName(req.body?.name);
+  const templates = await writeTemplates(req.params.projectId, (list) => {
+    if (!list.some((item) => item.id === req.params.templateId)) fail(404, "템플릿을 찾지 못했어요.", "template_not_found");
+    if (list.some((item) => item.name === name && item.id !== req.params.templateId)) {
+      fail(409, "같은 이름의 템플릿이 있어요.", "template_name_taken");
+    }
+    return list.map((item) => item.id === req.params.templateId ? { ...item, name } : item);
+  });
+  res.json({ templates });
+});
+
+app.delete("/api/projects/:projectId/templates/:templateId", async (req, res) => {
+  const templates = await writeTemplates(req.params.projectId, (list) => list.filter((item) => item.id !== req.params.templateId));
+  res.json({ templates });
 });
 
 app.post("/api/projects/:projectId/canvases", async (req, res) => {

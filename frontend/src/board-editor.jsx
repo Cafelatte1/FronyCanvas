@@ -28,6 +28,7 @@ import { ImageCuration, imageStatus } from "./image-curation.jsx";
 import { ContainerCard, NodeCard } from "./board-item.jsx";
 import { StoryEdge } from "./board-edge.jsx";
 import { edgeRoutes } from "../../shared/edge-route.js";
+import { templateFrom } from "../../shared/node-template.mjs";
 import { k, t } from "./i18n.js";
 import "./board.css";
 
@@ -202,8 +203,8 @@ function ComponentMenu({ position, actions, close }) {
   }
 
   const target = position.target;
-  const item = (label, action, { className, hint, kbd } = {}) => (
-    <button type="button" role="menuitem" className={className} onClick={() => { close(); action(); }}>
+  const item = (label, action, { className, hint, kbd, key } = {}) => (
+    <button type="button" role="menuitem" className={className} key={key} onClick={() => { close(); action(); }}>
       <span>{label}</span>
       {hint && <span className="menu-hint" aria-hidden="true">{hint}</span>}
       {kbd && <kbd aria-hidden="true">{kbd}</kbd>}
@@ -215,6 +216,7 @@ function ComponentMenu({ position, actions, close }) {
       {target ? <>
         {target.kind !== "container" && item(t("내용 편집"), actions.edit)}
         {target.kind === "node" && item(t("이미지 작업"), actions.images)}
+        {target.kind === "node" && item(t("템플릿으로 저장"), actions.saveTemplate)}
         {item(t("복사"), actions.copy, { kbd: "⌘/Ctrl+C" })}
         {item(t("붙여넣기"), actions.paste, { kbd: "⌘/Ctrl+V" })}
         {item(t("복제"), actions.duplicate)}
@@ -225,6 +227,7 @@ function ComponentMenu({ position, actions, close }) {
         </button>
       </> : <>
         {item(t("노드 만들기"), actions.createNode, { className: "menu-create", hint: t("여기에") })}
+        {actions.templates.map((template) => item(template.name, template.create, { className: "menu-create", hint: t("템플릿"), key: template.id }))}
         {item(t("컨테이너 만들기"), actions.createContainer, { className: "menu-create", hint: t("여기에") })}
         {item(t("붙여넣기"), actions.paste, { kbd: "⌘/Ctrl+V" })}
       </>}
@@ -235,7 +238,7 @@ function ComponentMenu({ position, actions, close }) {
 // `remote` holds the newest ETag the canvas's event stream reported (FCV-025); when this tab is idle and it
 // differs from the last saved revision, `reload` swaps in the stored board by remounting the editor.
 function BoardWorkspace({
-  active, busy, path, projectPath, register, outlineTarget, toolbarTarget, colorMode, saveCopy, remote, reload,
+  active, busy, path, projectPath, register, outlineTarget, toolbarTarget, colorMode, saveCopy, remote, reload, templates, onTemplates,
 }) {
   // A save that stored inline images answers with their ids; the editor then drops the inline copies.
   const stored = useRef(null);
@@ -565,10 +568,11 @@ function BoardWorkspace({
     else selectOne(id);
   }
 
-  // Adds a node at a flow position, inside the container under it when there is one.
-  function addNode(node, at, transform = (document) => document) {
+  // Adds a node at a flow position, inside the container under it when there is one; `look` is the size and
+  // style a template gives it.
+  function addNode(node, at, transform = (document) => document, look = {}) {
     edit((document) => {
-      let next = insertNode(transform(document), node, { x: at.x, y: at.y });
+      let next = insertNode(transform(document), node, { ...look, x: at.x, y: at.y });
       const target = containerAt(document, at);
       if (target) next = placeInContainer(next, node.id, target.id, target.nodes.length, at);
       return next;
@@ -833,6 +837,28 @@ function BoardWorkspace({
     addNode(makeNode(), flow.screenToFlowPosition(point));
   }
 
+  // A node from a node template (FCV-077): its content, size and look, where the menu was opened.
+  function createFromTemplate(template, point) {
+    const { title, type, body, props, layout } = template;
+    const node = makeNode({ title, body, props: props.map((prop) => ({ ...prop })), ...(type !== undefined && { type }) });
+    addNode(node, flow.screenToFlowPosition(point), undefined, layout);
+  }
+
+  async function saveAsTemplate(id) {
+    const document = current.current;
+    const node = document.nodes.find((item) => item.id === id);
+    if (!node) return;
+    setProblem("");
+    try {
+      const template = templateFrom(node, document.layout[id], node.title.trim() || t("새 템플릿"));
+      const result = await request(`${projectPath}/templates`, "POST", template);
+      if (!mounted.current) return;
+      onTemplates(result.templates);
+      setNotice(result.replaced ? t("템플릿 ‘{name}’을 새 내용으로 바꿨어요", { name: template.name })
+        : t("템플릿 ‘{name}’을 저장했어요", { name: template.name }));
+    } catch (error) { if (mounted.current) setProblem(error.message); }
+  }
+
   function createContainer(point) {
     const container = makeContainer();
     const at = flow.screenToFlowPosition(point);
@@ -883,6 +909,7 @@ function BoardWorkspace({
   const menuActions = componentMenu && (componentMenu.target ? {
     edit: () => editContent(componentMenu.target.id),
     images: () => openImages(componentMenu.target.id),
+    saveTemplate: () => saveAsTemplate(componentMenu.target.id),
     copy: copyFromMenu,
     paste: () => pasteFromMenu(componentMenu),
     duplicate,
@@ -891,6 +918,7 @@ function BoardWorkspace({
     remove: removeSelection,
   } : {
     createNode: () => createNode(componentMenu),
+    templates: templates.map((template) => ({ id: template.id, name: template.name, create: () => createFromTemplate(template, componentMenu) })),
     createContainer: () => createContainer(componentMenu),
     paste: () => pasteFromMenu(componentMenu),
   });
