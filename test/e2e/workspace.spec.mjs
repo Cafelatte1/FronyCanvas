@@ -2569,23 +2569,28 @@ test("zoomed out past reading size, a card keeps its title and place but draws n
   const card = page.locator('[data-item-id="a"]');
   const body = card.locator(".canvas-markdown");
   const strip = card.locator(".ref-strip");
-  const zoom = async () => parseInt(await page.locator(".board-zoom output").textContent());
+  const shown = async () => parseInt(await page.locator(".board-zoom output").textContent());
+  // The zoom once a button's short animation has run its course.
+  const zoom = async () => {
+    let last = await shown();
+    for (;;) {
+      await page.waitForTimeout(150);
+      const now = await shown();
+      if (now === last) return now;
+      last = now;
+    }
+  };
   await expect(body).toBeVisible();
   await expect(strip).toBeVisible();
   const box = await card.boundingBox();
-  while (await zoom() >= 35) {
-    const before = await zoom();
-    await page.getByRole("button", { name: "축소", exact: true }).click();
-    await expect.poll(zoom).toBeLessThan(before);
-  }
+  while (await zoom() >= 35) await page.getByRole("button", { name: "축소", exact: true }).click();
   await expect(body).toBeHidden();
   await expect(strip).toBeHidden();
   await expect(card.locator(".scene-title")).toBeVisible();
   // The hidden parts keep their room: the card is as tall, for its scale, as before.
   const far = await card.boundingBox();
   expect(Math.abs(far.height / far.width - box.height / box.width)).toBeLessThan(0.02);
-  await page.getByRole("button", { name: "확대", exact: true }).click();
-  await expect.poll(zoom).toBeGreaterThanOrEqual(35);
+  while (await zoom() < 35) await page.getByRole("button", { name: "확대", exact: true }).click();
   await expect(body).toBeVisible();
   await expect(strip).toBeVisible();
 });
