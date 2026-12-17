@@ -436,6 +436,21 @@ function BoardWorkspace({
   useEffect(() => flowStore.subscribe((state, previous) => {
     if (state.transform !== previous.transform) viewChanged();
   }), [flowStore, viewChanged]);
+  // While a zoom runs, by wheel, pinch, the buttons or a fit, the canvas keeps the picture it drew and scales it,
+  // and draws itself again 200 ms after the last step: each step would otherwise draw every body again in the
+  // sketch font, which dropped a fifth of the frames on a 90-node canvas (FCV-088). Panning draws nothing again.
+  useEffect(() => {
+    let timer;
+    const unsubscribe = flowStore.subscribe((state, previous) => {
+      if (state.transform[2] === previous.transform[2]) return;
+      const viewport = surface.current?.querySelector(".react-flow__viewport");
+      if (!viewport) return;
+      viewport.style.willChange = "transform";
+      clearTimeout(timer);
+      timer = setTimeout(() => { viewport.style.willChange = ""; }, 200);
+    });
+    return () => { clearTimeout(timer); unsubscribe(); };
+  }, [flowStore]);
   // Leaving keeps what coming back should find (FCV-063); the editor has saved by then.
   const leaving = useRef(null);
   leaving.current = () => {

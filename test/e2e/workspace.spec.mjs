@@ -2497,6 +2497,33 @@ test("the @ list works while a Hangul syllable is still being composed: it opens
   await expect(field).toHaveValue("첫 줄\n@부두_새벽 @등대지기:");
 });
 
+test("a zoom keeps the canvas's picture while it runs and draws it again once it stops; a pan never does (FCV-088)", async ({ page, request }, info) => {
+  const name = `Zoom raster ${info.project.name}`;
+  const { project, canvas } = await canvasWith(request, name, boardV2({
+    nodes: [node("a", "Scene A", { body: "Some words." }), node("b", "Scene B")],
+    layout: { a: { x: 40, y: 40, width: 260, height: 180 }, b: { x: 420, y: 40, width: 260, height: 180 } },
+  }));
+  await open(page, project, canvas);
+  // Every value the viewport's will-change takes, as the zoom runs.
+  const watch = () => page.locator(".react-flow__viewport").evaluate((element) => {
+    window.__seen = [];
+    new MutationObserver(() => window.__seen.push(element.style.willChange)).observe(element, { attributes: true, attributeFilter: ["style"] });
+  });
+  const seen = () => page.evaluate(() => [...new Set(window.__seen)]);
+  const viewport = page.locator(".react-flow__viewport");
+  await watch();
+  await page.getByRole("button", { name: "확대", exact: true }).click();
+  await expect.poll(seen).toContain("transform");
+  await expect.poll(() => viewport.evaluate((element) => element.style.willChange)).toBe("");
+  // A pan moves the same picture: nothing to hold.
+  await watch();
+  const area = await page.locator(".board-surface").boundingBox();
+  await page.mouse.move(area.x + area.width / 2, area.y + area.height / 2);
+  for (let step = 0; step < 5; step += 1) await page.mouse.wheel(0, 40);
+  await expect.poll(async () => (await viewOf(page)).y).not.toBe(0);
+  expect(await seen()).not.toContain("transform");
+});
+
 test("a canvas opens fitted to its content, far from the origin too, and again after a reload (FCV-076)", async ({ page, request }, info) => {
   const name = `Fit open ${info.project.name}`;
   const { project, canvas } = await canvasWith(request, name, boardV2({
