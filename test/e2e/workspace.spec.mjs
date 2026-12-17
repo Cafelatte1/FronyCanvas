@@ -2256,6 +2256,35 @@ test("a node's memo opens from its toolbar as a yellow Markdown note, moves wher
   await expect(card.getByRole("button", { name: "메모 열기" })).toHaveCount(0);
 });
 
+test("a memo being written closes as it is, from its toolbar button or its close button (FCV-081)", async ({ page, request }, info) => {
+  const name = `Memo close ${info.project.name}`;
+  const { project, canvas } = await canvasWith(request, name, boardV2({
+    nodes: [node("a", "Scene A")], layout: { a: { x: 40, y: 40, width: 260, height: 180 } },
+  }));
+  await open(page, project, canvas);
+  await panToOrigin(page);
+  const card = page.locator('[data-item-id="a"]');
+  const memo = card.getByRole("complementary", { name: "메모" });
+  const note = card.getByRole("textbox", { name: "노드 메모" });
+  const toggle = card.getByRole("button", { name: "메모", exact: true });
+  // Pressing a button takes no focus from the note, so the note never turns to its click-to-write prompt first.
+  const pressAndCheck = async (button) => {
+    await expect(note).toBeFocused();
+    const box = await button.boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await expect(note).toBeFocused();
+    await expect(memo.getByText("눌러서 메모를 쓰세요")).toHaveCount(0);
+    await page.mouse.up();
+    await expect(memo).toHaveCount(0);
+  };
+  await card.click();
+  await toggle.click();
+  await pressAndCheck(toggle);
+  await toggle.click();
+  await pressAndCheck(memo.getByRole("button", { name: "메모 닫기" }));
+});
+
 test("a canvas opens fitted to its content, far from the origin too, and again after a reload (FCV-076)", async ({ page, request }, info) => {
   const name = `Fit open ${info.project.name}`;
   const { project, canvas } = await canvasWith(request, name, boardV2({

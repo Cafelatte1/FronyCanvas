@@ -66,9 +66,10 @@ function InlineActions({ children }) {
 
 // A toolbar button whose name shows at once as a tooltip in the interface's look, in place of the browser's
 // late `title` (FCV-054).
-function ToolButton({ label, icon, onClick, pressed }) {
+function ToolButton({ label, icon, onClick, onMouseDown, pressed }) {
   return (
-    <button type="button" className="board-tool icon-tool" aria-label={label} data-tip={label} aria-pressed={pressed} onClick={onClick}>
+    <button type="button" className="board-tool icon-tool" aria-label={label} data-tip={label} aria-pressed={pressed}
+      onClick={onClick} onMouseDown={onMouseDown}>
       <BoardIcon icon={icon} size={16} />
     </button>
   );
@@ -179,6 +180,10 @@ function CardContent({ node, role, src, imageStatus, editing, update, firstEdit,
 // A node's memo (FCV-078): a yellow sticky note with no title, its Markdown shown until clicked to write in. It
 // opens right of the card, or left of it when the canvas has no room there, until dragged by its top strip; the
 // place it was dragged to stays in the node's layout as memoX, memoY from the card's top-left, until reset.
+// Closing a memo being written takes no focus from it first, which would end the writing and show the
+// click-to-write prompt for a moment before the note closes (FCV-081).
+const keepFocus = (event) => event.preventDefault();
+
 function NodeMemo({ id, memo, place, update, close }) {
   const note = useRef(null);
   const [left, setLeft] = useState(false);
@@ -225,7 +230,7 @@ function NodeMemo({ id, memo, place, update, close }) {
           <button type="button" aria-label={t("메모 위치 초기화")} title={t("메모 위치 초기화")}
             onClick={() => update(id, { memoX: undefined, memoY: undefined })}>↺</button>
         )}
-        <button type="button" aria-label={t("메모 닫기")} title={t("메모 닫기")} onClick={close}>×</button>
+        <button type="button" aria-label={t("메모 닫기")} title={t("메모 닫기")} onMouseDown={keepFocus} onClick={close}>×</button>
       </div>
       {writing ? (
         <textarea aria-label={t("노드 메모")} placeholder={t("이 노드에 남길 메모 (Markdown)")} autoFocus maxLength={textLimits.memo}
@@ -343,7 +348,7 @@ export const NodeCard = memo(function NodeCard({ data, selected, isConnectable, 
             <ToolButton label={src ? t("대표 이미지 변경") : t("대표 이미지 추가")} icon="image" onClick={() => pickImage(id)} />
             <ToolButton label={t("이미지 작업")} icon="images" onClick={() => openImages(id)} />
             <ToolButton label={t("높이 맞춤")} icon="fitHeight" onClick={() => fitHeight()} />
-            <ToolButton label={t("메모")} icon="memo" pressed={memoOpen} onClick={() => toggleMemo(id)} />
+            <ToolButton label={t("메모")} icon="memo" pressed={memoOpen} onMouseDown={keepFocus} onClick={() => toggleMemo(id)} />
             {release && (
               // Dragging a node to its container's edge grows the container, so leaving it is a button (FCV-053).
               <ToolButton label={t("컨테이너에서 빼기")} icon="release" onClick={() => release(id)} />
