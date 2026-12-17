@@ -5,6 +5,7 @@ import { fitHeightLimit, nodeTextSizes, textLimits } from "../../shared/board-gr
 import { BoardIcon } from "./board-icons.jsx";
 import { k, locale, t } from "./i18n.js";
 import { MarkdownText } from "./markdown.jsx";
+import { useRefSuggest } from "./node-refs.jsx";
 import { sketchFontFamily } from "./sketch-fonts.js";
 import { canvasInk, rectangleRadius, sceneRadius, sketchShape } from "./sketch-shapes.js";
 
@@ -130,6 +131,8 @@ function CardContent({ node, role, src, imageStatus, editing, update, firstEdit,
   const { id } = node;
   useGrowingField(firstEdit, editing && node.title);
   const body = useRef(null);
+  // Typing @ in the body offers the canvas's refs (FCV-086).
+  const suggest = useRefSuggest(body, node.body, (text) => update(id, { body: text }));
   useLayoutEffect(() => {
     const box = body.current;
     if (scroll && box) box.scrollTop = scroll.current * (box.scrollHeight - box.clientHeight);
@@ -167,9 +170,12 @@ function CardContent({ node, role, src, imageStatus, editing, update, firstEdit,
       ) : <div className="scene-fit-image" style={{ height: imageHeight }} />)}
       {imageStatus && <p className="scene-image-status" title={t("두 번 클릭해 이미지 작업")}>{imageStatus}</p>}
       {editing ? (
-        <textarea className="node-inline-body nodrag nopan nowheel" aria-label={t("노드 설명 (Markdown)")} ref={body} onScroll={keepScroll}
-          placeholder={t("노드 설명")} value={node.body} maxLength={textLimits.body}
-          onChange={(event) => update(id, { body: event.target.value })} />
+        <>
+          <textarea className="node-inline-body nodrag nopan nowheel" aria-label={t("노드 설명 (Markdown)")} ref={body} onScroll={keepScroll}
+            placeholder={t("노드 설명")} value={node.body} maxLength={textLimits.body} {...suggest.fieldProps}
+            onChange={(event) => { update(id, { body: event.target.value }); suggest.refresh(); }} />
+          {suggest.list}
+        </>
       ) : node.body && (
         <CanvasMarkdown scrollRef={body} onScroll={keepScroll}>{node.body}</CanvasMarkdown>
       )}

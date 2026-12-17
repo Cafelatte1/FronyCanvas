@@ -199,3 +199,113 @@ export function RefUses({ board, id, reveal }) {
     </section>
   );
 }
+
+// What is being typed as a mention at the caret (FCV-086): { from, query } with `from` the @'s offset, when an @ at
+// a line start or after whitespace is followed by letters, digits or _ up to the caret; else null.
+export function typedMention(text, caret) {
+  const line = text.slice(text.lastIndexOf("\n", caret - 1) + 1, caret);
+  const match = line.match(/(?:^|\s)@([\p{L}\p{N}_]*)$/u);
+  return match ? { from: caret - match[1].length - 1, query: match[1] } : null;
+}
+
+// The canvas's refs for a typed query: names starting with it first, then names holding it, each with its node's title.
+export function refSuggestions(refs, query, limit = 8) {
+  const wanted = query.toLowerCase();
+  const names = [...refs.index.keys()].sort((a, b) => a.localeCompare(b));
+  const starting = names.filter((name) => name.toLowerCase().startsWith(wanted));
+  const holding = names.filter((name) => !name.toLowerCase().startsWith(wanted) && name.toLowerCase().includes(wanted));
+  return [...starting, ...holding].slice(0, limit).map((name) => ({ name, title: refs.nodeOf(refs.index.get(name)[0])?.title ?? "" }));
+}
+
+// Where the caret of a textarea is on screen: a hidden copy of the field's text up to the caret, measured, then
+// scaled by the canvas zoom the field is drawn at.
+function caretPoint(field, position) {
+  const style = getComputedStyle(field);
+  const mirror = document.createElement("div");
+  for (const name of ["boxSizing", "width", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft", "borderTopWidth",
+    "borderRightWidth", "borderBottomWidth", "borderLeftWidth", "fontFamily", "fontSize", "fontWeight", "fontStyle",
+    "letterSpacing", "lineHeight", "textTransform", "wordSpacing", "textIndent", "tabSize"]) mirror.style[name] = style[name];
+  Object.assign(mirror.style, { position: "absolute", visibility: "hidden", whiteSpace: "pre-wrap", overflowWrap: "break-word", top: "0", left: "-9999px" });
+  mirror.textContent = field.value.slice(0, position);
+  const marker = document.createElement("span");
+  marker.textContent = "​";
+  mirror.append(marker);
+  document.body.append(mirror);
+  const { offsetTop, offsetLeft, offsetHeight } = marker;
+  mirror.remove();
+  const box = field.getBoundingClientRect();
+  const scale = box.width / field.offsetWidth || 1;
+  return { x: box.left + (offsetLeft - field.scrollLeft) * scale, y: box.top + (offsetTop - field.scrollTop + offsetHeight) * scale };
+}
+
+// Suggests the canvas's refs while an @mention is typed in `field` (a ref to a textarea), and writes the chosen one
+// in place of what was typed. Spread `fieldProps` on the textarea and render `list`.
+export function useRefSuggest(field, text, write) {
+  const refs = useContext(RefContext);
+  const [open, setOpen] = useState(null);
+  const caretTo = useRef(null);
+  // The mention just picked or dismissed, so the list does not open again on it until something else is typed.
+  const settled = useRef(null);
+  const listId = useMemo(() => `ref-suggest-${Math.random().toString(36).slice(2)}`, []);
+  useLayoutEffect(() => {
+    if (caretTo.current === null || !field.current) return;
+    field.current.setSelectionRange(caretTo.current, caretTo.current);
+    caretTo.current = null;
+  }, [text, field]);
+
+  function refresh() {
+    const element = field.current;
+    if (!refs || !element || element.selectionStart !== element.selectionEnd) return setOpen(null);
+    const typed = typedMention(element.value, element.selectionStart);
+    if (typed && settled.current?.from === typed.from && settled.current.query === typed.query) return setOpen(null);
+    settled.current = null;
+    const items = typed ? refSuggestions(refs, typed.query) : [];
+    // The same query keeps the option moved to, since a selection event follows the arrow keys too.
+    setOpen((previous) => items.length ? {
+      ...typed, caret: element.selectionStart, items, point: caretPoint(element, typed.from),
+      active: previous?.from === typed.from && previous.query === typed.query ? previous.active : 0,
+    } : null);
+  }
+  function pick(item) {
+    const value = field.current.value;
+    caretTo.current = open.from + 1 + item.name.length;
+    settled.current = { from: open.from, query: item.name };
+    write(`${value.slice(0, open.from)}@${item.name}${value.slice(open.caret)}`);
+    setOpen(null);
+  }
+  function onKeyDown(event) {
+    if (!open || event.nativeEvent.isComposing) return;
+    const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+    if (step) {
+      event.preventDefault();
+      setOpen({ ...open, active: (open.active + step + open.items.length) % open.items.length });
+    } else if (event.key === "Enter" || event.key === "Tab") {
+      event.preventDefault();
+      pick(open.items[open.active]);
+    } else if (event.key === "Escape") {
+      // Closes the list only; the editor leaves this key alone while the list is open.
+      event.preventDefault();
+      settled.current = { from: open.from, query: open.query };
+      setOpen(null);
+    }
+  }
+
+  const fieldProps = {
+    onKeyDown, onSelect: refresh, onBlur: () => setOpen(null),
+    "aria-autocomplete": "list", "aria-expanded": open ? "true" : "false", "aria-controls": open ? listId : undefined,
+    "aria-activedescendant": open ? `${listId}-${open.active}` : undefined,
+  };
+  const list = open && createPortal(
+    <ul className="ref-suggest" id={listId} role="listbox" aria-label={t("참조 제안")} style={{ left: open.point.x, top: open.point.y + 4 }}>
+      {open.items.map((item, index) => (
+        <li key={item.name} id={`${listId}-${index}`} role="option" aria-selected={index === open.active}
+          onMouseDown={(event) => { event.preventDefault(); pick(item); }}>
+          <strong>@{item.name}</strong>
+          {item.title && <span>{item.title}</span>}
+        </li>
+      ))}
+    </ul>,
+    document.body,
+  );
+  return { fieldProps, list, refresh };
+}

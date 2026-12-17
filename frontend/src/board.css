@@ -414,3 +414,13 @@
 .ref-use:hover { background: var(--hover); }
 .ref-use span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12px; }
 .ref-uses .is-warning { color: var(--danger); }
+/* The canvas's refs offered while an @mention is typed (FCV-086). */
+.ref-suggest {
+  position: fixed; z-index: 1000; display: grid; min-width: 180px; max-width: 280px; margin: 0; padding: 4px;
+  list-style: none; background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 8px;
+  box-shadow: 3px 4px 0 var(--shadow); font: 13px/1.4 var(--font-body);
+}
+.ref-suggest li { display: grid; padding: 4px 8px; border-radius: 6px; cursor: pointer; }
+.ref-suggest li[aria-selected=true] { background: var(--accent-tint); }
+.ref-suggest strong { color: var(--accent); }
+.ref-suggest span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12px; }

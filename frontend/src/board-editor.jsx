@@ -685,6 +685,8 @@ function BoardWorkspace({
     function keyboard(event) {
       // The image view handles its own keys; with it open nothing reaches the canvas behind.
       if (busy || curation || event.isComposing || event.target.closest?.("dialog,[role=dialog]")) return;
+      // An open @ref list takes Escape for itself, leaving the card in editing (FCV-086).
+      if (event.key === "Escape" && event.target.getAttribute?.("aria-expanded") === "true") return;
       if (event.key === "Escape") {
         if (componentMenu) closeComponentMenu();
         else if (editingId) finishEditing();

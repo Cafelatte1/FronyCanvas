@@ -139,6 +139,7 @@ export const en = {
   "Ctrl+클릭으로 바로 이동": "Ctrl+click to go straight there",
   "같은 ref가 노드 {count}개에 있어요": "{count} nodes share this ref",
   "쓰이는 곳": "Used in",
+  "참조 제안": "Ref suggestions",
   "ref ‘{ref}’는 한 단어가 아니라 부를 수 없어요. 글자, 숫자, _만 써 주세요.": "The ref ‘{ref}’ is not one word, so nothing can name it. Use only letters, digits and _.",
   "아직 이 노드를 부르는 곳이 없어요": "No body names this node yet",
   "새 템플릿": "New template",
