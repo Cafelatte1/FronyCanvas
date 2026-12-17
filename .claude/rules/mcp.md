@@ -1,6 +1,8 @@
 ---
 paths:
   - "backend/mcp*.mjs"
+  - "shared/markdown-sections.mjs"
+  - "test/markdown-sections.test.mjs"
   - "backend/index.mjs"
   - "test/mcp*.mjs"
   - "test/mock-introspect.mjs"

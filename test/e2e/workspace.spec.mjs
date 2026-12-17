@@ -2285,6 +2285,90 @@ test("a memo being written closes as it is, from its toolbar button or its close
   await pressAndCheck(memo.getByRole("button", { name: "메모 닫기" }));
 });
 
+test("@ref mentions on a card show what they name, preview it on hover, move there on Ctrl/Cmd+click or 이동, and list where a node is used (FCV-085)", async ({ page, request }, info) => {
+  const name = `Refs ${info.project.name}`;
+  const picture = await noiseImage(160, 100);
+  const body = "@등대지기 [미소]: 어서 와.\n[배경: @부두]\n@등대지 오타";
+  const ref = (value) => [{ key: "ref", value }];
+  const { project, canvas } = await canvasWith(request, name, boardV2({
+    nodes: [
+      node("script", "대본 1", { body }), node("keeper", "등대지기 서 있음", { props: ref("등대지기") }),
+      node("smile", "등대지기 미소", { props: ref("등대지기_미소"), image: "pic" }), node("dock", "부두 밤", { props: ref("부두") }),
+    ],
+    layout: {
+      script: { x: 40, y: 40, width: 320, height: 220 }, keeper: { x: 420, y: 40, width: 220, height: 140 },
+      smile: { x: 420, y: 240, width: 220, height: 260 }, dock: { x: 700, y: 40, width: 220, height: 140 },
+    },
+    files: { pic: { mimeType: "image/png", name: "noise.png", dataURL: "data:image/png;base64," + picture.toString("base64") } },
+  }));
+  await open(page, project, canvas);
+  const script = page.locator('[data-item-id="script"]');
+  const mentions = script.locator(".node-ref");
+  await expect(mentions).toHaveText(["@등대지기", "@부두", "@등대지"]);
+  // A tag picks the node named ref_tag; a name no node has shows as broken.
+  await expect(mentions.nth(0)).toHaveClass(/is-linked/);
+  await expect(mentions.nth(1)).toHaveClass(/is-linked/);
+  await expect(mentions.nth(2)).toHaveClass(/is-broken/);
+  const selected = (id) => page.locator(`.react-flow__node[data-id="${id}"]`);
+
+  // Hovering shows the named node's picture and title, over every card, with its 이동.
+  await mentions.nth(0).hover();
+  const preview = page.getByRole("tooltip");
+  await expect(preview.getByText("등대지기 미소")).toBeVisible();
+  await expect.poll(() => preview.locator("img").evaluate((image) => image.complete && image.naturalWidth)).toBeGreaterThan(0);
+  await expect(preview.getByText(/^(⌘|Ctrl)\+클릭으로 바로 이동$/)).toBeVisible();
+  await preview.getByRole("button", { name: "이동" }).click();
+  await expect(preview).toHaveCount(0);
+  await expect(selected("smile")).toHaveClass(/selected/);
+  await expect(selected("script")).not.toHaveClass(/selected/);
+
+  // 이동 centred the named node; the whole canvas again, with the panel closed so it covers no card.
+  await page.keyboard.press("Escape");
+  await expect(panelOf(page)).toHaveCount(0);
+  await tool(page, "전체 보기").click();
+  // A plain click on a mention is the card's own; Ctrl/Cmd+click moves to the named node instead of adding the card.
+  await mentions.nth(1).click();
+  await expect(selected("script")).toHaveClass(/selected/);
+  await expect(selected("dock")).not.toHaveClass(/selected/);
+  await mentions.nth(1).click({ modifiers: ["ControlOrMeta"] });
+  await expect(selected("dock")).toHaveClass(/selected/);
+  await expect(selected("script")).not.toHaveClass(/selected/);
+
+  // 선택 정보 lists where the node is named, and a row takes you there.
+  const uses = panelOf(page).locator(".ref-uses");
+  await expect(uses.getByRole("heading", { name: "쓰이는 곳" })).toBeVisible();
+  await expect(uses.getByText("@부두", { exact: true })).toBeVisible();
+  const row = uses.getByRole("button", { name: /대본 1/ });
+  await expect(row).toContainText("[배경: @부두]");
+  await row.click();
+  await expect(selected("script")).toHaveClass(/selected/);
+
+  await mentions.nth(2).hover();
+  await expect(page.getByRole("tooltip")).toContainText("ref가 ‘등대지’인 노드가 없어요");
+  await page.mouse.move(5, 5);
+  await expect(page.getByRole("tooltip")).toHaveCount(0);
+
+  // Mentions split the lines into pieces, yet a double-click still starts editing where it landed (FCV-051).
+  const field = page.getByRole("textbox", { name: "노드 설명 (Markdown)" });
+  await script.locator(".canvas-markdown span", { hasText: "오타" }).last().dblclick();
+  await expect(field).toBeFocused();
+  const caret = await field.evaluate((element) => element.selectionStart);
+  expect(body.slice(0, caret).split("\n").length).toBe(3);
+  expect(body.slice(caret - 1, caret + 2)).toContain("오");
+  await page.keyboard.press("Escape");
+
+  // Readable in both themes.
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate((value) => localStorage.setItem("fronycanvas-theme", value), theme);
+    await page.reload();
+    await canvasButton(page, canvas).click();
+    await expect(mentions).toHaveCount(3);
+    const ratios = await contrastOf(page, [["linked mention", '[data-item-id="script"] .node-ref.is-linked'], ["broken mention", '[data-item-id="script"] .node-ref.is-broken']]);
+    info.annotations.push({ type: `mention contrast ${theme}`, description: JSON.stringify(ratios) });
+    for (const [label, ratio] of Object.entries(ratios)) expect(ratio, `${theme} ${label}`).toBeGreaterThanOrEqual(4.5);
+  }
+});
+
 test("a canvas opens fitted to its content, far from the origin too, and again after a reload (FCV-076)", async ({ page, request }, info) => {
   const name = `Fit open ${info.project.name}`;
   const { project, canvas } = await canvasWith(request, name, boardV2({

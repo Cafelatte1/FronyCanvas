@@ -3,6 +3,7 @@ import { nodeTextSizes, propsError, textLimits } from "../../shared/board-graph.
 import { defaultLinkColor } from "./board-model.js";
 import { colorsFor } from "./palette.js";
 import { t } from "./i18n.js";
+import { RefUses } from "./node-refs.jsx";
 
 function colorValue(value, fallback) {
   return /^#[0-9a-f]{6}$/i.test(value || "") ? value : fallback;
@@ -190,7 +191,7 @@ function usedTypes(elements) {
 
 // The settings of one selected node, container or connection.
 // `images` (nodes only) carries the final's thumbnail, the candidate summary and the curation dialog's opener.
-export function BoardInspector({ id, kind, board, update, setStart, setEnd, remove, colorMode, images }) {
+export function BoardInspector({ id, kind, board, update, setStart, setEnd, remove, colorMode, images, reveal }) {
   const colors = colorsFor(colorMode);
   const set = (patch) => update(id, patch);
   const look = board.layout[id] ?? {};
@@ -206,6 +207,7 @@ export function BoardInspector({ id, kind, board, update, setStart, setEnd, remo
           <TypeField value={node.type} used={usedTypes(board.nodes)} onChange={(type) => set({ type })} />
         </Section>
         <Section title={t("속성")}><PropsEditor props={node.props} onChange={(props) => set({ props })} /></Section>
+        <RefUses board={board} id={id} reveal={reveal} />
         {images && (
           <Section title={t("이미지")}>
             <div className="inspector-image">

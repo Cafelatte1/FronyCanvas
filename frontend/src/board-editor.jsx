@@ -29,6 +29,7 @@ import { ContainerCard, NodeCard } from "./board-item.jsx";
 import { StoryEdge } from "./board-edge.jsx";
 import { edgeRoutes } from "../../shared/edge-route.js";
 import { templateFrom } from "../../shared/node-template.mjs";
+import { RefContext, RefPreview, useRefCanvas } from "./node-refs.jsx";
 import { k, t } from "./i18n.js";
 import "./board.css";
 
@@ -345,6 +346,9 @@ function BoardWorkspace({
     setSelection({ items: [id], links: [] });
     setFocusing({ id });
   }, [current]);
+  // @ref mentions on the cards resolve against these nodes, and their 이동 is `focus` (FCV-085).
+  const refSrc = useCallback((file) => imageSrc(board, projectPath, file, { thumb: true }), [board, projectPath]);
+  const refCanvas = useRefCanvas(board.nodes, focus, refSrc);
   useLayoutEffect(() => {
     const frame = focusing && elementFrame(current.current, focusing.id);
     if (!frame) return;
@@ -933,6 +937,7 @@ function BoardWorkspace({
   });
 
   return (
+    <RefContext.Provider value={refCanvas.value}>
     <div className="board-workspace" inert={busy ? "" : undefined} ref={workspace}
       onBlur={() => setTimeout(() => { void checkRemote.current(); })}>
       <input ref={fileInput} className="board-image-input" type="file" hidden
@@ -1074,6 +1079,7 @@ function BoardWorkspace({
                 }}
                 setStart={(id, on) => edit((document) => setStart(document, on ? id : (document.start === id ? null : document.start)))}
                 setEnd={(id, on) => edit((document) => setEnd(document, id, on))}
+                reveal={focus}
                 remove={removeSelection} />
             ) : (
               <div className="selection-actions">
@@ -1104,6 +1110,8 @@ function BoardWorkspace({
         );
       })()}
 
+      <RefPreview preview={refCanvas.preview} />
     </div>
+    </RefContext.Provider>
   );
 }

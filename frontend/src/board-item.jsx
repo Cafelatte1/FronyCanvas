@@ -44,7 +44,7 @@ function CanvasMarkdown({ children, scrollRef, onScroll }) {
 
   return (
     <div className="canvas-markdown" ref={scrollRef} onScroll={onScroll} onWheelCapture={scrollContent}>
-      <MarkdownText preserveBlankLines>{children}</MarkdownText>
+      <MarkdownText preserveBlankLines mentions>{children}</MarkdownText>
     </div>
   );
 }
