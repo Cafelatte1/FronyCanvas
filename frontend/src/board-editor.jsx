@@ -36,6 +36,8 @@ import "./board.css";
 
 const emptySelection = { items: [], links: [] };
 const defaultViewport = { x: 0, y: 0, zoom: 1 };
+// Below this zoom card bodies are hidden (FCV-089).
+const farZoom = 0.35;
 // What each canvas was left with when the owner switched away (FCV-063), by canvas path, for this page's life:
 // the view, the selection and, while the canvas is still at the revision it was left at, the undo steps.
 const leftOpen = new Map();
@@ -450,6 +452,16 @@ function BoardWorkspace({
       timer = setTimeout(() => { viewport.style.willChange = ""; }, 200);
     });
     return () => { clearTimeout(timer); unsubscribe(); };
+  }, [flowStore]);
+  // Below 35% a body's text is a few pixels high and nobody reads it, yet drawing it is most of what a zoomed-out
+  // canvas costs: card bodies and picture rows are then hidden, keeping their place, so heights and connections
+  // stay put (FCV-089). An attribute set here, not state, so crossing the line renders nothing.
+  useEffect(() => {
+    const mark = (zoom) => surface.current?.toggleAttribute("data-far", zoom < farZoom);
+    mark(flowStore.getState().transform[2]);
+    return flowStore.subscribe((state, previous) => {
+      if (state.transform[2] !== previous.transform[2]) mark(state.transform[2]);
+    });
   }, [flowStore]);
   // Leaving keeps what coming back should find (FCV-063); the editor has saved by then.
   const leaving = useRef(null);

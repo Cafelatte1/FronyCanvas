@@ -2524,6 +2524,43 @@ test("a zoom keeps the canvas's picture while it runs and draws it again once it
   expect(await seen()).not.toContain("transform");
 });
 
+test("zoomed out past reading size, a card keeps its title and place but draws no body or picture row (FCV-089)", async ({ page, request }, info) => {
+  const name = `Far zoom ${info.project.name}`;
+  const { project, canvas } = await canvasWith(request, name, boardV2({
+    nodes: [
+      node("a", "Scene A", { body: "Words nobody reads from afar." }),
+      node("b", "Mira", { image: "pic", props: [{ key: "ref", value: "mira" }] }),
+      node("c", "Scene C", { body: "Then @mira speaks." }),
+    ],
+    edges: [edge("ac", "a", "c", { directed: false })],
+    layout: { a: { x: 40, y: 40, width: 260, height: 220 }, b: { x: 420, y: 40, width: 220, height: 220 }, c: { x: 40, y: 320, width: 260, height: 180 } },
+    files: { pic: { mimeType: "image/png", name: "noise.png", dataURL: "data:image/png;base64," + (await noiseImage(100, 80)).toString("base64") } },
+  }));
+  await open(page, project, canvas);
+  const card = page.locator('[data-item-id="a"]');
+  const body = card.locator(".canvas-markdown");
+  const strip = card.locator(".ref-strip");
+  const zoom = async () => parseInt(await page.locator(".board-zoom output").textContent());
+  await expect(body).toBeVisible();
+  await expect(strip).toBeVisible();
+  const box = await card.boundingBox();
+  while (await zoom() >= 35) {
+    const before = await zoom();
+    await page.getByRole("button", { name: "축소", exact: true }).click();
+    await expect.poll(zoom).toBeLessThan(before);
+  }
+  await expect(body).toBeHidden();
+  await expect(strip).toBeHidden();
+  await expect(card.locator(".scene-title")).toBeVisible();
+  // The hidden parts keep their room: the card is as tall, for its scale, as before.
+  const far = await card.boundingBox();
+  expect(Math.abs(far.height / far.width - box.height / box.width)).toBeLessThan(0.02);
+  await page.getByRole("button", { name: "확대", exact: true }).click();
+  await expect.poll(zoom).toBeGreaterThanOrEqual(35);
+  await expect(body).toBeVisible();
+  await expect(strip).toBeVisible();
+});
+
 test("a canvas opens fitted to its content, far from the origin too, and again after a reload (FCV-076)", async ({ page, request }, info) => {
   const name = `Fit open ${info.project.name}`;
   const { project, canvas } = await canvasWith(request, name, boardV2({
