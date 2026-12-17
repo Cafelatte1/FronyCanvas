@@ -16,7 +16,7 @@ import {
   finalCandidates, isNodeId, locate, retrievalCode, setFiles, summary,
 } from "../shared/image-set.mjs";
 import { isSnapshotId, listHistory, readSnapshot } from "./board-history.mjs";
-import { isFileId, meta as fileMeta, read as readFileBytes } from "./file-store.mjs";
+import { idsStartingWith, isFileId, meta as fileMeta, read as readFileBytes } from "./file-store.mjs";
 import { readSet, updateSet } from "./image-sets.mjs";
 import { AuthUnavailable, createVerifier } from "./mcp-auth.mjs";
 import { applyChanges, bodyView, copyElements, counts, editDescription, findText, readView } from "./mcp-edit.mjs";
@@ -54,6 +54,7 @@ const errorTable = {
   node_not_found: [false, "read_canvas", "There is no such node on the stored canvas. Call read_canvas for its node ids."],
   snapshot_not_found: [false, "list_canvas_versions", "This canvas has no such version. Call list_canvas_versions for the version ids."],
   file_not_found: [false, "list_image_candidates", "This project has no such image file. Take file ids from list_image_candidates or read_canvas."],
+  file_ambiguous: [false, "list_image_candidates", "More than one image file of this project starts with these characters. Give more of the file id, or all 64 characters."],
   unknown_file: [false, "list_image_candidates", "That file is not one of this node's image candidates. Call list_image_candidates for the node's files."],
   has_refines: [false, "list_image_candidates", "This Retrieval image has Refine images, so it cannot be removed until they are; images are removed in the FronyCanvas app. Call list_image_candidates to see them."],
   duplicate: [false, "list_image_candidates", "That image is already a candidate of this node."],
@@ -185,6 +186,7 @@ const canvasId = string("Canvas id from list_projects or read_project.");
 const nodeId = string("Node id from read_canvas.");
 const revisionArg = string("The revision read_canvas, find_text or your last edit returned for this canvas; the edit applies to the canvas as it is now, refused only where it changed since.");
 const fileArg = string("Image file id (64 hex characters) from list_image_candidates or read_canvas.", { pattern: "^[0-9a-f]{64}$", maxLength: 64 });
+const shortFileArg = string("Image file id from list_image_candidates or read_canvas: all 64 hex characters, or its first 8 or more.", { pattern: "^[0-9a-f]{8,64}$", maxLength: 64 });
 const ref = { type: "string", minLength: 1, maxLength: 200, description: "Your own name for the new element; later changes in this call may use it in place of an id." };
 const elementRef = (what) => string(`${what}: an id from read_canvas, or a ref given earlier in this call.`);
 // copy_nodes and move_nodes (FCV-065).
@@ -338,7 +340,7 @@ Outside image generators add candidates to a node through the app's REST API; th
 - Any Retrieval image may get any number of **Refine** images (the app's 다듬기), coded after it with a letter: Draft-04a, Draft-04b, ... There is no shortlist: to know which draft to refine, ask the owner. Use the app's names when talking to the owner; the tools and fields keep retrieval and refine.
 - An image keeps its code for good: numbers and letters follow the order images were added and are never reused, so a removal leaves a gap (Draft-01, Draft-03) rather than renaming the rest.
 - The **final** image is the node's \`image\`, chosen with \`set_final_image\` from any of the node's candidates, Retrieval or Refine.
-- \`view_image\` shows a 480 px thumbnail.
+- \`view_image\` shows a 480 px thumbnail. It takes a file id whole or by its first 8 or more characters; \`file_ambiguous\` means more than one file starts so.
 
 ## History
 Earlier versions of a canvas are kept on this machine: on the first write, after 10 minutes, whenever the writer changes (browser, api, mcp) and before a restore. \`restore_canvas_version\` keeps the current state as a version first, so a restore can be undone.
@@ -463,8 +465,8 @@ const tools = [
   },
   {
     name: "view_image",
-    description: "Use when the person wants to see a picture, or when you need to look at an image before describing or choosing it. Needs project_id and a file id from read_canvas or list_image_candidates. Returns a 480 px thumbnail and a one-line caption with the candidate code when known; never the full-size file. Images cannot be uploaded here.",
-    inputSchema: object({ project_id: projectId, file: fileArg }, ["project_id", "file"]),
+    description: "Use when the person wants to see a picture, or when you need to look at an image before describing or choosing it. Needs project_id and a file id from read_canvas or list_image_candidates (all 64 characters, or its first 8 or more when only one file starts so). Returns a 480 px thumbnail and a one-line caption with the candidate code when known; never the full-size file. Images cannot be uploaded here.",
+    inputSchema: object({ project_id: projectId, file: shortFileArg }, ["project_id", "file"]),
     annotations: { readOnlyHint: true },
   },
   {
@@ -798,12 +800,19 @@ function handlers(store) {
       });
     },
 
-    async view_image({ project_id, file }) {
-      if (!isFileId(file)) failWith("file_not_found");
+    async view_image({ project_id, file: asked }) {
+      if (!/^[0-9a-f]{8,64}$/.test(asked ?? "")) failWith("file_not_found");
       const { found, caption } = await store.withProjectLock(project_id, async () => {
         const { path } = await store.projectMetadata(project_id);
-        const bytes = await readFileBytes(path, file, { thumb: true });
-        return { found: bytes, caption: bytes && await captionOf(store, path, file) };
+        // The first 8 or more characters name a file when only one of the project's files starts so (FCV-083).
+        let file = asked;
+        if (!isFileId(asked)) {
+          const ids = await idsStartingWith(path, asked);
+          if (ids.length > 1) failWith("file_ambiguous", undefined, { matches: ids.length });
+          file = ids[0] ?? asked;
+        }
+        const bytes = isFileId(file) && await readFileBytes(path, file, { thumb: true });
+        return { found: bytes, caption: bytes && `${file === asked ? "" : `File ${file}. `}${await captionOf(store, path, file)}` };
       });
       if (!found) failWith("file_not_found");
       return {

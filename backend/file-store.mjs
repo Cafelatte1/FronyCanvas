@@ -214,6 +214,16 @@ export async function read(projectDir, id, { thumb = false } = {}) {
   return readFile(join(filesDir(projectDir), thumb ? `${id}.thumb.webp` : `${id}.webp`));
 }
 
+// Ids of the project's stored files that start with `prefix` (hex), in name order (FCV-083).
+export async function idsStartingWith(projectDir, prefix) {
+  const names = await readdir(filesDir(projectDir)).catch((error) => {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  });
+  return names.filter((name) => name.endsWith(".json") && name.startsWith(prefix) && sha256.test(name.slice(0, -5)))
+    .map((name) => name.slice(0, -5)).sort();
+}
+
 // Every file's metadata, oldest first.
 export async function list(projectDir) {
   let names;

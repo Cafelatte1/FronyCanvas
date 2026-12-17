@@ -852,6 +852,20 @@ test("create_canvas, image candidates, view_image and set_final_image", async ()
     assert.deepEqual([thumb.format, thumb.width], ["webp", 240]);
     assert.match(image.content[1].text, /candidate Draft-02 of node intro in canvas "1막"/);
 
+    // The first 8 or more characters name the file when only one starts so, and the caption gives the whole id (FCV-083).
+    const short = await client.callTool({ name: "view_image", arguments: { project_id: project.id, file: files[1].slice(0, 8) } });
+    assert.equal(short.content[0].data, image.content[0].data);
+    assert.ok(short.content[1].text.startsWith(`File ${files[1]}. Image ${files[1].slice(0, 8)}`), short.content[1].text);
+    const twins = ["0".repeat(56), "1".repeat(56)].map((rest) => `0123abcd${rest}`);
+    const twinPaths = twins.map((id) => join(dataDir, "projects", project.id, "files", `${id}.json`));
+    for (const path of twinPaths) await writeFile(path, "{}");
+    const ambiguous = await call(client, "view_image", { project_id: project.id, file: "0123abcd" });
+    assert.deepEqual([ambiguous.value.code, ambiguous.value.retryable, ambiguous.value.next_tool, ambiguous.value.matches], ["file_ambiguous", false, "list_image_candidates", 2]);
+    for (const path of twinPaths) await rm(path);
+    const none = await call(client, "view_image", { project_id: project.id, file: "fedcba98" });
+    assert.equal(none.value.code, "file_not_found");
+    assert.equal((await call(client, "view_image", { project_id: project.id, file: files[1].slice(0, 7) })).value.code, "invalid_arguments");
+
     const { revision } = (await call(client, "read_canvas", { project_id: project.id, canvas_id: canvas.id })).value;
     const outside = await call(client, "set_final_image", { project_id: project.id, canvas_id: canvas.id, node_id: "intro", file: "a".repeat(64), revision });
     assert.deepEqual([outside.value.code, outside.value.next_tool], ["unknown_file", "list_image_candidates"]);
