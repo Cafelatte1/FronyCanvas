@@ -488,13 +488,19 @@ function BoardWorkspace({
   }, [flowStore]);
   // Below 35% a body's text is a few pixels high and nobody reads it, yet drawing it is most of what a zoomed-out
   // canvas costs: card bodies and picture rows are then hidden, keeping their place, so heights and connections
-  // stay put (FCV-089). An attribute set here, not state, so crossing the line renders nothing.
+  // stay put (FCV-089). An attribute set here, not state, so crossing the line renders nothing. Zooming in, they
+  // come back once the zoom stops, with the drawing that happens then anyway, not halfway through it.
   useEffect(() => {
-    const mark = (zoom) => surface.current?.toggleAttribute("data-far", zoom < farZoom);
-    mark(flowStore.getState().transform[2]);
-    return flowStore.subscribe((state, previous) => {
-      if (state.transform[2] !== previous.transform[2]) mark(state.transform[2]);
+    let timer;
+    surface.current?.toggleAttribute("data-far", flowStore.getState().transform[2] < farZoom);
+    const unsubscribe = flowStore.subscribe((state, previous) => {
+      const zoom = state.transform[2];
+      if (zoom === previous.transform[2]) return;
+      clearTimeout(timer);
+      if (zoom < farZoom) surface.current?.toggleAttribute("data-far", true);
+      else timer = setTimeout(() => surface.current?.toggleAttribute("data-far", false), 200);
     });
+    return () => { clearTimeout(timer); unsubscribe(); };
   }, [flowStore]);
   // Leaving keeps what coming back should find (FCV-063); the editor has saved by then.
   const leaving = useRef(null);
