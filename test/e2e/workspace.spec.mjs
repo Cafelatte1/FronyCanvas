@@ -266,7 +266,7 @@ test("a zip backup restores a node's image and its 이미지 작업 candidates",
   await expect(card.locator(".scene-card img")).toHaveAttribute("src", new RegExp(`/files/${files[0]}/thumb$`));
   await expect(card.locator(".scene-card img")).toHaveJSProperty("complete", true);
   expect(await card.locator(".scene-card img").evaluate((img) => img.naturalWidth)).toBeGreaterThan(0);
-  await expect(card.locator(".scene-image-status")).toHaveText("시안 3/20 · 다듬기 1");
+  await expect(card.locator(".scene-image-status")).toHaveText("총 4장 · 시안 3 · 다듬기 1");
   await card.click({ button: "right" });
   await page.getByRole("menuitem", { name: "이미지 작업" }).click();
   const rail = page.getByRole("dialog", { name: "이미지 작업" }).getByRole("navigation", { name: "시안" });
@@ -1721,7 +1721,7 @@ test("image candidates: a click only shows an image, refined images line up unde
   const [retrieval] = await Promise.all([page.waitForEvent("filechooser"), button(view, "시안 이미지 추가").click()]);
   await retrieval.setFiles(pngs.map((buffer, index) => ({ name: `noise-${index + 1}.png`, mimeType: "image/png", buffer })));
   for (const code of ["Draft-01", "Draft-02", "Draft-03"]) await expect(button(rail, `${code} 보기`)).toBeVisible();
-  await expect(view.locator(".curation-count")).toHaveText("시안 3/20 · 다듬기 0");
+  await expect(view.locator(".curation-count")).toHaveText("총 3장 · 시안 3 · 다듬기 0");
   await expect(shown).toHaveText("Draft-03");
   // Tiles are 4:5 and show the whole image.
   const tileImage = rail.locator("[data-file] img").first();
@@ -1741,7 +1741,7 @@ test("image candidates: a click only shows an image, refined images line up unde
   const refines = await Promise.all([[120, 80], [80, 120]].map(([w, h]) => noiseImage(w, h)));
   const [refine] = await Promise.all([page.waitForEvent("filechooser"), button(family, "Draft-01에 다듬은 이미지 추가").click()]);
   await refine.setFiles(refines.map((buffer, index) => ({ name: `refine-${index + 1}.png`, mimeType: "image/png", buffer })));
-  await expect(family).toContainText("다듬은 이미지 2/4");
+  await expect(family).toContainText("다듬은 이미지 2장");
   const [draftBox, refinedBox] = [await button(family, "Draft-01 보기").boundingBox(), await button(family, "Draft-01a 보기").boundingBox()];
   expect(refinedBox.x).toBeGreaterThan(draftBox.x + draftBox.width);
   expect(Math.abs(refinedBox.y - draftBox.y)).toBeLessThan(2);
@@ -1775,7 +1775,7 @@ test("image candidates: a click only shows an image, refined images line up unde
   const finalId = sha256(refines[1]);
   const card = page.locator('[data-item-id="cabin"]');
   await expect(card.locator(".scene-card img")).toHaveAttribute("src", new RegExp(`/files/${finalId}/thumb$`));
-  await expect(card.locator(".scene-image-status")).toHaveText("시안 3/20 · 다듬기 2");
+  await expect(card.locator(".scene-image-status")).toHaveText("총 5장 · 시안 3 · 다듬기 2");
   await savedPill(page);
   expect((await fixture.stored()).nodes[0].image).toBe(finalId);
   // Undo takes the final back off the card.
@@ -1787,7 +1787,7 @@ test("image candidates: a click only shows an image, refined images line up unde
   await page.reload();
   await open(page, fixture.project, fixture.canvas);
   await expect(card.locator(".scene-card img")).toHaveAttribute("src", new RegExp(`/files/${finalId}/thumb$`));
-  await expect(card.locator(".scene-image-status")).toHaveText("시안 3/20 · 다듬기 2");
+  await expect(card.locator(".scene-image-status")).toHaveText("총 5장 · 시안 3 · 다듬기 2");
   // The view opens on the final image.
   await card.locator(".scene-card img").dblclick();
   await expect(shown).toHaveText("Draft-01b");
@@ -1797,7 +1797,7 @@ test("image candidates: a click only shows an image, refined images line up unde
   await expect(shown).toHaveText("Draft-01a");
   await button(view.locator(".curation-figure"), "후보에서 빼기").click();
   await expect(shown).toHaveText("Draft-01");
-  await expect(family).toContainText("다듬은 이미지 1/4");
+  await expect(family).toContainText("다듬은 이미지 1장");
   // The one left keeps its name (FCV-074).
   await expect(button(family, "Draft-01b 보기")).toBeVisible();
   await expect(button(family, "Draft-01a 보기")).toHaveCount(0);
@@ -1807,31 +1807,33 @@ test("image candidates: a click only shows an image, refined images line up unde
   await expect(view).toHaveCount(0);
 });
 
-test("the add tiles turn off at the 시안 and 다듬기 limits (FCV-068)", async ({ page, request }, info) => {
-  const fixture = await canvasWith(request, `Image limits ${info.project.name}`, boardV2({ nodes: [node("cabin", "산장 발견")] }));
+test("the image view takes more than 20 drafts and 4 refined images, and counts them (FCV-079)", async ({ page, request }, info) => {
+  const fixture = await canvasWith(request, `Image counts ${info.project.name}`, boardV2({ nodes: [node("cabin", "산장 발견")] }));
   const project = (await (await request.get("/api/projects")).json()).find((item) => item.name === fixture.project);
   const canvas = (await (await request.get(`/api/projects/${project.id}`)).json()).canvases[0];
   const set = `/api/projects/${project.id}/canvases/${canvas.id}/images/cabin`;
   const files = [];
-  for (let n = 0; n < 20; n += 1) {
+  for (let n = 0; n < 21; n += 1) {
     const response = await request.post(`${set}/retrieval`, { data: { data: (await noiseImage(12 + n, 10)).toString("base64"), mimeType: "image/png" } });
+    expect(response.status()).toBe(200);
     files.push((await response.json()).set.retrieval.at(-1).file);
   }
-  for (let n = 0; n < 4; n += 1) {
-    await request.post(`${set}/refine/${files[0]}`, { data: { data: (await noiseImage(40, 12 + n)).toString("base64"), mimeType: "image/png" } });
+  for (let n = 0; n < 5; n += 1) {
+    const response = await request.post(`${set}/refine/${files[0]}`, { data: { data: (await noiseImage(40, 12 + n)).toString("base64"), mimeType: "image/png" } });
+    expect(response.status()).toBe(200);
   }
-  const refused = await request.post(`${set}/retrieval`, { data: { data: (await noiseImage(50, 50)).toString("base64"), mimeType: "image/png" } });
-  expect(refused.status()).toBe(409);
-  expect((await refused.json()).code).toBe("retrieval_full");
 
   await open(page, fixture.project, fixture.canvas);
   await page.locator('[data-item-id="cabin"]').click({ button: "right" });
   await page.getByRole("menuitem", { name: "이미지 작업" }).click();
   const view = page.getByRole("dialog", { name: "이미지 작업" });
-  await expect(button(view, "시안 이미지 추가")).toBeDisabled();
-  await expect(view.locator(".curation-hint")).toContainText("시안은 20장까지예요");
-  await expect(button(view, "Draft-01에 다듬은 이미지 추가")).toBeDisabled();
-  await expect(view.getByText("시안 하나에 다듬은 이미지는 4장까지예요.")).toBeVisible();
+  await expect(view.locator(".curation-count")).toHaveText("총 26장 · 시안 21 · 다듬기 5");
+  await expect(view.locator(".curation-rail h3")).toHaveText("시안 21장");
+  await expect(button(view, "시안 이미지 추가")).toBeEnabled();
+  await expect(view.locator(".curation-family")).toContainText("다듬은 이미지 5장");
+  await expect(button(view, "Draft-01에 다듬은 이미지 추가")).toBeEnabled();
+  await expect(button(view, "Draft-21 보기")).toBeVisible();
+  await expect(button(view, "Draft-01e 보기")).toBeVisible();
 });
 
 test("the image view opens from the card's edit actions, takes dropped files and makes a draft the final", async ({ page, request }, info) => {
@@ -2868,7 +2870,7 @@ test("with 이미지 작업 open, a draft added through the API appears without 
   await expect(tiles).toHaveCount(2);
   expect(await page.evaluate(() => window.__samePage)).toBe(true);
   await view.locator(".curation-close").click();
-  await expect(page.locator('[data-item-id="a"] .scene-image-status')).toHaveText("시안 2/20 · 다듬기 0");
+  await expect(page.locator('[data-item-id="a"] .scene-image-status')).toHaveText("총 2장 · 시안 2 · 다듬기 0");
 });
 
 test("a write made while the event stream was down shows up once it reconnects", async ({ page, request }, info) => {

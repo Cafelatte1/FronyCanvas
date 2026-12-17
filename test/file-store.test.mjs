@@ -283,7 +283,7 @@ test("unused counts the files that only an edit history snapshot still refers to
   assert.deepEqual(await unused(dir, []), [orphan]);
 }));
 
-test("updateSet runs one change at a time per sidecar, so parallel adds stop at the limit", () => withProject(async (dir) => {
+test("updateSet runs one change at a time per sidecar, so parallel adds all land, each with its own number", () => withProject(async (dir) => {
   const canvas = join(dir, "canvases", "c1");
   await mkdir(canvas, { recursive: true });
   const id = (n) => n.toString(16).padStart(64, "0");
@@ -292,9 +292,9 @@ test("updateSet runs one change at a time per sidecar, so parallel adds stop at 
       await new Promise((resolve) => setTimeout(resolve, 1));
       return addRetrieval(set, id(n + 1));
     })));
-  assert.equal(results.filter((result) => result.status === "fulfilled").length, 20);
-  assert.ok(results.filter((result) => result.status === "rejected").every((result) => result.reason.code === "retrieval_full"));
-  assert.equal((await readSet(canvas, "node")).retrieval.length, 20);
+  assert.equal(results.filter((result) => result.status === "fulfilled").length, 25);
+  const stored = (await readSet(canvas, "node")).retrieval;
+  assert.deepEqual(stored.map((item) => item.n), Array.from({ length: 25 }, (_, n) => n + 1));
   assert.deepEqual(await readSet(canvas, "other"), emptySet("other"));
   assert.deepEqual((await readdir(join(canvas, "images"))).toSorted(), ["node.json"]);
   await assert.rejects(readSet(canvas, "../escape"), (error) => error.status === 404);

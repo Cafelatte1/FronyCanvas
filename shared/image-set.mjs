@@ -1,14 +1,10 @@
-// A node's image candidates (FCV-024): up to 20 Retrieval images (the app's 시안, Drafts), each with up to 4
-// Refine images (다듬기) linked to it, a generator's batch (FCV-068); any image can be the final one (FCV-070).
+// A node's image candidates (FCV-024): Retrieval images (the app's 시안, Drafts), each with Refine images (다듬기)
+// linked to it, a generator's batch (FCV-068), in any number (FCV-079); any image can be the final one (FCV-070).
 // A Retrieval image saved while the app had 포커스 may carry `picked`: it still loads and is kept as stored, but
 // nothing reads or sets it any more (FCV-072). Each image keeps the number it was added with, named Draft-04 and
 // Draft-04b, never reused or shifted (FCV-074). Stored beside the canvas as images/<nodeId>.json; the final
 // image is not here but `node.image` in board.json. Pure, so the server and the client share it.
 export const IMAGE_SET_SCHEMA = 1;
-export const maxRetrieval = 20;
-export const maxRefine = 4;
-// A set saved before the limit was 4 may hold 5 under one image: it still loads, and takes no more.
-const storedRefineLimit = 5;
 
 const sha256 = /^[0-9a-f]{64}$/;
 const nodeIdPattern = /^[A-Za-z0-9_-]{1,128}$/;
@@ -55,11 +51,10 @@ export function validateImageSet(set) {
     const kept = { file: item.file, addedAt: item.addedAt, n, nextRefine: numbered ? item.nextRefine : 1 };
     return item.picked === undefined ? kept : { ...kept, picked: item.picked };
   });
-  if (retrieval.length > maxRetrieval) invalid();
   const refine = {};
   for (const [parent, list] of Object.entries(set.refine)) {
     const owner = retrieval.find((item) => item.file === parent);
-    if (!owner || !Array.isArray(list) || list.length > storedRefineLimit) invalid();
+    if (!owner || !Array.isArray(list)) invalid();
     const files = new Set();
     const taken = new Set();
     refine[parent] = list.map((item, index) => {
@@ -92,7 +87,6 @@ const refinesOf = (set, file) => set.refine[file] ?? [];
 export function addRetrieval(set, file, at = now()) {
   checkFile(file);
   if (set.retrieval.some((item) => item.file === file)) fail(409, "duplicate", "이미 시안에 있는 이미지입니다.");
-  if (set.retrieval.length >= maxRetrieval) fail(409, "retrieval_full", `시안에는 ${maxRetrieval}장까지 넣을 수 있습니다.`);
   return { ...set, retrieval: [...set.retrieval, { file, addedAt: at, n: set.next, nextRefine: 1 }], next: set.next + 1 };
 }
 
@@ -109,7 +103,6 @@ export function addRefine(set, parent, file, at = now()) {
   checkFile(file);
   const list = refinesOf(set, parent);
   if (file === parent || list.some((item) => item.file === file)) fail(409, "duplicate", "이미 이 다듬기 묶음에 있는 이미지입니다.");
-  if (list.length >= maxRefine) fail(409, "refine_full", `시안 하나에 다듬은 이미지는 ${maxRefine}장까지 넣을 수 있습니다.`);
   return {
     ...set,
     retrieval: set.retrieval.map((item) => item === owner ? { ...item, nextRefine: item.nextRefine + 1 } : item),

@@ -55,8 +55,6 @@ const errorTable = {
   file_not_found: [false, "list_image_candidates", "This project has no such image file. Take file ids from list_image_candidates or read_canvas."],
   unknown_file: [false, "list_image_candidates", "That file is not one of this node's image candidates. Call list_image_candidates for the node's files."],
   has_refines: [false, "list_image_candidates", "This Retrieval image has Refine images, so it cannot be removed until they are; images are removed in the FronyCanvas app. Call list_image_candidates to see them."],
-  refine_full: [false, "list_image_candidates", "This Retrieval image already has the most Refine images it can hold."],
-  retrieval_full: [false, "list_image_candidates", "This node already has the most Retrieval candidates it can hold."],
   duplicate: [false, "list_image_candidates", "That image is already a candidate of this node."],
   invalid_set: [false, "list_image_candidates", "The node's stored candidate list is damaged and was not changed."],
   invalid_request: [false, "help", "The request was not valid for this tool."],
@@ -333,8 +331,8 @@ A long canvas need not be read whole. \`find_text\` shows where a phrase appears
 
 ## Image candidates
 Outside image generators add candidates to a node through the app's REST API; they cannot be added here.
-- **Retrieval** candidates (the app calls them 시안, Drafts) are coded Draft-01, Draft-02, ..., up to 20 at a time.
-- Any Retrieval image may get up to four **Refine** images (the app's 다듬기), coded after it with a letter: Draft-04a, Draft-04b, ... There is no shortlist: to know which draft to refine, ask the owner. Use the app's names when talking to the owner; the tools and fields keep retrieval and refine.
+- **Retrieval** candidates (the app calls them 시안, Drafts) are coded Draft-01, Draft-02, ..., in any number.
+- Any Retrieval image may get any number of **Refine** images (the app's 다듬기), coded after it with a letter: Draft-04a, Draft-04b, ... There is no shortlist: to know which draft to refine, ask the owner. Use the app's names when talking to the owner; the tools and fields keep retrieval and refine.
 - An image keeps its code for good: numbers and letters follow the order images were added and are never reused, so a removal leaves a gap (Draft-01, Draft-03) rather than renaming the rest.
 - The **final** image is the node's \`image\`, chosen with \`set_final_image\` from any of the node's candidates, Retrieval or Refine.
 - \`view_image\` shows a 480 px thumbnail.
