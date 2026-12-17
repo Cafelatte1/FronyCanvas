@@ -112,6 +112,7 @@ export const en = {
   "프로젝트 설명": "Project description",
   "프로젝트 홈": "Project home",
   "노드 템플릿": "Node templates",
+  "템플릿 {count}/{max}개": "{count} of {max} templates",
   "캔버스에서 노드를 우클릭해 ‘템플릿으로 저장’을 고르면 여기에 담겨요. 빈 곳을 우클릭하면 템플릿으로 노드를 만들 수 있어요.":
     "Right-click a node on a canvas and choose ‘Save as template’ to keep it here. Right-click an empty spot to make a node from a template.",
   "템플릿 이름": "Template name",
@@ -127,7 +128,8 @@ export const en = {
   "템플릿이 올바르지 않습니다.": "This template isn't valid.",
   "템플릿 이름은 1~50자로 입력하세요.": "A template name takes 1 to 50 characters.",
   "템플릿의 제목은 50자, 본문은 3000자까지 담을 수 있습니다.": "A template holds a title of up to 50 characters and a body of up to 3,000.",
-  "템플릿은 50개까지 저장할 수 있어요.": "A project keeps up to 50 templates.",
+  "템플릿은 5개까지 저장할 수 있어요. 프로젝트 홈에서 하나를 지우면 더 저장할 수 있어요.":
+    "A project keeps up to 5 templates. Delete one on the project home to save another.",
   "템플릿을 찾지 못했어요.": "Template not found.",
   "같은 이름의 템플릿이 있어요.": "A template with this name already exists.",
   "편집": "Edit",

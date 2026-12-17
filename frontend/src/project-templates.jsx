@@ -21,6 +21,7 @@ export function ProjectTemplates({ templates, busy, onRename, onDelete }) {
         <div>
           <h2 id="templates-title">{t("노드 템플릿")}</h2>
         </div>
+        <span className="templates-count">{t("템플릿 {count}/{max}개", { count: templates.length, max: templateLimits.count })}</span>
       </div>
       <p className="templates-hint">
         {t("캔버스에서 노드를 우클릭해 ‘템플릿으로 저장’을 고르면 여기에 담겨요. 빈 곳을 우클릭하면 템플릿으로 노드를 만들 수 있어요.")}

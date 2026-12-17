@@ -230,6 +230,15 @@ test("node templates save, replace by name, rename and delete one at a time, and
   list = (await (await request(`/${project.id}`)).json()).templates;
   assert.deepEqual(list.map((item) => item.name), ["Scene", "Dialogue"]);
 
+  // Five at most: a sixth is refused, while saving over one of the five still works.
+  for (const name of ["Third", "Fourth", "Fifth"]) await created(path, { ...scene, name });
+  const sixth = await request(path, "POST", { ...scene, name: "Sixth" });
+  assert.equal(sixth.status, 409);
+  assert.equal((await sixth.json()).code, "too_many_templates");
+  assert.equal((await request(path, "POST", { ...scene, name: "Fifth", body: "new" })).status, 200);
+  list = (await (await request(`/${project.id}`)).json()).templates;
+  assert.equal(list.length, 5);
+
   const zip = Buffer.from(await (await request(`/${project.id}/backup`)).arrayBuffer());
   assert.ok(unzipSync(zip)["templates.json"]);
   const restored = await (await fetch(base + "/import", { method: "POST", headers: { "Content-Type": "application/zip" }, body: zip })).json();

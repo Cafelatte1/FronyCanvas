@@ -2156,6 +2156,7 @@ test("a node saved as a template makes new nodes from the canvas menu, and the p
   await button(page, "프로젝트 홈").click();
   const templates = page.getByRole("region", { name: "노드 템플릿" });
   await expect(templates.getByRole("heading", { name: "Scene form" })).toBeVisible();
+  await expect(templates.locator(".templates-count")).toHaveText("템플릿 1/5개");
   await expect(templates.locator(".template-meta")).toHaveText("scene · 속성 1개");
   await templates.getByRole("button", { name: "이름 변경" }).click();
   await templates.getByRole("textbox", { name: "템플릿 이름" }).fill("장면");

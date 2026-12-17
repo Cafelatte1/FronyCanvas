@@ -543,7 +543,7 @@ app.post("/api/projects/:projectId/templates", async (req, res) => {
     const same = list.find((item) => item.name === template.name);
     replaced = Boolean(same);
     if (same) return list.map((item) => item === same ? { ...template, id: same.id } : item);
-    if (list.length >= templateLimits.count) fail(409, "템플릿은 50개까지 저장할 수 있어요.", "too_many_templates");
+    if (list.length >= templateLimits.count) fail(409, "템플릿은 5개까지 저장할 수 있어요. 프로젝트 홈에서 하나를 지우면 더 저장할 수 있어요.", "too_many_templates");
     return [...list, { ...template, id: randomUUID() }];
   });
   res.status(replaced ? 200 : 201).json({ templates, replaced });
