@@ -354,7 +354,7 @@ function App() {
     const { data: document, etag } = await request(`${projectPath}/canvases/${canvas.id}`, "GET", undefined, { details: true });
     const converted = document.type === "excalidraw" ? convertExcalidraw(document) : null;
     const loaded = converted
-      ? { board: loadBoard(converted.board), skipped: converted.skipped, fit: true } : { board: loadBoard(document) };
+      ? { board: loadBoard(converted.board), skipped: converted.skipped } : { board: loadBoard(document) };
     return { ...canvas, ...loaded, etag };
   }
 
@@ -372,7 +372,7 @@ function App() {
   function reloadCanvas(canvasId, { document, etag, viewport, selection }) {
     const board = { ...loadBoard(document), viewport };
     setActive((current) => current?.id !== canvasId ? current : {
-      ...current, board, etag, selection, fit: false, skipped: 0, reloaded: true, generation: (current.generation ?? 0) + 1,
+      ...current, board, etag, selection, skipped: 0, reloaded: true, generation: (current.generation ?? 0) + 1,
     });
   }
 
@@ -391,7 +391,7 @@ function App() {
     const board = loadBoard(legacy ? converted.board : data);
     setProject((current) => ({ ...current, canvases: [...current.canvases, created] }));
     setNewCanvas(null);
-    setActive({ ...created, board, etag, skipped: converted?.skipped, fit: Boolean(legacy) });
+    setActive({ ...created, board, etag, skipped: converted?.skipped });
   }
 
   async function saveCopy(board) {

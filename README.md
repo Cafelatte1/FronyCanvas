@@ -65,7 +65,7 @@ The mock accepts `frony_mock_api_key` and `fbat_mock_oauth_token`. The default C
 
 Projects live in `data/projects/`, which Docker Compose mounts into the container. Git and the Docker build ignore it; keep personal content out of commits.
 
-- **Saving.** A canvas saves itself after every change; panning and zooming alone save nothing. An open tab takes in changes made elsewhere, in another tab or by an AI, as they land.
+- **Saving.** A canvas saves itself after every change; panning and zooming alone save nothing. A canvas opens fitted to all its content, and coming back to one in the same tab keeps the view it had. An open tab takes in changes made elsewhere, in another tab or by an AI, as they land.
 - **History.** A canvas's ⋯ menu opens **History**: earlier versions kept on this computer, any of which **Restore this version** brings back. Backups leave the history out.
 - **Backups.** **Back up project** downloads a `.fronycanvas-project.zip` with the project's canvases, images and image candidates; importing one creates a new project. For a full copy, stop the app and copy the whole `data/` folder.
 - **Export and import.** A canvas exports as PNG, SVG or an editable `.fronycanvas.json`. **Import canvas file** opens a `.fronycanvas.json`, or an `.excalidraw` drawing, whose objects become nodes and whose original is kept beside the canvas.

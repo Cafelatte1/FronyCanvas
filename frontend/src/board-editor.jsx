@@ -974,7 +974,9 @@ function BoardWorkspace({
           }}
           onPaneClick={() => { setSelection(emptySelection); finishEditing(); setExportMenu(false); }}
           defaultViewport={returning?.viewport ?? board.viewport ?? defaultViewport}
-          fitView={!active.reloaded && !returning && (Boolean(active.fit) || window.matchMedia("(max-width: 640px)").matches)}
+          // A canvas opens fitted to its content, wherever the work is (FCV-076); coming back to it in this tab,
+          // or a reload after an outside write, keeps the view it had.
+          fitView={!active.reloaded && !returning}
           fitViewOptions={{ padding: 0.16, maxZoom: 1 }}
           onMoveEnd={(event, viewport) => {
             // A pan or zoom is no revision (FCV-025): the viewport rides along with the next content save.

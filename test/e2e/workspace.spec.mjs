@@ -87,6 +87,25 @@ async function dragTo(page, locator, flow, from) {
   await page.mouse.up();
 }
 
+// The canvas view: its pan in screen pixels and its zoom.
+const viewOf = (page) => page.locator(".react-flow__viewport").evaluate((element) => {
+  const matrix = new DOMMatrix(getComputedStyle(element).transform);
+  return { x: matrix.e, y: matrix.f, zoom: matrix.a };
+});
+
+// A canvas opens fitted to its content (FCV-076); a test written for the view at the origin scrolls the
+// pane back there first, as the owner would.
+async function panToOrigin(page) {
+  const { x, y } = await viewOf(page);
+  const area = await page.locator(".board-surface").boundingBox();
+  await page.mouse.move(area.x + 30, area.y + 30);
+  await page.mouse.wheel(x * 2, y * 2);
+  await expect.poll(async () => {
+    const view = await viewOf(page);
+    return [Math.round(view.x), Math.round(view.y)];
+  }).toEqual([0, 0]);
+}
+
 async function dropImage(page, x, y, data = pixel) {
   await page.evaluate(({ x, y, data }) => {
     const bytes = Uint8Array.from(atob(data), (char) => char.charCodeAt(0));
@@ -685,6 +704,7 @@ test("selection, panning, and zoom work without choosing a tool", async ({ page,
   };
   await request.post("/api/projects/" + project.id + "/canvases", { data: { name: "Navigation", board } });
   await open(page, name, "Navigation");
+  await panToOrigin(page);
   for (const label of [...creationTools, "손"]) await expect(tool(page, label)).toHaveCount(0);
 
   const surface = await page.locator(".board-surface").boundingBox();
@@ -1113,12 +1133,13 @@ for (const theme of ["light", "dark"]) {
     await expect(panelOf(page)).toBeVisible();
 
     const zoom = page.locator(".board-zoom output");
-    await expect(zoom).toHaveText("100%");
+    const percent = async () => parseInt(await zoom.textContent());
+    const opened = await percent();
     await button(page, "확대").click();
-    await expect.poll(async () => parseInt(await zoom.textContent())).toBeGreaterThan(100);
+    await expect.poll(percent).toBeGreaterThan(opened);
     await button(page, "축소").click();
     await button(page, "축소").click();
-    await expect.poll(async () => parseInt(await zoom.textContent())).toBeLessThan(100);
+    await expect.poll(percent).toBeLessThan(opened);
 
     await expect.poll(() => page.evaluate(async () => {
       await document.fonts.ready;
@@ -1319,6 +1340,7 @@ test("the panel header renames in place, and 높이 맞춤 fits a card to its co
     layout: { free: { x: 40, y: 40 }, box: { x: 400, y: 40 }, kept: { height: 300 } },
   }));
   await open(page, board.project, board.canvas);
+  await panToOrigin(page);
   const panel = panelOf(page);
 
   // The header's title is the one 제목 field, and it renames the element in place.
@@ -1369,6 +1391,7 @@ test("entering editing moves nothing on the card, even a wrapped title", async (
   }));
   await page.setViewportSize({ width: 1400, height: 720 });
   await open(page, board.project, board.canvas);
+  await panToOrigin(page);
   for (const id of ["wrapped", "pictured"]) {
     const card = page.locator(`[data-item-id="${id}"]`);
     const parts = () => card.evaluate((root) => Object.fromEntries([
@@ -1454,20 +1477,21 @@ test("nodes move freely in a container that wraps them, join it where dropped an
   await page.keyboard.press("Escape");
   await expect.poll(async () => (await frame(card("b"))).x > (await frame(folder)).x + (await frame(folder)).width).toBe(true);
 
-  // A reload draws everything where it was, measured from a.
+  // A reload draws everything where it was, measured from a in canvas units: it opens fitted again (FCV-076).
   const shown = async () => {
-    const from = await frame(card("a"));
+    const { zoom } = await viewOf(page);
+    const from = await card("a").boundingBox();
     const relative = async (locator) => {
-      const { x, y, width, height } = await frame(locator);
-      return { x: x - from.x, y: y - from.y, width, height };
+      const { x, y, width, height } = await locator.boundingBox();
+      return [x - from.x, y - from.y, width, height].map((value) => value / zoom);
     };
-    return { b: await relative(card("b")), c: await relative(card("c")), folder: await relative(folder) };
+    return [...await relative(card("b")), ...await relative(card("c")), ...await relative(folder)];
   };
   const before = await shown();
   await savedPill(page);
   await page.reload();
   await open(page, board.project, board.canvas);
-  await expect.poll(shown).toEqual(before);
+  await expect.poll(async () => (await shown()).every((value, index) => Math.abs(value - before[index]) < 1.5)).toBe(true);
 });
 
 test("높이 맞춤 on a node in an old stacked container pushes the nodes below it down (FCV-053)", async ({ page, request }, info) => {
@@ -2098,6 +2122,19 @@ async function panBy(page, dx, dy) {
   await page.mouse.up();
 }
 
+test("a canvas opens fitted to its content, far from the origin too, and again after a reload (FCV-076)", async ({ page, request }, info) => {
+  const name = `Fit open ${info.project.name}`;
+  const { project, canvas } = await canvasWith(request, name, boardV2({
+    nodes: [node("far", "멀리 있는 장면"), node("farther", "더 먼 장면")],
+    layout: { far: { x: 4000, y: 3000 }, farther: { x: 5600, y: 3900 } },
+  }));
+  await open(page, project, canvas);
+  for (const id of ["far", "farther"]) await expect(page.locator(`[data-item-id="${id}"]`)).toBeInViewport();
+  await page.reload();
+  await page.getByRole("toolbar").waitFor();
+  for (const id of ["far", "farther"]) await expect(page.locator(`[data-item-id="${id}"]`)).toBeInViewport();
+});
+
 test("switching canvases and back keeps the view, the selection and the undo steps (FCV-063)", async ({ page, request }, info) => {
   const name = `Switch back ${info.project.name}`;
   const { project } = await liveCanvas(request, name, [node("a", "한 장면")]);
@@ -2554,6 +2591,7 @@ test("Ctrl or Cmd adds to the selection, and Shift selects what connects the las
     layout: { a: { x: 40, y: 140, width: 180 }, b: { x: 260, y: 140, width: 180 }, c: { x: 480, y: 140, width: 180 }, d: { x: 40, y: 420, width: 180 } },
   }));
   await open(page, name, "Board");
+  await panToOrigin(page);
   const card = (id) => page.locator(`[data-item-id="${id}"]`);
   const selected = () => page.locator(".flow-item.is-selected").evaluateAll((items) => items.map((item) => item.dataset.itemId).sort());
   const selectedLinks = () => page.locator(".react-flow__edge.selected").evaluateAll((items) => items.map((item) => item.dataset.id).sort());
