@@ -1,8 +1,9 @@
 name: Release
 
 # A release tag (vX.Y.Z) must match package.json and server.json; the tests run again on the
-# tagged commit, the npm package is published (trusted publishing, no token) unless that version
-# is already there, then the tag's GitHub release is created with notes from its pull requests.
+# tagged commit, the npm package is published (trusted publishing, no token) and server.json goes
+# to the MCP Registry (GitHub OIDC), each skipped when that version is already there, then the
+# tag's GitHub release is created with notes from its pull requests.
 # The home server deploys a release tag by hand (.claude/rules/runtime.md).
 on:
   push:
@@ -10,7 +11,7 @@ on:
 
 permissions:
   contents: write
-  id-token: write   # npm trusted publishing
+  id-token: write   # npm trusted publishing and the MCP Registry's github-oidc login
 
 jobs:
   release:
@@ -43,6 +44,18 @@ jobs:
           else
             npm publish --access public
           fi
+      - name: Publish to the MCP Registry
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          NAME=$(node -p 'encodeURIComponent(require("./server.json").name)')
+          if curl --silent --fail --output /dev/null "https://registry.modelcontextprotocol.io/v0/servers/$NAME/versions/$VERSION"; then
+            echo "$VERSION is already on the MCP Registry"
+            exit 0
+          fi
+          curl --silent --show-error --location "https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_linux_amd64.tar.gz" | tar xz mcp-publisher
+          ./mcp-publisher wait-for-npm --timeout 10m
+          ./mcp-publisher login github-oidc
+          ./mcp-publisher publish
       - name: GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
