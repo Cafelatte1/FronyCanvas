@@ -718,6 +718,9 @@ test("renaming an image answers its metadata, tells every open canvas of the pro
   assert.equal("name" in cleared.original, false);
   await refusedWith(await request(`/${project.id}/files/${file}/meta`, "PATCH", { name: "가".repeat(101) }), 400, "invalid_name");
   await refusedWith(await request(`/${project.id}/files/${"0".repeat(64)}/meta`, "PATCH", { name: "x" }), 404, "not_found");
+  // A bad name beside extra writes neither.
+  await refusedWith(await request(`/${project.id}/files/${file}/meta`, "PATCH", { name: "두\n줄", extra: { 메모: "안 씀" } }), 400, "invalid_name");
+  assert.deepEqual((await (await request(`/${project.id}/files/${file}/meta`)).json()).extra, {});
   // generation and extra still merge, with or without a name beside them.
   const both = await (await request(`/${project.id}/files/${file}/meta`, "PATCH", { name: "둘 다", extra: { 메모: "x" } })).json();
   assert.deepEqual([both.original.name, both.extra], ["둘 다", { 메모: "x" }]);
