@@ -16,6 +16,8 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
+    # The npm Trusted Publisher names this environment: its OIDC token must carry it, so rename both together.
+    environment: npm
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
