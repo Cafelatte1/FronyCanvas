@@ -22,6 +22,7 @@ Settings:
   FRONYCANVAS_PORT      port on 127.0.0.1 (default 8690)
   FRONYCANVAS_DATA_DIR  data folder (default ${join("<user folder>", "Frony", "FronyCanvas", "data")})
   FRONYCANVAS_LOG_DIR   log folder (default beside the data folder)
+  FRONYCANVAS_EXAMPLE   example a new data folder starts with: ko, en or off (default from the system language)
 `;
 if (args.includes("--help") || args.includes("-h")) {
   process.stdout.write(usage);
@@ -42,6 +43,9 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) {
 const home = process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, "Frony", "FronyCanvas") : join(homedir(), ".Frony", "FronyCanvas");
 const dataDir = resolve(process.env.FRONYCANVAS_DATA_DIR || join(home, "data"));
 const logDir = resolve(process.env.FRONYCANVAS_LOG_DIR || join(home, "logs"));
+// A new data folder starts with the example project (FCV-102), in Korean on a Korean system and in English otherwise.
+const systemLanguage = process.env.LC_ALL || process.env.LC_MESSAGES || process.env.LANG || Intl.DateTimeFormat().resolvedOptions().locale;
+const example = process.env.FRONYCANVAS_EXAMPLE || (/^ko/i.test(systemLanguage) ? "ko" : "en");
 const address = `http://127.0.0.1:${port}`;
 const say = (text) => (mode === "stdio" ? process.stderr : process.stdout).write(text + "\n");
 
@@ -62,7 +66,7 @@ function startServer() {
     cwd: root,
     env: {
       ...process.env, NODE_ENV: "production", FRONYCANVAS_LOCAL: "1", FRONYCANVAS_HOST: "127.0.0.1", PORT: String(port),
-      FRONYCANVAS_DATA_DIR: dataDir, FRONYCANVAS_LOG_DIR: logDir,
+      FRONYCANVAS_DATA_DIR: dataDir, FRONYCANVAS_LOG_DIR: logDir, FRONYCANVAS_EXAMPLE: example,
     },
     // Its JSON log goes to the log folder; stdout is read and dropped so it never reaches an MCP client.
     stdio: ["ignore", "pipe", "pipe", "ipc"],

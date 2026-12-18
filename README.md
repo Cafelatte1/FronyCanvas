@@ -18,7 +18,7 @@ With Node.js 20.19 or later:
 npx fronycanvas
 ```
 
-It opens FronyCanvas in your browser at [http://127.0.0.1:8690](http://127.0.0.1:8690) and keeps your projects in `~/.Frony/FronyCanvas/data` (`%LOCALAPPDATA%\Frony\FronyCanvas\data` on Windows); Ctrl+C stops it. It listens on this computer only. `FRONYCANVAS_PORT` and `FRONYCANVAS_DATA_DIR` change the port and the folder.
+It opens FronyCanvas in your browser at [http://127.0.0.1:8690](http://127.0.0.1:8690) and keeps your projects in `~/.Frony/FronyCanvas/data` (`%LOCALAPPDATA%\Frony\FronyCanvas\data` on Windows); Ctrl+C stops it. It listens on this computer only. `FRONYCANVAS_PORT` and `FRONYCANVAS_DATA_DIR` change the port and the folder. A new folder starts with an example project, a short branching story with **Scene** and **Script** node templates, in Korean when the system language is Korean and in English otherwise; `FRONYCANVAS_EXAMPLE=off` starts empty, and a deleted example does not come back.
 
 Or with Docker Desktop: clone this repository and run the launcher from its folder:
 
