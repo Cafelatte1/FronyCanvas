@@ -214,7 +214,7 @@ test("onboarding, whole-project recovery and trash", async ({ page }, info) => {
   await canvasButton(page, "이야기 흐름").click();
   const firstScene = page.locator(".type-node").first();
   await firstScene.dblclick();
-  await expect(firstScene.getByRole("textbox", { name: "노드 제목" })).toHaveValue("낯선 편지");
+  await expect(firstScene.getByRole("textbox", { name: "노드 제목" })).toHaveValue("막차를 놓치다");
   await page.keyboard.press("Escape");
   // Story playback is gone (FCV-052).
   await expect(tool(page, "스토리 재생")).toHaveCount(0);
@@ -235,7 +235,9 @@ test("onboarding, whole-project recovery and trash", async ({ page }, info) => {
   const entries = unzipSync(raw);
   const board = JSON.parse(new TextDecoder().decode(entries["canvases/c1/board.json"]));
   expect(board).toMatchObject({ version: 2, containers: [{ title: "1막" }] });
-  expect(board.edges).toHaveLength(5);
+  expect(board.edges).toHaveLength(6);
+  // The example brings the scene and script templates (FCV-102).
+  expect(JSON.parse(new TextDecoder().decode(entries["templates.json"])).templates.map((item) => item.name)).toEqual(["장면", "대본"]);
 
   await button(path, "프로젝트 메뉴").click();
   await page.getByRole("menuitem", { name: "프로젝트 휴지통으로 이동" }).click();
@@ -257,7 +259,7 @@ test("onboarding, whole-project recovery and trash", async ({ page }, info) => {
   await expect(path.getByRole("heading", { name: name + " (복원본)" })).toBeVisible();
   await expect(canvasButton(page, "이야기 흐름")).toBeVisible();
   await canvasButton(page, "이야기 흐름").click();
-  await expect(page.locator(".type-node")).toHaveCount(6);
+  await expect(page.locator(".type-node")).toHaveCount(7);
   await expect(page.locator(".type-container")).toHaveCount(1);
 });
 
@@ -798,7 +800,7 @@ test("connection settings persist and control choice order on a narrow screen", 
     return item.left >= board.left && item.right <= board.right;
   })).toBe(true);
 
-  const edge = page.locator('.react-flow__edge[aria-label="그대로 둔다"]');
+  const edge = page.locator('.react-flow__edge[aria-label="택시를 부른다"]');
   const point = await edge.locator(".react-flow__edge-path").evaluate((path) => {
     const middle = path.getPointAtLength(path.getTotalLength() / 2);
     const screen = middle.matrixTransform(path.getScreenCTM());
@@ -813,17 +815,17 @@ test("connection settings persist and control choice order on a narrow screen", 
   })).toBeLessThan(2);
   const settings = panelOf(page);
   await expect(settings.locator(".selection-kind")).toHaveText("연결");
-  await expect(settings.getByLabel("연결 경로")).toContainText("낯선 편지");
-  await expect(settings.getByLabel("연결 경로")).toContainText("일상 엔딩");
+  await expect(settings.getByLabel("연결 경로")).toContainText("막차를 놓치다");
+  await expect(settings.getByLabel("연결 경로")).toContainText("평범한 아침");
   for (const removed of ["연결선 이름", "조건·전환 메모", "선택지 순서", "재생 순서"]) await expect(settings.getByLabel(removed)).toHaveCount(0);
-  await settings.getByLabel("제목", { exact: true }).fill("지금은 읽지 않는다");
+  await settings.getByLabel("제목", { exact: true }).fill("걸어서 간다");
   await settings.getByLabel("유형").fill("선택");
   await button(settings, "속성 추가").click();
   await settings.getByLabel("키").fill("메모");
-  await settings.getByLabel("값").fill("편지를 읽지 않은 상태");
+  await settings.getByLabel("값").fill("열차를 타지 않은 상태");
   await settings.getByText("모양", { exact: true }).click();
   await settings.getByLabel("선 색상").fill("#217055");
-  await expect(page.locator('.react-flow__edge[aria-label="지금은 읽지 않는다"] .react-flow__edge-path'))
+  await expect(page.locator('.react-flow__edge[aria-label="걸어서 간다"] .react-flow__edge-path'))
     .toHaveCSS("stroke", "rgb(33, 112, 85)");
 
   await expect.poll(async () => {
@@ -831,7 +833,7 @@ test("connection settings persist and control choice order on a narrow screen", 
     const edge = board.edges.find(({ id }) => id === "leave-choice");
     return { ...edge, color: board.layout[edge.id]?.color };
   }).toMatchObject({
-    title: "지금은 읽지 않는다", type: "선택", props: [{ key: "메모", value: "편지를 읽지 않은 상태" }], color: "#217055",
+    title: "걸어서 간다", type: "선택", props: [{ key: "메모", value: "열차를 타지 않은 상태" }], color: "#217055",
   });
   await savedPill(page);
 });
@@ -1689,7 +1691,7 @@ test("a directed connection shows an arrow and a relation none", async ({ page, 
   })).json();
   await open(page, project.name, project.canvases[0].name);
   const arrow = (label) => page.locator(`.react-flow__edge[aria-label="${label}"] .react-flow__edge-path`);
-  await expect(arrow("열어 본다")).toHaveAttribute("marker-end", /url/);
+  await expect(arrow("열차에 탄다")).toHaveAttribute("marker-end", /url/);
   await expect(arrow("연결")).not.toHaveAttribute("marker-end", /./);
 });
 

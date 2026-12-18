@@ -21,10 +21,9 @@ const allowlist = [
   // The language setting names each language in its own words.
   { file: "frontend/src/main.jsx", text: "한국어" },
 ];
-// The Korean onboarding example, used when the interface is Korean (its English twin follows it).
-const allowedRegions = [
-  { file: "frontend/src/project-files.js", from: "export const exampleProject = {", to: "\n};\n" },
-];
+// Regions of frontend files where Korean may stand outside t(): none since the onboarding example moved to
+// shared/example-projects.mjs (FCV-102).
+const allowedRegions = [];
 
 const unescape = (text) => text.replace(/\\(u\{[0-9a-fA-F]+\}|u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|[\s\S])/g, (match, code) => {
   if (/^u\{/.test(code)) return String.fromCodePoint(parseInt(code.slice(2, -1), 16));

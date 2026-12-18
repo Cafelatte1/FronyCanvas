@@ -1,6 +1,7 @@
 import express from "express";
 import { createHash, randomUUID } from "node:crypto";
-import { access, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { exampleProjects } from "../shared/example-projects.mjs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import packageInfo from "../package.json" with { type: "json" };
@@ -350,7 +351,9 @@ function parseBackup(value) {
     }
     return { name, board, legacy, archived: canvas.archived === true };
   });
-  return { project, canvases };
+  // Node templates ride along when the backup has them, as the example project's do (FCV-102).
+  const templates = value.templates === undefined ? [] : validateTemplates({ ...emptyTemplates(), templates: value.templates }).templates;
+  return { project, canvases, templates };
 }
 
 app.disable("x-powered-by");
@@ -425,6 +428,13 @@ app.post("/api/projects/import", async (req, res) => {
       if (item.original !== undefined) item.legacy = legacyText(item.original);
     }
   }
+  const project = await importProject(backup, zip);
+  res.status(201).json(await withProjectLock(project.id, () => projectDetail(project.id)));
+});
+
+// Writes a parsed backup as a new project and returns its project.json record; the seeded example comes in
+// this way too (FCV-102).
+async function importProject(backup, zip) {
   // Canvases are listed by createdAt, so each gets a later one than the last to keep the backup's order.
   const start = Date.now();
   const stamp = (step) => new Date(start + step).toISOString();
@@ -461,8 +471,8 @@ app.post("/api/projects/import", async (req, res) => {
       });
     }
   });
-  res.status(201).json(await withProjectLock(project.id, () => projectDetail(project.id)));
-});
+  return project;
+}
 
 // The app and MCP (FCV-061) create and rename projects and canvases through these.
 async function createProject({ name, description: text = "" }) {
@@ -976,7 +986,16 @@ app.use((error, _req, res, _next) => {
   sendError(res, 500, "작업 파일을 읽거나 저장하지 못했습니다.");
 });
 
+// A fresh local install opens on the example project (FCV-102): FRONYCANVAS_EXAMPLE names its language (ko or en,
+// which bin/fronycanvas.mjs takes from the system) and the data folder has no projects folder yet, so an example
+// the owner deleted never comes back and the hosted server, which never sets it, never seeds.
+const exampleLanguage = setting("EXAMPLE");
+const seedExample = Object.hasOwn(exampleProjects, exampleLanguage ?? "") && !(await stat(projects).catch(() => null));
 await mkdir(projects, { recursive: true });
+if (seedExample) {
+  const project = await importProject(parseBackup(structuredClone(exampleProjects[exampleLanguage])), false);
+  log("server", "example_created", { project: project.id, language: exampleLanguage });
+}
 const server = app.listen(port, host, function () {
   log("server", "listening", { message: `FronyCanvas is listening on ${host}:${this.address().port}`, host, port: this.address().port });
   // `npx fronycanvas` starts the server over an IPC channel and waits for this (FCV-093).

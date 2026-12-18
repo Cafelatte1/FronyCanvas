@@ -55,7 +55,10 @@ const initialize = { jsonrpc: "2.0", id: 1, method: "initialize", params: { prot
 before(async () => {
   dataDir = await mkdtemp(join(tmpdir(), "fronycanvas-local-test-"));
   port = await freePort();
-  env = { ...cleanEnv(), FRONYCANVAS_PORT: String(port), FRONYCANVAS_DATA_DIR: dataDir, FRONYCANVAS_LOG_DIR: join(dataDir, "..", `${dataDir.split(/[\\/]/).pop()}-logs`) };
+  env = {
+    ...cleanEnv(), FRONYCANVAS_PORT: String(port), FRONYCANVAS_DATA_DIR: dataDir, FRONYCANVAS_EXAMPLE: "en",
+    FRONYCANVAS_LOG_DIR: join(dataDir, "..", `${dataDir.split(/[\\/]/).pop()}-logs`),
+  };
 });
 
 after(async () => {
@@ -90,7 +93,8 @@ test("local /mcp refuses other sites and host names but takes a plain local requ
 
 test("a second client uses the running server and takes over when the first one stops", async () => {
   const second = await connect();
-  assert.equal(JSON.parse((await call(second, "list_projects")).body).length, 1);
+  // The example the fresh folder started with (FCV-102), and the project the first test made.
+  assert.equal(JSON.parse((await call(second, "list_projects")).body).length, 2);
   await clients[0].close();
   // The first client's server is gone; the next call starts one again on the same data.
   const listed = await call(second, "list_projects");
@@ -126,6 +130,51 @@ test("the app command serves until it is stopped", async () => {
   child.kill("SIGTERM");
   await once(child, "exit");
   await assert.rejects(fetch(`http://127.0.0.1:${appPort}/api/about`));
+});
+
+test("a new data folder starts with the example in the system's language and its two templates, once (FCV-102)", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "fronycanvas-example-test-"));
+  const appPort = await freePort();
+  const { LC_ALL: _all, LC_MESSAGES: _messages, ...rest } = env;
+  const start = async () => {
+    const child = spawn(process.execPath, ["bin/fronycanvas.mjs", "--no-open"], {
+      env: { ...rest, FRONYCANVAS_EXAMPLE: "", LANG: "ko_KR.UTF-8", FRONYCANVAS_PORT: String(appPort), FRONYCANVAS_DATA_DIR: join(folder, "data"), FRONYCANVAS_LOG_DIR: join(folder, "logs") },
+      stdio: ["ignore", "pipe", "inherit"],
+    });
+    let output = "";
+    await new Promise((resolve, reject) => {
+      child.once("exit", () => reject(new Error("the app command exited")));
+      child.stdout.on("data", (chunk) => {
+        output += chunk;
+        if (output.includes("Press Ctrl+C")) resolve();
+      });
+    });
+    return child;
+  };
+  const api = (path = "") => fetch(`http://127.0.0.1:${appPort}/api/projects${path}`).then((response) => response.json());
+  let child;
+  try {
+    child = await start();
+    const [example] = await api();
+    assert.equal(example.name, "예시 프로젝트");
+    const detail = await api(`/${example.id}`);
+    assert.deepEqual(detail.templates.map((template) => [template.name, template.type]), [["장면", "장면"], ["대본", "대본"]]);
+    const board = await api(`/${example.id}/canvases/${detail.canvases[0].id}`);
+    assert.equal(board.nodes.length, 7);
+    assert.ok(!board.edges.some((edge) => board.containers.some((container) => [edge.from, edge.to].includes(container.id))));
+    child.kill("SIGTERM");
+    await once(child, "exit");
+    // Deleted, it does not come back: the folder has held projects before.
+    await rm(join(folder, "data", "projects", example.id), { recursive: true });
+    child = await start();
+    assert.deepEqual(await api(), []);
+  } finally {
+    if (child.exitCode === null) {
+      child.kill("SIGTERM");
+      await once(child, "exit");
+    }
+    await rm(folder, { recursive: true, force: true });
+  }
 });
 
 test("local mode never runs beside the FronyAuth listener or off loopback, and that listener still needs its settings", async () => {
