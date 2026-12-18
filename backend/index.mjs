@@ -2,6 +2,8 @@ import express from "express";
 import { createHash, randomUUID } from "node:crypto";
 import { access, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import packageInfo from "../package.json" with { type: "json" };
 import { emptyBoard, validateBoard } from "../shared/board.mjs";
 import { applyMeasuredHeights } from "../shared/board-graph.js";
 import { emptyTemplates, templateLimits, templateName, validateTemplate, validateTemplates } from "../shared/node-template.mjs";
@@ -13,7 +15,7 @@ import { errorFields, log, newLogId, shortRevision, withLogContext } from "./log
 import { externalize } from "./externalize.mjs";
 import { fileId, has as hasFile, isFileId, meta as fileMeta, patchMeta, put, read as readFileBytes } from "./file-store.mjs";
 import { readSet, updateSet } from "./image-sets.mjs";
-import { startMcp } from "./mcp.mjs";
+import { localMcpApp, startMcp } from "./mcp.mjs";
 import { authConfig } from "./mcp-auth.mjs";
 import { archiveName, buildArchive, description, parseArchive, title } from "./project-archive.mjs";
 import {
@@ -40,6 +42,13 @@ const mcpHost = setting("MCP_HOST") || "127.0.0.1";
 const mcpAuth = mcpPort ? authConfig(process.env) : null;
 if (mcpAuth?.missing) {
   log("server", "auth_settings_missing", { message: `FronyCanvas MCP: FRONYCANVAS_MCP_PORT is set but the auth settings are not usable: ${mcpAuth.missing.join(", ")}.` }, "error");
+  process.exit(1);
+}
+// Local mode (FCV-092), only by this explicit switch (bin/fronycanvas.mjs sets it): /mcp on the UI's port with
+// no token, so it serves loopback alone and never beside the FronyAuth listener.
+const local = setting("LOCAL") === "1";
+if (local && (mcpPort || !/^(?:127\.0\.0\.1|localhost|::1)$/i.test(host))) {
+  log("server", "local_settings_refused", { message: "FronyCanvas local mode serves 127.0.0.1 only and never with FRONYCANVAS_MCP_PORT." }, "error");
   process.exit(1);
 }
 
@@ -389,6 +398,12 @@ app.use("/api", (req, res, next) => {
 app.use("/api/projects/import", express.raw({ type: "application/zip", limit: "1gb" }));
 app.use("/api/projects/import", express.json({ limit: "96mb" }));
 app.use("/api", express.json({ limit: "48mb" }));
+
+// Who answers on this port, so `npx fronycanvas` finds a server already running instead of starting a second
+// one on the same data (FCV-093).
+app.get("/api/about", (_req, res) => {
+  res.json({ app: "fronycanvas", version: packageInfo.version, local });
+});
 
 app.get("/api/projects", async (_req, res) => {
   res.json((await listFolders(projects, "project.json")).filter((item) => !isArchived(item)));
@@ -903,7 +918,16 @@ app.get(["/sw.js", "/service-worker.js"], (_req, res) => {
   `);
 });
 
-app.use(express.static("dist"));
+const store = {
+  projects, folder, withProjectLock, projectMetadata, canvasMetadata, projectDetail, listFolders, isArchived,
+  boardDocument, storedBoard, revision, writeBoard, createCanvas, storedNode, writeDescription, descriptionRevision,
+  createProject, renameProject, renameCanvas,
+  ...(local && { appUrl: () => `http://127.0.0.1:${server.address().port}` }),
+};
+if (local) app.use(localMcpApp({ store }));
+
+// Beside backend/, not the working directory: the npm package runs from wherever it is installed.
+app.use(express.static(fileURLToPath(new URL("../dist", import.meta.url))));
 app.use((error, _req, res, _next) => {
   if (error.code === "ENOENT") {
     return sendError(res, 404, "프로젝트 또는 캔버스를 찾을 수 없습니다.");
@@ -921,25 +945,25 @@ app.use((error, _req, res, _next) => {
 await mkdir(projects, { recursive: true });
 const server = app.listen(port, host, function () {
   log("server", "listening", { message: `FronyCanvas is listening on ${host}:${this.address().port}`, host, port: this.address().port });
+  // `npx fronycanvas` starts the server over an IPC channel and waits for this (FCV-093).
+  process.send?.({ listening: this.address().port });
 });
-const mcpServer = mcpPort && await startMcp({
-  port: Number(mcpPort), host: mcpHost, auth: mcpAuth,
-  store: {
-    projects, folder, withProjectLock, projectMetadata, canvasMetadata, projectDetail, listFolders, isArchived,
-    boardDocument, storedBoard, revision, writeBoard, createCanvas, storedNode, writeDescription, descriptionRevision,
-    createProject, renameProject, renameCanvas,
-  },
+server.once("error", (error) => {
+  log("server", "listen_failed", { code: error.code, port }, "error");
+  process.exit(1);
 });
+const mcpServer = mcpPort && await startMcp({ port: Number(mcpPort), host: mcpHost, auth: mcpAuth, store });
 
 // Open event streams would keep the server up: end them and close, so `docker compose down`, the e2e
 // teardown and CI stop at once. A request still running gets a moment before the process exits anyway.
-for (const signal of ["SIGTERM", "SIGINT"]) {
-  process.once(signal, () => {
-    endAll();
-    server.close();
-    server.closeIdleConnections();
-    mcpServer?.close();
-    mcpServer?.closeIdleConnections();
-    setTimeout(() => process.exit(0), 1000).unref();
-  });
+function shutdown() {
+  endAll();
+  server.close();
+  server.closeIdleConnections();
+  mcpServer?.close();
+  mcpServer?.closeIdleConnections();
+  setTimeout(() => process.exit(0), 1000).unref();
 }
+for (const signal of ["SIGTERM", "SIGINT"]) process.once(signal, shutdown);
+// Started by `npx fronycanvas`: stop with it, even when it was killed outright.
+if (process.connected) process.once("disconnect", shutdown);
