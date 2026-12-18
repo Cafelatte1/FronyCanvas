@@ -58,7 +58,7 @@ With the MCP listener on, Claude (claude.ai on the web and phone, Claude Desktop
 { "mcpServers": { "fronycanvas": { "command": "npx", "args": ["-y", "fronycanvas", "stdio"] } } }
 ```
 
-In Claude Code: `claude mcp add fronycanvas -- npx -y fronycanvas stdio`. Any number of clients share one FronyCanvas: the first starts it and the others connect to it. A FronyCanvas a client started stops when that client closes, and the next one starts it again; run `npx fronycanvas` in a terminal first to keep the canvas open on its own.
+In Claude Code: `claude mcp add fronycanvas -- npx -y fronycanvas stdio`. Any number of clients share one FronyCanvas: the first starts it and the others connect to it. A FronyCanvas a client started stops when that client closes, and the next one starts it again; run `npx fronycanvas` in a terminal first to keep the canvas open on its own. To run the MCP server in Docker instead, build `Dockerfile.mcp` (`docker build -f Dockerfile.mcp -t fronycanvas-mcp .`) and use `docker run -i --rm -v fronycanvas-data:/data fronycanvas-mcp` as the command; the canvas page then stays inside the container.
 
 ### On a server (FronyAuth)
 

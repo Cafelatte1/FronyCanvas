@@ -52,6 +52,20 @@ jobs:
       - name: Stop Docker smoke-test
         if: always()
         run: docker compose -p fronycanvas-ci down
+      # The stdio MCP image Glama builds (FCV-094) answers tools/list.
+      - name: Smoke-test the MCP image
+        run: |
+          docker build -f Dockerfile.mcp -t fronycanvas-mcp .
+          printf '%s\n' \
+            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"1"}}}' \
+            '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+            '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+            | docker run -i --rm fronycanvas-mcp > "$RUNNER_TEMP/mcp.jsonl"
+          node -e '
+            const lines = require("node:fs").readFileSync(process.argv[1], "utf8").trim().split("\n").map(JSON.parse);
+            const tools = lines.find(line => line.id === 2)?.result?.tools ?? [];
+            if (!tools.some(tool => tool.name === "edit_canvas")) throw new Error("tools/list lacks edit_canvas");
+          ' "$RUNNER_TEMP/mcp.jsonl"
 
   # The npm package on the lowest Node that package.json's engines allows (FCV-093).
   package:
