@@ -14,6 +14,8 @@ paths:
   - "backend/owner-views.mjs"
   - "test/owner-views.test.mjs"
   - "frontend/src/live-board.js"
+  - "bin/fronycanvas.mjs"
+  - "test/local-mode.test.mjs"
 ---
 # MCP server
 - The MCP server (`backend/mcp.mjs`) is a second listener in the backend process, started only when `FRONYCANVAS_MCP_PORT` is set (host `FRONYCANVAS_MCP_HOST`, default `127.0.0.1`); it shares the project lock, sidecar queues and event registry, and never mounts `/api`. Stateless streamable HTTP: a new server and transport per POST, no session ids, GET and DELETE answer 405 (FCV-021).
@@ -35,4 +37,5 @@ paths:
 - `read_canvas` gives `ref_problems` (`broken`, `duplicates`, `invalid` from `refProblems`) only when one is non-empty, and lists no per-node refs, which would grow every read; where a ref is used is `find_text` on `@ref` (FCV-084).
 - Tool descriptions are English, open with when to use the tool in the words a person would type, then what must come first and when not to use it, within 2 KB; `instructions` stay within 512 characters and say to call `help`, whose guide names every tool. Every error result is `{ code, message, retryable, next_tool }` with an English message; map each new server code in `errorTable` (FCV-021).
 - A removed tool keeps an entry in `removedTools` (`backend/mcp.mjs`) saying what to do instead: a client keeps the tool list it fetched until it reconnects, so it will still call the old name (FCV-072).
+- Local mode (FCV-092), only with `FRONYCANVAS_LOCAL=1`, which `bin/fronycanvas.mjs` sets: `localMcpApp` serves `/mcp` on the UI's own port after its Host and Origin guard, with no token, no CORS and caller `local`, and the process refuses to start beside `FRONYCANVAS_MCP_PORT` or on a non-loopback host. Missing auth settings never mean local: the FronyAuth listener stays fail-closed. `help` adds the canvas address from `store.appUrl`.
 - Test servers get the mock introspection (`test/mock-introspect.mjs`) and drop inherited `FRONY_*` variables, so no test calls a real FronyAuth.

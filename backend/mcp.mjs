@@ -1,7 +1,8 @@
 // The MCP server (FCV-021): a second listener in the backend process, so claude.ai can read and edit
 // boards. It shares the project lock, the sidecar queues and the event registry with the API, and never
 // mounts /api. Stateless streamable HTTP: a new server and transport per POST, no session ids. Every
-// request on /mcp carries a bearer that FronyAuth must call active (backend/mcp-auth.mjs).
+// request on /mcp carries a bearer that FronyAuth must call active (backend/mcp-auth.mjs), except in local
+// mode, where /mcp sits on the UI's loopback port instead (FCV-092).
 import express from "express";
 import { join } from "node:path";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
@@ -640,7 +641,8 @@ function handlers(store) {
   }
 
   return {
-    help: () => ({ content: [{ type: "text", text: guide }] }),
+    // Local mode tells the AI where the owner opens the canvases, which it cannot know otherwise (FCV-092).
+    help: () => ({ content: [{ type: "text", text: store.appUrl ? `${guide}\n\nThe owner opens these canvases in the browser at ${store.appUrl()}: give that address when they ask where to see a canvas.` : guide }] }),
 
     async list_projects() {
       const projects = (await store.listFolders(store.projects, "project.json")).filter((item) => !store.isArchived(item));
@@ -924,10 +926,41 @@ export function buildServer(store, caller = "local") {
 // ---------------------------------------------------------------------------------------------------
 // HTTP: CORS on /mcp and the metadata route, the metadata document without auth, and the bearer check.
 
+const reject = (res, status, body, headers = {}) => res.status(status).set({ "Cache-Control": "no-store", ...headers }).json(body);
+
+// POST /mcp, the 405 for every other method and JSON-RPC errors: the same for the FronyAuth listener and for
+// local mode. `res.locals.caller` is set before these run.
+function serveMcp(app, store) {
+  app.post("/mcp", express.json({ limit: "48mb" }), async (req, res, next) => {
+    const server = buildServer(store, res.locals.caller);
+    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+    res.on("close", () => {
+      transport.close();
+      server.close();
+    });
+    try {
+      await server.connect(transport);
+      await transport.handleRequest(req, res, req.body);
+    } catch (error) {
+      next(error);
+    }
+  });
+  // Stateless: no server-initiated stream to GET and no session to DELETE.
+  app.all("/mcp", (_req, res) => {
+    res.status(405).set("Allow", "POST, OPTIONS").json({ jsonrpc: "2.0", error: { code: -32000, message: "Method not allowed." }, id: null });
+  });
+}
+
+function jsonRpcErrors(error, _req, res, _next) {
+  if (error.type === "entity.too.large") return reject(res, 413, { jsonrpc: "2.0", error: { code: -32600, message: "Request too large." }, id: null });
+  if (error.type === "entity.parse.failed") return reject(res, 400, { jsonrpc: "2.0", error: { code: -32700, message: "Parse error." }, id: null });
+  log("mcp", "http_error", errorFields(error), "error");
+  if (!res.headersSent) reject(res, 500, { jsonrpc: "2.0", error: { code: -32603, message: "Internal error." }, id: null });
+}
+
 export function mcpApp({ auth, store, verifier = createVerifier(auth) }) {
   const app = express();
   app.disable("x-powered-by");
-  const reject = (res, status, body, headers = {}) => res.status(status).set({ "Cache-Control": "no-store", ...headers }).json(body);
 
   // claude.ai web probes from the browser: the preflight passes without a credential and every answer,
   // the 401 and 503 included, is readable cross-origin.
@@ -971,31 +1004,24 @@ export function mcpApp({ auth, store, verifier = createVerifier(auth) }) {
     next();
   });
 
-  app.post("/mcp", express.json({ limit: "48mb" }), async (req, res, next) => {
-    const server = buildServer(store, res.locals.caller);
-    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
-    res.on("close", () => {
-      transport.close();
-      server.close();
-    });
-    try {
-      await server.connect(transport);
-      await transport.handleRequest(req, res, req.body);
-    } catch (error) {
-      next(error);
-    }
-  });
-  // Stateless: no server-initiated stream to GET and no session to DELETE.
-  app.all("/mcp", (_req, res) => {
-    res.status(405).set("Allow", "POST, OPTIONS").json({ jsonrpc: "2.0", error: { code: -32000, message: "Method not allowed." }, id: null });
-  });
+  serveMcp(app, store);
   app.use((_req, res) => reject(res, 404, { code: "not_found", message: "Only /mcp is served here.", retryable: false }));
-  app.use((error, _req, res, _next) => {
-    if (error.type === "entity.too.large") return reject(res, 413, { jsonrpc: "2.0", error: { code: -32600, message: "Request too large." }, id: null });
-    if (error.type === "entity.parse.failed") return reject(res, 400, { jsonrpc: "2.0", error: { code: -32700, message: "Parse error." }, id: null });
-    log("mcp", "http_error", errorFields(error), "error");
-    if (!res.headersSent) reject(res, 500, { jsonrpc: "2.0", error: { code: -32603, message: "Internal error." }, id: null });
+  app.use(jsonRpcErrors);
+  return app;
+}
+
+// Local mode (FCV-092): /mcp on the UI's own port with no token and no CORS, mounted after the UI's
+// Host and Origin guard, so only programs on this computer reach it and no web page can. Every other
+// path falls through to the UI.
+export function localMcpApp({ store }) {
+  const app = express();
+  app.disable("x-powered-by");
+  app.use("/mcp", (_req, res, next) => {
+    res.locals.caller = "local";
+    next();
   });
+  serveMcp(app, store);
+  app.use(jsonRpcErrors);
   return app;
 }
 
