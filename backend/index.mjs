@@ -13,6 +13,7 @@ import { holdElements } from "./element-locks.mjs";
 import { showView } from "./owner-views.mjs";
 import { errorFields, log, newLogId, shortRevision, withLogContext } from "./log.mjs";
 import { externalize } from "./externalize.mjs";
+import { validateImageName } from "../shared/image-meta.mjs";
 import { downloadName, fileId, has as hasFile, isFileId, meta as fileMeta, patchMeta, put, read as readFileBytes, renameFile } from "./file-store.mjs";
 import { readSet, updateSet } from "./image-sets.mjs";
 import { localMcpApp, startMcp } from "./mcp.mjs";
@@ -797,6 +798,8 @@ app.get("/api/projects/:projectId/files/:fileId/meta", async (req, res) => {
 app.patch("/api/projects/:projectId/files/:fileId/meta", async (req, res) => {
   const id = imageId(req.params.fileId);
   const { generation, extra, name } = req.body ?? {};
+  // A bad name refuses the whole request before generation or extra is written.
+  if (name !== undefined) validateImageName(name);
   let info = null;
   if (name === undefined || generation !== undefined || extra !== undefined) {
     info = await withProjectLock(req.params.projectId, async () => {

@@ -1,6 +1,7 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { once } from "node:events";
+import { get } from "node:http";
 import { spawn } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -885,16 +886,31 @@ test("find_images searches a project's images and says where each is used, loggi
     assert.equal(named.download_url, `http://canvas-test:8690/api/projects/${project.id}/files/${lighthouse}/download`);
     assert.deepEqual([plain.name, plain.matched_in], [null, ["prompt"]]);
     assert.equal(plain.download_url, `http://canvas-test:8690/api/projects/${project.id}/files/${unnamed}/download?fallback=${encodeURIComponent("등대 절벽-Draft-01")}`);
+    // The owner opens the link from claude.ai, another site, on the private-network name; its query, which holds
+    // a node's title, never reaches the log (FCV-100).
+    const logFrom = output.length;
+    const opened = await new Promise((resolve, reject) => {
+      get(plain.download_url.replace("http://canvas-test:8690/api/projects", api), {
+        headers: { Host: "canvas-test:8690", Referer: "https://claude.ai/", "Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document" },
+      }, (response) => { response.resume(); response.on("end", () => resolve(response)); }).on("error", reject);
+    });
+    assert.deepEqual([opened.statusCode, opened.headers["content-type"], /^attachment;/.test(opened.headers["content-disposition"])], [200, "image/webp", true]);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const logged = output.slice(logFrom);
+    assert.match(logged, /"route":"\/api\/projects\/:projectId\/files\/:fileId\/download"/);
+    assert.ok(!/fallback|등대|%EB/.test(logged), logged);
     // A node's title finds the pictures it uses; a word nothing holds finds none, with a next step.
     assert.deepEqual((await call(client, "find_images", { project_id: project.id, query: "절벽 등대" })).value.images.map((image) => image.file), [unnamed]);
     const none = await call(client, "find_images", { project_id: project.id, query: "우주선" });
     assert.deepEqual([none.value.total, none.value.images], [0, []]);
     assert.match(none.value.hint, /list_image_candidates/);
+    const empty = await rest("", "POST", { name: "빈 프로젝트" });
+    assert.deepEqual((await call(client, "find_images", { project_id: empty.id, query: "새벽" })).value.total, 0);
     await new Promise((resolve) => setTimeout(resolve, 100));
     const lines = output.slice(from).split("\n").flatMap((line) => {
       try { return [JSON.parse(line)]; } catch { return []; }
     }).filter((line) => line.module === "mcp" && line.tool === "find_images");
-    assert.deepEqual(lines.map((line) => line.matches), [3, 1, 0]);
+    assert.deepEqual(lines.map((line) => line.matches), [3, 1, 0, 0]);
     assert.ok(!output.slice(from).includes("우주선"));
   } finally {
     await client.close();
