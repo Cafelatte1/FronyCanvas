@@ -355,6 +355,11 @@ export function ImageCuration({ path, projectPath, node, choose, onSet, close, r
                   {current.parent ? t("{code}에서 다듬은 이미지", { code: current.parentCode }) : t("시안")}
                 </span>
                 <span className="curation-figure-actions">
+                  {/* The stored WebP under the image's name, else the node's title and code (FCV-100). */}
+                  <a className="curation-ghost" download
+                    href={`${fileUrl(projectPath, current.file)}/download?fallback=${encodeURIComponent([node.title, current.code].filter(Boolean).join("-"))}`}>
+                    {t("다운로드")}
+                  </a>
                   <button type="button" className="curation-ghost" disabled={busy || current.refines > 0}
                     title={current.refines > 0 ? t("다듬은 이미지를 먼저 빼세요") : undefined}
                     onClick={() => remove(current)}>{t("후보에서 빼기")}</button>

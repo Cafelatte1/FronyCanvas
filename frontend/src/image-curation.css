@@ -50,6 +50,7 @@
   height: 32px; padding: 0 14px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); color: var(--ink); white-space: nowrap;
 }
 .curation .curation-ghost:hover:not(:disabled) { border-color: var(--muted); }
+.curation a.curation-ghost { display: inline-flex; align-items: center; text-decoration: none; }
 .curation .curation-ghost:disabled { color: var(--muted); }
 .curation .curation-final { border-color: var(--start-ink); background: transparent; color: var(--start-ink); }
 .curation .curation-final.is-final { background: var(--start-ink); color: var(--on-accent); }

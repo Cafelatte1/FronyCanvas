@@ -217,6 +217,15 @@ export async function renameFile(projectDir, id, name) {
   return renamed;
 }
 
+// The file name a download saves under (FCV-100): the image's name, else `fallback` (the app passes the node's
+// title and code), else the id's first 8 characters; an image extension it carries gives way to .webp, and
+// characters a file system refuses become "_".
+export function downloadName(info, fallback = "") {
+  const clean = (text) => String(text ?? "").normalize("NFC").replace(/\.(png|jpe?g|webp|gif)$/i, "")
+    .replace(/[\u0000-\u001f\u007f/\\:*?"<>|]+/g, "_").replace(/^[\s.]+|[\s.]+$/g, "").slice(0, 100);
+  return `${clean(info.original.name) || clean(fallback) || `image-${info.id.slice(0, 8)}`}.webp`;
+}
+
 // The stored WebP bytes (or the thumbnail's), or null when the project has no such file.
 export async function read(projectDir, id, { thumb = false } = {}) {
   if (!(await has(projectDir, id))) return null;

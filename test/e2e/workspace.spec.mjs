@@ -1737,7 +1737,7 @@ test("image view: the prompt and the node's body fold at one height and scroll p
   await expect(view.locator(".curation-node-body")).toBeHidden();
 });
 
-test("image view: an image's name is edited in its details, cleared back to its code, and follows a rename made elsewhere (FCV-099)", async ({ page, request }, info) => {
+test("image view: an image's name is edited in its details, cleared back to its code, follows a rename made elsewhere, and names its download (FCV-099, FCV-100)", async ({ page, request }, info) => {
   const name = `Image names ${info.project.name}`;
   const project = await (await request.post("/api/projects", { data: { name } })).json();
   const canvas = await (await request.post(`/api/projects/${project.id}/canvases`, { data: { name: "Board", board: boardV2({
@@ -1776,6 +1776,17 @@ test("image view: an image's name is edited in its details, cleared back to its 
   expect((await request.patch(`/api/projects/${project.id}/files/${file}/meta`, { data: { name: "바깥에서 바꿈" } })).status()).toBe(200);
   await expect(field).toHaveValue("바깥에서 바꿈");
   await expect(caption).toHaveText("바깥에서 바꿈");
+  // 다운로드 saves the stored WebP under the name, or without one under the node's title and code (FCV-100).
+  const save = async () => {
+    const [download] = await Promise.all([page.waitForEvent("download"), view.getByRole("link", { name: "다운로드" }).click()]);
+    // WebKit on a Mac hands the name over decomposed (NFD), as the file system keeps it.
+    return download.suggestedFilename().normalize("NFC");
+  };
+  expect(await save()).toBe("바깥에서 바꿈.webp");
+  await field.fill("");
+  await field.press("Enter");
+  await expect.poll(stored).toBe(null);
+  expect(await save()).toBe("산장 발견-Draft-01.webp");
 });
 
 test("image candidates: a click only shows an image, refined images line up under their draft, any image is the final, and it all persists (FCV-072)", async ({ page, request }, info) => {

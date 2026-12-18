@@ -13,7 +13,7 @@ import { holdElements } from "./element-locks.mjs";
 import { showView } from "./owner-views.mjs";
 import { errorFields, log, newLogId, shortRevision, withLogContext } from "./log.mjs";
 import { externalize } from "./externalize.mjs";
-import { fileId, has as hasFile, isFileId, meta as fileMeta, patchMeta, put, read as readFileBytes, renameFile } from "./file-store.mjs";
+import { downloadName, fileId, has as hasFile, isFileId, meta as fileMeta, patchMeta, put, read as readFileBytes, renameFile } from "./file-store.mjs";
 import { readSet, updateSet } from "./image-sets.mjs";
 import { localMcpApp, startMcp } from "./mcp.mjs";
 import { authConfig } from "./mcp-auth.mjs";
@@ -775,6 +775,17 @@ for (const [suffix, thumb] of [["", false], ["/thumb", true]]) {
   });
 }
 
+// The stored WebP as a download under the image's name (FCV-100). Never cached as immutable, since the name
+// can change; served only where the UI is, so the public tunnel, which passes /mcp alone, never reaches it.
+app.get("/api/projects/:projectId/files/:fileId/download", async (req, res) => {
+  const id = imageId(req.params.fileId);
+  const path = folder(projects, req.params.projectId);
+  const [info, bytes] = await Promise.all([fileMeta(path, id), readFileBytes(path, id)]);
+  if (!info || !bytes) fileNotFound();
+  const fallback = typeof req.query.fallback === "string" ? req.query.fallback : "";
+  res.set("Cache-Control", "no-cache").attachment(downloadName(info, fallback)).type("image/webp").send(bytes);
+});
+
 app.get("/api/projects/:projectId/files/:fileId/meta", async (req, res) => {
   const id = imageId(req.params.fileId);
   const info = await fileMeta(folder(projects, req.params.projectId), id);
@@ -939,7 +950,10 @@ const store = {
   projects, folder, withProjectLock, projectMetadata, canvasMetadata, projectDetail, listFolders, isArchived,
   boardDocument, storedBoard, revision, writeBoard, createCanvas, storedNode, writeDescription, descriptionRevision,
   createProject, renameProject, renameCanvas, renameImage,
-  ...(local && { appUrl: () => `http://127.0.0.1:${server.address().port}` }),
+  // Where the owner's browser opens this server, for links the AI hands out (FCV-092, FCV-100): the loopback
+  // port in local mode, else the first FRONYCANVAS_ALLOWED_HOSTS entry, the private-network name.
+  ...(local ? { appUrl: () => `http://127.0.0.1:${server.address().port}` }
+    : allowedHosts.size && { appUrl: () => `http://${[...allowedHosts][0]}` }),
 };
 if (local) app.use(localMcpApp({ store }));
 
