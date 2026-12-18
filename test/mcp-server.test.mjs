@@ -166,7 +166,7 @@ test("tools/list shows every tool with a description within 2 KB, and the instru
     const { tools } = await client.listTools();
     assert.deepEqual(tools.map((tool) => tool.name), [
       "help", "list_projects", "read_project", "read_canvas", "find_text", "edit_project_description", "copy_nodes", "move_nodes", "create_project", "rename_project", "rename_canvas", "create_canvas", "edit_canvas", "list_image_candidates",
-      "set_final_image", "view_image", "rename_image", "list_canvas_versions", "restore_canvas_version",
+      "set_final_image", "view_image", "find_images", "rename_image", "list_canvas_versions", "restore_canvas_version",
     ]);
     for (const tool of tools) assert.ok(Buffer.byteLength(tool.description) <= 2048, `${tool.name}: ${tool.description.length}`);
     const guide = (await client.callTool({ name: "help", arguments: {} })).content[0].text;
@@ -852,6 +852,50 @@ test("read_canvas reports @ref mentions naming no node, refs on several nodes an
     assert.deepEqual(used.value.matches.map((match) => [match.id, match.line]), [["script", 2]]);
     const help = await client.callTool({ name: "help", arguments: {} });
     assert.match(help.content[0].text, /## @ references/);
+  } finally {
+    await client.close();
+  }
+});
+
+test("find_images searches a project's images and says where each is used, logging only the count (FCV-101)", async () => {
+  const { project, canvas } = await seededCanvas();
+  const other = await rest(`/${project.id}/canvases`, "POST", {
+    name: "2막", board: { ...emptyBoard(), nodes: [{ id: "cliff", title: "등대 절벽", body: "", props: [] }, { id: "scrap", title: "버린 장면", body: "", props: [] }],
+      layout: { cliff: { x: 0, y: 0 }, scrap: { x: 400, y: 0 } } },
+  });
+  const upload = async (canvasId, node, name, prompt, width) => (await rest(`/${project.id}/canvases/${canvasId}/images/${node}/retrieval`, "POST", {
+    data: (await noise(width, 120)).toString("base64"), mimeType: "image/png", ...(name && { name }), generation: { prompt },
+  })).set.retrieval.at(-1).file;
+  const lighthouse = await upload(canvas.id, "intro", "등대 새벽.png", "안개 낀 바다", 210);
+  const unnamed = await upload(other.id, "cliff", null, "절벽 위 새벽빛", 220);
+  const orphan = await upload(other.id, "scrap", "새벽 잔상.png", "지운 장면", 230);
+  const client = await connect();
+  try {
+    // The node goes, its candidate list stays: the image is then used nowhere.
+    const { revision } = (await call(client, "read_canvas", { project_id: project.id, canvas_id: other.id, bodies: [] })).value;
+    assert.equal((await call(client, "edit_canvas", { project_id: project.id, canvas_id: other.id, revision, changes: { remove: ["scrap"] } })).isError, false);
+    const from = output.length;
+    const found = await call(client, "find_images", { project_id: project.id, query: "새벽" });
+    assert.equal(found.value.total, 3);
+    assert.deepEqual(found.value.images.map((image) => image.file), [orphan, lighthouse, unnamed]);
+    const [gone, named, plain] = found.value.images;
+    assert.deepEqual(gone.used_in, []);
+    assert.deepEqual(named.used_in, [{ canvas_id: canvas.id, canvas: "1막", node_id: "intro", node_title: "도입", code: "Draft-01", final: false }]);
+    assert.deepEqual([named.name, named.matched_in, named.prompt, named.width], ["등대 새벽.png", ["name"], "안개 낀 바다", 210]);
+    assert.equal(named.download_url, `http://canvas-test:8690/api/projects/${project.id}/files/${lighthouse}/download`);
+    assert.deepEqual([plain.name, plain.matched_in], [null, ["prompt"]]);
+    assert.equal(plain.download_url, `http://canvas-test:8690/api/projects/${project.id}/files/${unnamed}/download?fallback=${encodeURIComponent("등대 절벽-Draft-01")}`);
+    // A node's title finds the pictures it uses; a word nothing holds finds none, with a next step.
+    assert.deepEqual((await call(client, "find_images", { project_id: project.id, query: "절벽 등대" })).value.images.map((image) => image.file), [unnamed]);
+    const none = await call(client, "find_images", { project_id: project.id, query: "우주선" });
+    assert.deepEqual([none.value.total, none.value.images], [0, []]);
+    assert.match(none.value.hint, /list_image_candidates/);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const lines = output.slice(from).split("\n").flatMap((line) => {
+      try { return [JSON.parse(line)]; } catch { return []; }
+    }).filter((line) => line.module === "mcp" && line.tool === "find_images");
+    assert.deepEqual(lines.map((line) => line.matches), [3, 1, 0]);
+    assert.ok(!output.slice(from).includes("우주선"));
   } finally {
     await client.close();
   }
