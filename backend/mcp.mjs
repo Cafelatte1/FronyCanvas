@@ -349,6 +349,7 @@ Outside image generators add candidates to a node through the app's REST API; th
 - The **final** image is the node's \`image\`, chosen with \`set_final_image\` from any of the node's candidates, Retrieval or Refine.
 - \`view_image\` shows a 480 px thumbnail. It takes a file id whole or by its first 8 or more characters; \`file_ambiguous\` means more than one file starts so.
 - An image may have a **name** (\`name\`), usually the file name it was uploaded with. It belongs to the image file, so it is the same on every node that uses it; \`rename_image\` changes or clears it. Without one the app shows the node's code (Draft-03).
+- To give the owner a picture to save or post, hand them its \`download_url\` (from \`list_image_candidates\`, or the \`view_image\` caption): it saves the stored WebP under the image's name and opens only on the owner's own network (with Tailscale on, for a home server), so never fetch it yourself. Where no link comes back, they save it with Download (다운로드) in the node's Image work (이미지 작업).
 
 ## History
 Earlier versions of a canvas are kept on this machine: on the first write, after 10 minutes, whenever the writer changes (browser, api, mcp) and before a restore. \`restore_canvas_version\` keeps the current state as a version first, so a restore can be undone.
@@ -461,7 +462,7 @@ const tools = [
   },
   {
     name: "list_image_candidates",
-    description: "Use when the person asks about the pictures or image options for a scene: which candidates exist, which is shown, or how one was generated. Needs project_id and canvas_id from list_projects and node_id from read_canvas. Returns the node's Retrieval candidates (Draft-01, Draft-02, ...) and Refine images (Draft-01a, ...), each with file, name, addedAt, width, height, its generation details (model, prompt, seed, ...) and extra, plus the node's final image. To look at one, use view_image.",
+    description: "Use when the person asks about the pictures or image options for a scene: which candidates exist, which is shown, or how one was generated. Needs project_id and canvas_id from list_projects and node_id from read_canvas. Returns the node's Retrieval candidates (Draft-01, Draft-02, ...) and Refine images (Draft-01a, ...), each with file, name, addedAt, width, height, its generation details (model, prompt, seed, ...), extra and download_url, plus the node's final image. To look at one, use view_image; to give the person a picture to save, give them its download_url.",
     inputSchema: object({ project_id: projectId, canvas_id: canvasId, node_id: nodeId }, ["project_id", "canvas_id", "node_id"]),
     annotations: { readOnlyHint: true },
   },
@@ -473,7 +474,7 @@ const tools = [
   },
   {
     name: "view_image",
-    description: "Use when the person wants to see a picture, or when you need to look at an image before describing or choosing it. Needs project_id and a file id from read_canvas or list_image_candidates (all 64 characters, or its first 8 or more when only one file starts so). Returns a 480 px thumbnail and a one-line caption with the candidate code when known; never the full-size file. Images cannot be uploaded here.",
+    description: "Use when the person wants to see a picture, or when you need to look at an image before describing or choosing it. Needs project_id and a file id from read_canvas or list_image_candidates (all 64 characters, or its first 8 or more when only one file starts so). Returns a 480 px thumbnail and a one-line caption with the candidate code when known and the link the person saves the picture from; never the full-size file. Images cannot be uploaded here.",
     inputSchema: object({ project_id: projectId, file: shortFileArg }, ["project_id", "file"]),
     annotations: { readOnlyHint: true },
   },
@@ -644,11 +645,13 @@ function handlers(store) {
     });
   }
 
-  async function imageInfo(projectId, file) {
+  // `code` names an image without a name in its download (FCV-100).
+  async function imageInfo(projectId, file, code) {
     const info = await fileMeta(projectPath(projectId), file);
+    const link = downloadUrl(store, projectId, file, info?.original.name ? "" : code);
     return {
       name: info?.original.name ?? null, width: info?.stored.width ?? null, height: info?.stored.height ?? null,
-      generation: info?.generation ?? {}, extra: info?.extra ?? {},
+      generation: info?.generation ?? {}, extra: info?.extra ?? {}, ...(link && { download_url: link }),
     };
   }
 
@@ -794,12 +797,13 @@ function handlers(store) {
       const image = board.nodes.find((node) => node.id === node_id)?.image;
       const retrieval = [];
       for (const item of set.retrieval) {
-        retrieval.push({ code: retrievalCode(set, item.file), file: item.file, addedAt: item.addedAt, ...await imageInfo(project_id, item.file) });
+        const code = retrievalCode(set, item.file);
+        retrieval.push({ code, file: item.file, addedAt: item.addedAt, ...await imageInfo(project_id, item.file, code) });
       }
       const refine = [];
       for (const item of finalCandidates(set).filter((entry) => entry.parent)) {
         const addedAt = set.refine[item.parent].find((entry) => entry.file === item.file).addedAt;
-        refine.push({ code: item.code, parent: item.parentCode, file: item.file, addedAt, ...await imageInfo(project_id, item.file) });
+        refine.push({ code: item.code, parent: item.parentCode, file: item.file, addedAt, ...await imageInfo(project_id, item.file, item.code) });
       }
       return text({
         node: node_id, retrieval, refine,
@@ -827,7 +831,7 @@ function handlers(store) {
         const { path } = await store.projectMetadata(project_id);
         const file = await wholeFileId(path, asked);
         const bytes = isFileId(file) && await readFileBytes(path, file, { thumb: true });
-        return { found: bytes, caption: bytes && `${file === asked ? "" : `File ${file}. `}${await captionOf(store, path, file)}` };
+        return { found: bytes, caption: bytes && `${file === asked ? "" : `File ${file}. `}${await captionOf(store, path, file, project_id)}` };
       });
       if (!found) failWith("file_not_found");
       return {
@@ -893,8 +897,12 @@ async function wholeFileId(projectDir, asked) {
 
 // "Image 1a2b3c4d "name" (480×320 thumbnail): Draft-04b of node <id> in canvas "<name>"", the code taken from the
 // first candidate list of the project that holds the file.
-async function captionOf(store, projectDir, file) {
+async function captionOf(store, projectDir, file, projectId) {
   const info = await fileMeta(projectDir, file);
+  const saved = (code) => {
+    const link = downloadUrl(store, projectId, file, info?.original.name ? "" : code);
+    return link ? ` The owner saves it from ${link}` : "";
+  };
   const size = `${info?.original.name ? ` ${JSON.stringify(info.original.name)}` : ""}${info ? ` (${info.thumb.width}×${info.thumb.height} thumbnail of ${info.stored.width}×${info.stored.height})` : ""}`;
   const parent = join(projectDir, "canvases");
   for (const canvas of await store.listFolders(parent, "canvas.json")) {
@@ -904,10 +912,17 @@ async function captionOf(store, projectDir, file) {
       if (!name.endsWith(".json") || !isNodeId(name.slice(0, -5))) continue;
       const set = await readSet(dir, name.slice(0, -5)).catch(() => null);
       const place = set && locate(set, file);
-      if (place) return `Image ${file.slice(0, 8)}${size}: candidate ${place.code} of node ${set.node} in canvas "${canvas.name}".`;
+      if (place) return `Image ${file.slice(0, 8)}${size}: candidate ${place.code} of node ${set.node} in canvas "${canvas.name}".${saved(place.code)}`;
     }
   }
-  return `Image ${file.slice(0, 8)}${size}.`;
+  return `Image ${file.slice(0, 8)}${size}.${saved("")}`;
+}
+
+// A link the owner opens to save an image under its name (FCV-100), on the address their browser reaches this
+// server at; none when the server does not know one. `fallback` names an image that has no name.
+function downloadUrl(store, projectId, file, fallback) {
+  if (!store.appUrl) return null;
+  return `${store.appUrl()}/api/projects/${projectId}/files/${file}/download${fallback ? `?fallback=${encodeURIComponent(fallback)}` : ""}`;
 }
 
 // One MCP server for one request; `caller` is FronyAuth's label for the bearer, for the log only.

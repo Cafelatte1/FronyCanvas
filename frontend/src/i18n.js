@@ -336,6 +336,7 @@ export const en = {
   "원본": "Original",
   "이름": "Name",
   "이미지 이름": "Image name",
+  "다운로드": "Download",
   "파일 정보를 불러오지 못했어요.": "Couldn't load the file details.",
   "계보": "Lineage",
   "이 노드의 후보 밖 이미지": "An image outside this node's candidates",

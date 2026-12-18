@@ -33,6 +33,8 @@ before(async () => {
       ...env, PORT: "0", FRONYCANVAS_HOST: "127.0.0.1", FRONYCANVAS_DATA_DIR: dataDir, FRONYCANVAS_MCP_PORT: "0",
       FRONY_AUTH_URL: mock.url, FRONY_SERVICE_KEY: mockServiceKey, FRONY_AUTH_ISSUER: "https://auth.frony.app",
       FRONYCANVAS_MCP_RESOURCE: resource,
+      // The first entry is where download links point (FCV-100); an invented private-network name.
+      FRONYCANVAS_ALLOWED_HOSTS: "canvas-test:8690,10.0.0.9:8690",
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -908,6 +910,17 @@ test("create_canvas, image candidates, view_image and set_final_image", async ()
     const badName = await call(client, "rename_image", { project_id: project.id, file: files[1], name: "두\n줄" });
     assert.deepEqual([badName.value.code, badName.value.next_tool], ["invalid_name", "rename_image"]);
     assert.equal((await call(client, "rename_image", { project_id: project.id, file: "fedcba98", name: "x" })).value.code, "file_not_found");
+    // Each candidate carries the link the owner saves it from, on the private-network name; one without a name
+    // is saved under its code (FCV-100). The link's path is the download route.
+    const links = relisted.value.retrieval.map((item) => item.download_url);
+    assert.deepEqual(links, [
+      `http://canvas-test:8690/api/projects/${project.id}/files/${files[0]}/download?fallback=Draft-01`,
+      `http://canvas-test:8690/api/projects/${project.id}/files/${files[1]}/download`,
+      `http://canvas-test:8690/api/projects/${project.id}/files/${files[2]}/download?fallback=Draft-03`,
+    ]);
+    const saved = await fetch(links[1].replace("http://canvas-test:8690/api/projects", api));
+    assert.deepEqual([saved.status, saved.headers.get("content-disposition").includes("filename*=UTF-8''%EB%93%B1%EB%8C%80%20%EC%83%88%EB%B2%BD.webp")], [200, true]);
+    assert.ok(captioned.content[1].text.endsWith(` The owner saves it from ${links[1]}`), captioned.content[1].text);
     assert.equal((await call(client, "rename_image", { project_id: project.id, file: files[1], name: "" })).value.name, null);
     const none = await call(client, "view_image", { project_id: project.id, file: "fedcba98" });
     assert.equal(none.value.code, "file_not_found");

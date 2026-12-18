@@ -98,7 +98,7 @@ curl -X POST http://127.0.0.1:5000/api/projects/<p>/canvases/<c>/images/<node>/r
        "generation": {"model": "gpt-image-1", "upscale": 2, "references": ["<draft sha256>"]}}'
 ```
 
-`name` is the image's name. It belongs to the image file, so it is the same on every node that uses it, and **Image work** shows it and lets you change it, as does `PATCH /api/projects/<p>/files/<sha256>/meta` with `{"name": "harbour at dawn"}`; an empty name clears it and the image goes by its code. `GET …/images/<node>` reads the set; `DELETE …/retrieval/<sha256>` and `DELETE …/refine/<parent>/<sha256>` take an image out of it (the stored file stays). An error answers `{ "code": …, "message": … }`: `has_refines` (take the Refine images out before their draft), `duplicate`, `unknown_file`, `file_not_found` or `node_not_found` (save the canvas first).
+`name` is the image's name. It belongs to the image file, so it is the same on every node that uses it, and **Image work** shows it and lets you change it, as does `PATCH /api/projects/<p>/files/<sha256>/meta` with `{"name": "harbour at dawn"}`; an empty name clears it and the image goes by its code. `GET /api/projects/<p>/files/<sha256>/download` (or **Download** in **Image work**) saves the stored WebP under that name. `GET …/images/<node>` reads the set; `DELETE …/retrieval/<sha256>` and `DELETE …/refine/<parent>/<sha256>` take an image out of it (the stored file stays). An error answers `{ "code": …, "message": … }`: `has_refines` (take the Refine images out before their draft), `duplicate`, `unknown_file`, `file_not_found` or `node_not_found` (save the canvas first).
 
 ## Self-hosting
 
@@ -112,7 +112,7 @@ docker run -d --restart unless-stopped -p <private-ip>:8690:5001 -v /srv/fronyca
   -e FRONYCANVAS_ALLOWED_HOSTS=<server-name>:8690 fronycanvas
 ```
 
-The page answers only to loopback host names and to each `name:port` listed in `FRONYCANVAS_ALLOWED_HOSTS` (comma-separated), as the browser shows it. Never list a public name. `FRONYCANVAS_LOG_DIR` adds dated log files, kept under `FRONYCANVAS_LOG_MAX_MB` (default 10).
+The page answers only to loopback host names and to each `name:port` listed in `FRONYCANVAS_ALLOWED_HOSTS` (comma-separated), as the browser shows it. The first entry is also the address of the download links Claude hands out. Never list a public name. `FRONYCANVAS_LOG_DIR` adds dated log files, kept under `FRONYCANVAS_LOG_MAX_MB` (default 10).
 
 **MCP over HTTPS, with tokens.** With `FRONYCANVAS_MCP_PORT` set, the server opens a second listener (host `127.0.0.1` unless `FRONYCANVAS_MCP_HOST` says otherwise) that serves only `/mcp` and its OAuth resource metadata at `/.well-known/oauth-protected-resource/mcp`. Every request must carry `Authorization: Bearer <token>`. FronyCanvas does not judge tokens itself; it asks an OAuth token introspection service you run, and refuses to start without all of:
 

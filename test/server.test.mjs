@@ -723,6 +723,35 @@ test("renaming an image answers its metadata, tells every open canvas of the pro
   assert.deepEqual([both.original.name, both.extra], ["둘 다", { 메모: "x" }]);
 });
 
+test("a download is the stored WebP under the image's name, a fallback or its id, never cached for good (FCV-100)", async () => {
+  const { project, set } = await canvasWithNode("Downloads");
+  const upload = async (name, width) => (await (await request(`${set}/retrieval`, "POST", {
+    data: (await noisePng(width, 14)).toString("base64"), mimeType: "image/png", ...(name !== undefined && { name }),
+  })).json()).set.retrieval.at(-1).file;
+  const named = await upload("새벽/부두:01.PNG", 20);
+  const download = (file, query = "") => fetch(`${base}/${project.id}/files/${file}/download${query}`);
+  const response = await download(named);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("content-type"), "image/webp");
+  assert.equal(response.headers.get("cache-control"), "no-cache");
+  const disposition = response.headers.get("content-disposition");
+  assert.match(disposition, /^attachment; filename="[^"]*\.webp"; filename\*=UTF-8''/);
+  const stored = await (await fetch(`${base}/${project.id}/files/${named}`)).arrayBuffer();
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), Buffer.from(stored));
+  const nameOf = async (file, query) => {
+    const header = (await download(file, query)).headers.get("content-disposition");
+    const encoded = header.match(/filename\*=UTF-8''([^;]+)/);
+    return encoded ? decodeURIComponent(encoded[1]) : header.match(/filename="?([^";]+)"?/)[1];
+  };
+  // The name wins over the fallback; without a name the fallback, and without either the id.
+  assert.equal(await nameOf(named), "새벽_부두_01.webp");
+  assert.equal(await nameOf(named, "?fallback=산장-Draft-01"), "새벽_부두_01.webp");
+  const unnamed = await upload(undefined, 24);
+  assert.equal(await nameOf(unnamed, `?fallback=${encodeURIComponent("산장 발견-Draft-02")}`), "산장 발견-Draft-02.webp");
+  assert.equal(await nameOf(unnamed), `image-${unnamed.slice(0, 8)}.webp`);
+  await refusedWith(await request(`/${project.id}/files/${"0".repeat(64)}/download`), 404, "not_found");
+});
+
 test("SIGTERM with an event stream open ends it and exits within 2 s", async () => {
   const dir = await mkdtemp(join(tmpdir(), "fronycanvas-shutdown-"));
   let server;
