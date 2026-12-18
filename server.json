@@ -1,0 +1,41 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.Cafelatte1/fronycanvas",
+  "title": "FronyCanvas",
+  "description": "Story-planning canvas of scenes, groups and branches that you and an AI edit together",
+  "repository": {
+    "url": "https://github.com/Cafelatte1/FronyCanvas",
+    "source": "github"
+  },
+  "version": "0.18.0",
+  "packages": [
+    {
+      "registryType": "npm",
+      "registryBaseUrl": "https://registry.npmjs.org",
+      "identifier": "fronycanvas",
+      "version": "0.18.0",
+      "runtimeHint": "npx",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "stdio"
+        }
+      ],
+      "environmentVariables": [
+        {
+          "name": "FRONYCANVAS_DATA_DIR",
+          "description": "Data folder; default Frony/FronyCanvas/data under LOCALAPPDATA (or ~/.Frony/FronyCanvas/data)",
+          "isRequired": false
+        },
+        {
+          "name": "FRONYCANVAS_PORT",
+          "description": "Port on 127.0.0.1 where the canvas opens in the browser; default 8690",
+          "isRequired": false
+        }
+      ]
+    }
+  ]
+}

@@ -1,7 +1,8 @@
 name: Release
 
-# A release tag (vX.Y.Z) must match package.json's version; the tests run again on the
-# tagged commit, then the tag's GitHub release is created with notes from its pull requests.
+# A release tag (vX.Y.Z) must match package.json and server.json; the tests run again on the
+# tagged commit, the npm package is published (trusted publishing, no token) unless that version
+# is already there, then the tag's GitHub release is created with notes from its pull requests.
 # The home server deploys a release tag by hand (.claude/rules/runtime.md).
 on:
   push:
@@ -9,6 +10,7 @@ on:
 
 permissions:
   contents: write
+  id-token: write   # npm trusted publishing
 
 jobs:
   release:
@@ -21,15 +23,26 @@ jobs:
           TAG="${GITHUB_REF_NAME#v}"
           PACKAGE=$(node -p 'require("./package.json").version')
           LOCK=$(node -p 'require("./package-lock.json").version')
-          echo "tag=$TAG package.json=$PACKAGE package-lock.json=$LOCK"
-          [ "$TAG" = "$PACKAGE" ] && [ "$TAG" = "$LOCK" ]
+          SERVER=$(node -p 'require("./server.json").version')
+          LISTED=$(node -p 'require("./server.json").packages[0].version')
+          echo "tag=$TAG package.json=$PACKAGE package-lock.json=$LOCK server.json=$SERVER/$LISTED"
+          [ "$TAG" = "$PACKAGE" ] && [ "$TAG" = "$LOCK" ] && [ "$TAG" = "$SERVER" ] && [ "$TAG" = "$LISTED" ]
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
+          registry-url: https://registry.npmjs.org
       - run: npm ci
       - run: npm test
       - run: npm run build
+      - name: Publish to npm
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          if [ "$(npm view "fronycanvas@$VERSION" version 2> /dev/null)" = "$VERSION" ]; then
+            echo "fronycanvas@$VERSION is already on npm"
+          else
+            npm publish --access public
+          fi
       - name: GitHub release
         env:
           GH_TOKEN: ${{ github.token }}

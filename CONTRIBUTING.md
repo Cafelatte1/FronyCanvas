@@ -4,7 +4,7 @@ Issues and pull requests are welcome. Describe the user-facing problem, steps to
 
 ## Development
 
-Install Node.js 24, npm, and Docker Desktop with Docker Compose. Create a separate working checkout when testing changes so an existing local data directory is not affected.
+Install Node.js 20.19 or later (CI uses 24), npm, and Docker Desktop with Docker Compose. Create a separate working checkout when testing changes so an existing local data directory is not affected.
 
 ```sh
 npm ci

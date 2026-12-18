@@ -12,7 +12,15 @@ FronyCanvas is local-first and made for one person: it runs on your own computer
 
 ## Quick start
 
-Install and start Docker Desktop, clone this repository and run the launcher from its folder:
+With Node.js 20.19 or later:
+
+```sh
+npx fronycanvas
+```
+
+It opens FronyCanvas in your browser at [http://127.0.0.1:8690](http://127.0.0.1:8690) and keeps your projects in `~/.Frony/FronyCanvas/data` (`%LOCALAPPDATA%\Frony\FronyCanvas\data` on Windows); Ctrl+C stops it. It listens on this computer only. `FRONYCANVAS_PORT` and `FRONYCANVAS_DATA_DIR` change the port and the folder.
+
+Or with Docker Desktop: clone this repository and run the launcher from its folder:
 
 ```sh
 ./start-mac.sh          # macOS
@@ -42,9 +50,19 @@ With the MCP listener on, Claude (claude.ai on the web and phone, Claude Desktop
 - **Every AI edit is a version** in the canvas's **History**, so any of them can be undone.
 - **Reading by heading.** When bodies share Markdown headings (`## Notes` in every scene), the AI can read just those sections across the canvas instead of every whole body.
 
-### Setup
+### On your own computer
 
-The listener is off unless `FRONYCANVAS_MCP_PORT` is set. It runs on its own port (host `127.0.0.1` unless `FRONYCANVAS_MCP_HOST` says otherwise) and serves only `/mcp` and `/.well-known/oauth-protected-resource/mcp`. Every request needs `Authorization: Bearer <token>`, which an OAuth token introspection service (FronyAuth) checks. With the port set, the server refuses to start without all of:
+`npx fronycanvas` serves MCP at `http://127.0.0.1:8690/mcp` with no sign-in: only programs on this computer reach it, and web pages cannot. Claude Desktop and other clients that start their own server use the `stdio` command, which starts FronyCanvas as well when it is not running, so the canvas is open in your browser while Claude works:
+
+```json
+{ "mcpServers": { "fronycanvas": { "command": "npx", "args": ["-y", "fronycanvas", "stdio"] } } }
+```
+
+In Claude Code: `claude mcp add fronycanvas -- npx -y fronycanvas stdio`. Any number of clients share one FronyCanvas: the first starts it and the others connect to it. A FronyCanvas a client started stops when that client closes, and the next one starts it again; run `npx fronycanvas` in a terminal first to keep the canvas open on its own.
+
+### On a server (FronyAuth)
+
+This listener is off unless `FRONYCANVAS_MCP_PORT` is set. It runs on its own port (host `127.0.0.1` unless `FRONYCANVAS_MCP_HOST` says otherwise) and serves only `/mcp` and `/.well-known/oauth-protected-resource/mcp`. Every request needs `Authorization: Bearer <token>`, which an OAuth token introspection service (FronyAuth) checks. With the port set, the server refuses to start without all of:
 
 - `FRONY_AUTH_URL`: FronyAuth's base URL; the server calls its `/introspect`
 - `FRONY_SERVICE_KEY`: FronyCanvas's own key for FronyAuth
@@ -66,7 +84,7 @@ The mock accepts `frony_mock_api_key` and `fbat_mock_oauth_token`. The default C
 
 ## Files, history and backups
 
-Projects live in `data/projects/`, which Docker Compose mounts into the container. Git and the Docker build ignore it; keep personal content out of commits.
+Projects live in the data folder's `projects/`: the folder above with `npx fronycanvas`, or `data/projects/` in this repository, which Docker Compose mounts into the container. Git and the Docker build ignore `data/`; keep personal content out of commits.
 
 - **Saving.** A canvas saves itself after every change; panning and zooming alone save nothing. A canvas opens fitted to all its content, and coming back to one in the same tab keeps the view it had. An open tab takes in changes made elsewhere, in another tab or by an AI, as they land.
 - **History.** A canvas's ⋯ menu opens **History**: earlier versions kept on this computer, any of which **Restore this version** brings back. Backups leave the history out.
@@ -120,7 +138,7 @@ docker compose -f compose.prod.yaml -p fronycanvas-prod up -d --build --wait
 
 ## Develop and test
 
-Use Node.js 24 and npm:
+Use Node.js 20.19 or later (CI and the Docker images use 24) and npm:
 
 ```sh
 npm ci
