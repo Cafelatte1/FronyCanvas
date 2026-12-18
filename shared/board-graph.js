@@ -433,11 +433,12 @@ export function setEnd(board, nodeId, isEnd) {
   return { ...board, ends: isEnd ? [...ends, nodeId] : ends };
 }
 
-// Returns the board unchanged when the edge is refused.
+// Returns the board unchanged when the edge is refused. A new edge joins two nodes, never a container
+// (FCV-097); a container edge an older board already holds still loads, draws and can be removed.
 export function addEdge(board, edge) {
   const { directed, ...fields } = edge;
   const created = { id: newId(), title: "", props: [], ...fields, ...(directed === false && { directed: false }) };
-  const endpoint = (value) => hasNode(board, value) || board.containers.some((container) => container.id === value);
+  const endpoint = (value) => hasNode(board, value);
   const undirected = directed === false;
   if (
     created.from === created.to || !endpoint(created.from) || !endpoint(created.to) ||

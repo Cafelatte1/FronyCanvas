@@ -917,7 +917,7 @@ function BoardWorkspace({
 
   function connectEnd(event, connection) {
     const fromKind = connection.fromNode?.data.kind;
-    if (connection.isValid || connection.toNode || (fromKind !== "node" && fromKind !== "container")) return;
+    if (connection.isValid || connection.toNode || fromKind !== "node") return;
     const point = event.changedTouches?.[0] ?? event;
     const area = surface.current.getBoundingClientRect();
     if (point.clientX < area.left || point.clientX > area.right || point.clientY < area.top || point.clientY > area.bottom) return;

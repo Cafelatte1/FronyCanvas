@@ -196,15 +196,18 @@ test("setStart and setEnd set and clear start and end nodes", () => {
   assert.equal(setEnd(input, "box", true), input);
 });
 
-test("addEdge adds an edge with defaults and refuses self, missing and duplicate edges", () => {
+test("addEdge adds an edge with defaults and refuses self, missing, container and duplicate edges", () => {
   const input = sample();
-  const added = apply(input, addEdge, { from: "d", to: "box", directed: true });
+  const added = apply(input, addEdge, { from: "d", to: "a", directed: true });
   const created = added.edges.at(-1);
-  assert.deepEqual({ ...created, id: "x" }, { id: "x", from: "d", to: "box", title: "", props: [] });
+  assert.deepEqual({ ...created, id: "x" }, { id: "x", from: "d", to: "a", title: "", props: [] });
   const undirected = apply(input, addEdge, { id: "u", from: "a", to: "b", directed: false, title: "함께" });
   assert.deepEqual(undirected.edges.at(-1), { id: "u", from: "a", to: "b", title: "함께", props: [], directed: false });
   assert.equal(addEdge(input, { from: "a", to: "a" }), input);
   assert.equal(addEdge(input, { from: "a", to: "gone" }), input);
+  // Edges join nodes only (FCV-097), though the sample still holds the container edges older boards may.
+  assert.equal(addEdge(input, { from: "d", to: "box" }), input);
+  assert.equal(addEdge(input, { from: "box", to: "a", directed: false }), input);
   assert.equal(addEdge(input, { from: "a", to: "b" }), input);
   assert.equal(addEdge(input, { id: "ab", from: "b", to: "a" }), input);
   assert.equal(apply(input, addEdge, { from: "b", to: "a" }).edges.length, 6);
