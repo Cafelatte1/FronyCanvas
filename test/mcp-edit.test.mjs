@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { emptyBoard, validateBoard } from "../shared/board.mjs";
-import { applyChanges, findText, readView } from "../backend/mcp-edit.mjs";
+import { applyChanges, findImages, findText, readView } from "../backend/mcp-edit.mjs";
 import { elementFrame } from "../shared/board-graph.js";
 import { schemaError, toolError, toolList } from "../backend/mcp.mjs";
 
@@ -510,3 +510,29 @@ test("copyElements copies nodes and containers with the edges among them under n
 });
 
 const containerOfId = (board, id) => board.containers.find((item) => item.nodes.includes(id))?.id;
+
+test("findImages: every word must match across name, prompt, model and node titles, NFD names too, named matches first (FCV-101)", () => {
+  const meta = (id, name, prompt, storedAt, model) => ({
+    id: id.repeat(64), original: { mimeType: "image/png", bytes: 1, ...(name && { name }) },
+    generation: { ...(prompt && { prompt }), ...(model && { model }) }, stored: { storedAt },
+  });
+  const metas = [
+    meta("a", "등대-새벽.png".normalize("NFD"), "바다 위 등대", "2026-12-01T00:00:00Z"),
+    meta("b", null, "새벽 등대, 안개", "2026-12-03T00:00:00Z", "Noise-1"),
+    meta("c", "부두.png", "밤의 부두", "2026-12-02T00:00:00Z"),
+  ];
+  const uses = new Map([["c".repeat(64), [{ node_title: "등대지기의 새벽" }]]]);
+  const ids = (result) => result.images.map(({ meta: { id } }) => id[0]);
+  // a's name holds both words, so it leads; b (prompt) and c (its node's title) follow, newest first.
+  const both = findImages(metas, uses, "새벽 등대");
+  assert.deepEqual([both.total, ids(both)], [3, ["a", "b", "c"]]);
+  assert.deepEqual(both.images.map(({ matchedIn }) => matchedIn), [["name", "prompt"], ["prompt"], ["node"]]);
+  assert.deepEqual(ids(findImages(metas, uses, "NOISE-1 안개")), ["b"]);
+  // Words may match in different places (c: 부두 in its name, 등대 in its node's title), but every one must.
+  assert.deepEqual(ids(findImages(metas, uses, "등대 부두.png")), ["c"]);
+  assert.deepEqual(ids(findImages(metas, uses, "등대 우주선")), []);
+  assert.deepEqual(findImages(metas, uses, "   "), { total: 0, images: [] });
+  const capped = findImages(metas, uses, "새벽", 2);
+  assert.deepEqual([capped.total, capped.images.length], [3, 2]);
+});
+

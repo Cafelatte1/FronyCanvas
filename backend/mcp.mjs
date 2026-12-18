@@ -17,10 +17,10 @@ import {
   finalCandidates, isNodeId, locate, retrievalCode, setFiles, summary,
 } from "../shared/image-set.mjs";
 import { isSnapshotId, listHistory, readSnapshot } from "./board-history.mjs";
-import { idsStartingWith, isFileId, meta as fileMeta, read as readFileBytes } from "./file-store.mjs";
+import { idsStartingWith, isFileId, list as listFiles, meta as fileMeta, read as readFileBytes } from "./file-store.mjs";
 import { readSet, updateSet } from "./image-sets.mjs";
 import { AuthUnavailable, createVerifier } from "./mcp-auth.mjs";
-import { applyChanges, bodyView, copyElements, counts, editDescription, findText, readView } from "./mcp-edit.mjs";
+import { applyChanges, bodyView, copyElements, counts, editDescription, findImages, findText, readView } from "./mcp-edit.mjs";
 import { headingKey, headingTally, headingsOf } from "../shared/markdown-sections.mjs";
 import { refProblems } from "../shared/node-refs.mjs";
 import { fingerprint, recall, remember } from "./read-revisions.mjs";
@@ -298,6 +298,7 @@ This guide is for FronyCanvas ${packageInfo.version}. If a tool named here is mi
 - \`edit_canvas\`: every content change to a canvas, in one call.
 - \`copy_nodes\`, \`move_nodes\`: nodes and containers to another canvas of the project, with their bodies, images and the edges among them; the answer maps each old id to its new one.
 - \`list_image_candidates\`, \`set_final_image\`, \`view_image\`: a node's image candidates.
+- \`find_images\`: find a picture anywhere in a project by its name, prompt, model or the title of a node using it.
 - \`rename_image\`: give an image a name, or clear it.
 - \`list_canvas_versions\`, \`restore_canvas_version\`: the canvas's edit history.
 - \`help\`: this guide.
@@ -349,7 +350,7 @@ Outside image generators add candidates to a node through the app's REST API; th
 - The **final** image is the node's \`image\`, chosen with \`set_final_image\` from any of the node's candidates, Retrieval or Refine.
 - \`view_image\` shows a 480 px thumbnail. It takes a file id whole or by its first 8 or more characters; \`file_ambiguous\` means more than one file starts so.
 - An image may have a **name** (\`name\`), usually the file name it was uploaded with. It belongs to the image file, so it is the same on every node that uses it; \`rename_image\` changes or clears it. Without one the app shows the node's code (Draft-03).
-- To give the owner a picture to save or post, hand them its \`download_url\` (from \`list_image_candidates\`, or the \`view_image\` caption): it saves the stored WebP under the image's name and opens only on the owner's own network (with Tailscale on, for a home server), so never fetch it yourself. Where no link comes back, they save it with Download (다운로드) in the node's Image work (이미지 작업).
+- To give the owner a picture to save or post, hand them its \`download_url\` (from \`find_images\`, \`list_image_candidates\` or the \`view_image\` caption): it saves the stored WebP under the image's name and opens only on the owner's own network (with Tailscale on, for a home server), so never fetch it yourself. Where no link comes back, they save it with Download (다운로드) in the node's Image work (이미지 작업).
 
 ## History
 Earlier versions of a canvas are kept on this machine: on the first write, after 10 minutes, whenever the writer changes (browser, api, mcp) and before a restore. \`restore_canvas_version\` keeps the current state as a version first, so a restore can be undone.
@@ -476,6 +477,12 @@ const tools = [
     name: "view_image",
     description: "Use when the person wants to see a picture, or when you need to look at an image before describing or choosing it. Needs project_id and a file id from read_canvas or list_image_candidates (all 64 characters, or its first 8 or more when only one file starts so). Returns a 480 px thumbnail and a one-line caption with the candidate code when known and the link the person saves the picture from; never the full-size file. Images cannot be uploaded here.",
     inputSchema: object({ project_id: projectId, file: shortFileArg }, ["project_id", "file"]),
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "find_images",
+    description: "Use when the person asks for a picture by what it shows or what it is called (\"find the lighthouse at dawn picture\", \"the image from the harbour prompt\"), anywhere in a project, to show, rename or save it. Needs project_id from list_projects. Searches every image of the project by its name, its generation prompt and model, and the titles of the nodes that use it; every word must match, case ignored. Returns up to 20 images, those whose name holds every word first, each with file, name, matched_in, the start of its prompt, used_in (canvas, node, code and whether it is the node's final image; empty when no node uses it any more) and download_url. To look at one use view_image; to give the person a picture to save, give them its download_url. For one node's images use list_image_candidates.",
+    inputSchema: object({ project_id: projectId, query: string("Words the picture's name, prompt, model or node title holds, for example \"lighthouse dawn\".") }, ["project_id", "query"]),
     annotations: { readOnlyHint: true },
   },
   {
@@ -842,6 +849,47 @@ function handlers(store) {
       };
     },
 
+    async find_images({ project_id, query }) {
+      const { path, metas, canvases } = await store.withProjectLock(project_id, async () => {
+        const { path } = await store.projectMetadata(project_id);
+        const canvases = (await store.listFolders(join(path, "canvases"), "canvas.json")).filter((canvas) => !store.isArchived(canvas));
+        return { path, metas: await listFiles(path), canvases };
+      });
+      // Where each file is used: a node's final image and its candidates, canvas by canvas.
+      const uses = new Map();
+      for (const canvas of canvases) {
+        const board = await store.withProjectLock(project_id, async () => {
+          try {
+            return store.storedBoard(await store.boardDocument(join(path, "canvases", canvas.id)));
+          } catch {
+            return null; // A legacy or damaged canvas holds no image to report.
+          }
+        });
+        for (const node of board?.nodes ?? []) {
+          const set = await readSet(join(path, "canvases", canvas.id), node.id).catch(() => null);
+          for (const file of new Set([...(set ? setFiles(set) : []), ...(node.image ? [node.image] : [])])) {
+            const use = { canvas_id: canvas.id, canvas: canvas.name, node_id: node.id, node_title: node.title, code: (set && locate(set, file)?.code) ?? null, final: file === node.image };
+            uses.set(file, [...(uses.get(file) ?? []), use]);
+          }
+        }
+      }
+      const { total, images } = findImages(metas, uses, query);
+      return text({
+        total,
+        images: images.map(({ meta, used, matchedIn }) => {
+          const fallback = meta.original.name || !used[0] ? "" : [used[0].node_title, used[0].code].filter(Boolean).join("-");
+          const link = downloadUrl(store, project_id, meta.id, fallback);
+          return {
+            file: meta.id, name: meta.original.name ?? null, matched_in: matchedIn,
+            prompt: (meta.generation.prompt ?? "").slice(0, 200) || null, width: meta.stored.width, height: meta.stored.height,
+            used_in: used, ...(link && { download_url: link }),
+          };
+        }),
+        ...(total > images.length && { more: total - images.length, hint: "More images match: add words to narrow the search." }),
+        ...(!total && { hint: "No image holds every word. Try fewer or other words, or list_image_candidates for one node's images." }),
+      });
+    },
+
     async rename_image({ project_id, file: asked, name }) {
       if (!/^[0-9a-f]{8,64}$/.test(asked ?? "")) failWith("file_not_found");
       const file = await store.withProjectLock(project_id, async () => wholeFileId((await store.projectMetadata(project_id)).path, asked));
@@ -951,10 +999,12 @@ export function buildServer(store, caller = "local") {
     const outcome = result.isError ? JSON.parse(result.content[0].text).code : "ok";
     const changes = name === "edit_canvas" && typeof args.changes === "object" && args.changes !== null
       ? Object.fromEntries(Object.entries(args.changes).map(([kind, value]) => [kind, Array.isArray(value) ? value.length : 1])) : undefined;
+    // find_images logs how many images matched, never the words it was asked (FCV-101).
+    const matches = name === "find_images" && !result.isError ? JSON.parse(result.content[0].text).total : undefined;
     log("mcp", "call", {
       project: typeof args.project_id === "string" ? args.project_id : undefined,
       canvas: typeof args.canvas_id === "string" ? args.canvas_id : undefined,
-      outcome, ms: Math.round(performance.now() - started), changes,
+      outcome, ms: Math.round(performance.now() - started), changes, matches,
     }, result.isError && outcome === "internal" ? "error" : result.isError ? "warn" : "info");
     return result;
   }));

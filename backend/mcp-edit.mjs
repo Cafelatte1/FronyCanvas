@@ -540,3 +540,27 @@ export function findText(board, query) {
   board.edges.forEach((edge) => searchElement("edge", edge, false));
   return { total, matches, ...(lines > matches.length && { truncated: true }) };
 }
+
+// The project's images whose name, prompt, model or the titles of the nodes using them hold every word of
+// `query` (FCV-101), case ignored and both sides NFC, so a name dropped from a Mac (NFD) still matches. Images
+// whose name alone holds every word come first, then the newest. `uses` maps a file id to where it is used.
+export function findImages(metas, uses, query, limit = 20) {
+  const fold = (text) => String(text ?? "").normalize("NFC").toLocaleLowerCase();
+  const words = fold(query).split(/\s+/).filter(Boolean);
+  const found = [];
+  for (const meta of words.length ? metas : []) {
+    const used = uses.get(meta.id) ?? [];
+    const fields = {
+      name: fold(meta.original.name), prompt: fold(meta.generation?.prompt), model: fold(meta.generation?.model),
+      node: used.map((use) => fold(use.node_title)).join("\n"),
+    };
+    const all = Object.values(fields).join("\n");
+    if (!words.every((word) => all.includes(word))) continue;
+    found.push({
+      meta, used, named: words.every((word) => fields.name.includes(word)),
+      matchedIn: Object.keys(fields).filter((key) => words.some((word) => fields[key].includes(word))),
+    });
+  }
+  found.sort((a, b) => Number(b.named) - Number(a.named) || b.meta.stored.storedAt.localeCompare(a.meta.stored.storedAt));
+  return { total: found.length, images: found.slice(0, limit) };
+}
