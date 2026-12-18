@@ -1,0 +1,25 @@
+# FronyCanvas as a stdio MCP server in local mode (FCV-094), for Glama and other catalogs that start a server in a
+# container to list its tools. No FronyAuth: the canvas and /mcp listen on the container's own loopback only.
+#   docker build -f Dockerfile.mcp -t fronycanvas-mcp .
+#   docker run -i --rm -v fronycanvas-data:/data fronycanvas-mcp
+# Without a volume the data ends with the container. The hosted image (FronyAuth, compose) is ./Dockerfile.
+FROM node:24-alpine AS build
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci
+COPY vite.config.mjs ./
+COPY frontend ./frontend
+COPY shared ./shared
+RUN npm run build && npm prune --omit=dev
+
+FROM node:24-alpine
+WORKDIR /app
+ENV NODE_ENV=production FRONYCANVAS_DATA_DIR=/data FRONYCANVAS_LOG_DIR=/logs
+COPY --from=build /app/node_modules ./node_modules
+COPY --from=build /app/dist ./dist
+COPY package.json ./
+COPY bin ./bin
+COPY backend ./backend
+COPY shared ./shared
+ENTRYPOINT ["node", "bin/fronycanvas.mjs"]
+CMD ["stdio"]
