@@ -444,6 +444,9 @@ function BoardWorkspace({
     }).catch(() => {});
     if (node === curation) setCurationRefresh((count) => count + 1);
   };
+  // A renamed image (FCV-099) shows its name only in the image view, which loads it again.
+  const refreshFile = useRef(null);
+  refreshFile.current = () => { if (curation) setCurationRefresh((count) => count + 1); };
   useEffect(() => { void checkRemote.current(); }, [editingId, curation]);
   // A field removed while focused fires no blur in every browser, so focus is read again on each new selection.
   const panel = useRef(null);
@@ -527,6 +530,7 @@ function BoardWorkspace({
   useLayoutEffect(() => {
     register({
       flush: save.flush, focus, check: () => checkRemote.current(), images: (event) => refreshImages.current(event),
+      file: () => refreshFile.current(),
     });
     return () => register(null);
   }, [register, save.flush, focus]);

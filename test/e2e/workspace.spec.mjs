@@ -1737,6 +1737,47 @@ test("image view: the prompt and the node's body fold at one height and scroll p
   await expect(view.locator(".curation-node-body")).toBeHidden();
 });
 
+test("image view: an image's name is edited in its details, cleared back to its code, and follows a rename made elsewhere (FCV-099)", async ({ page, request }, info) => {
+  const name = `Image names ${info.project.name}`;
+  const project = await (await request.post("/api/projects", { data: { name } })).json();
+  const canvas = await (await request.post(`/api/projects/${project.id}/canvases`, { data: { name: "Board", board: boardV2({
+    nodes: [node("cabin", "산장 발견")], layout: { cabin: { x: 80, y: 60, width: 260, height: 320 } },
+  }) } })).json();
+  const set = `/api/projects/${project.id}/canvases/${canvas.id}/images/cabin`;
+  const added = await (await request.post(`${set}/retrieval`, { data: { ...(await candidateUpload(70, 70)), name: "부두-01.png" } })).json();
+  const file = added.set.retrieval[0].file;
+  const stored = async () => (await (await request.get(`/api/projects/${project.id}/files/${file}/meta`)).json()).original.name ?? null;
+  await open(page, name, "Board");
+  await page.locator('[data-item-id="cabin"]').click({ button: "right" });
+  await page.getByRole("menuitem", { name: "이미지 작업" }).click();
+  const view = page.getByRole("dialog", { name: "이미지 작업" });
+  const field = view.getByLabel("이미지 이름");
+  const caption = view.locator(".curation-figure figcaption .curation-name");
+  await expect(field).toHaveValue("부두-01.png");
+  await expect(caption).toHaveText("부두-01.png");
+
+  await field.fill("새벽 부두");
+  await field.press("Enter");
+  await expect.poll(stored).toBe("새벽 부두");
+  await expect(caption).toHaveText("새벽 부두");
+  // Escape puts the saved name back and leaves the view open; arrow keys in the field move the caret, not the image.
+  await field.fill("잘못 쓴 이름");
+  await field.press("ArrowLeft");
+  await field.press("Escape");
+  await expect(field).toHaveValue("새벽 부두");
+  await expect(view).toBeVisible();
+  // An empty name shows the code again.
+  await field.fill("");
+  await field.press("Enter");
+  await expect.poll(stored).toBe(null);
+  await expect(caption).toHaveCount(0);
+  await expect(field).toHaveAttribute("placeholder", "Draft-01");
+  // A rename made elsewhere, by the AI over MCP for one, shows in the open view.
+  expect((await request.patch(`/api/projects/${project.id}/files/${file}/meta`, { data: { name: "바깥에서 바꿈" } })).status()).toBe(200);
+  await expect(field).toHaveValue("바깥에서 바꿈");
+  await expect(caption).toHaveText("바깥에서 바꿈");
+});
+
 test("image candidates: a click only shows an image, refined images line up under their draft, any image is the final, and it all persists (FCV-072)", async ({ page, request }, info) => {
   const fixture = await canvasWith(request, `Image candidates ${info.project.name}`, boardV2({
     nodes: [node("cabin", "산장 발견", { body: "**불빛**이 보인다\n\n- 문은 열려 있다" })], layout: { cabin: { x: 80, y: 60, width: 260, height: 320 } },

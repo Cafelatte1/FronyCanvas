@@ -98,7 +98,7 @@ curl -X POST http://127.0.0.1:5000/api/projects/<p>/canvases/<c>/images/<node>/r
        "generation": {"model": "gpt-image-1", "upscale": 2, "references": ["<draft sha256>"]}}'
 ```
 
-`GET …/images/<node>` reads the set; `DELETE …/retrieval/<sha256>` and `DELETE …/refine/<parent>/<sha256>` take an image out of it (the stored file stays). An error answers `{ "code": …, "message": … }`: `has_refines` (take the Refine images out before their draft), `duplicate`, `unknown_file`, `file_not_found` or `node_not_found` (save the canvas first).
+`name` is the image's name. It belongs to the image file, so it is the same on every node that uses it, and **Image work** shows it and lets you change it, as does `PATCH /api/projects/<p>/files/<sha256>/meta` with `{"name": "harbour at dawn"}`; an empty name clears it and the image goes by its code. `GET …/images/<node>` reads the set; `DELETE …/retrieval/<sha256>` and `DELETE …/refine/<parent>/<sha256>` take an image out of it (the stored file stays). An error answers `{ "code": …, "message": … }`: `has_refines` (take the Refine images out before their draft), `duplicate`, `unknown_file`, `file_not_found` or `node_not_found` (save the canvas first).
 
 ## Self-hosting
 

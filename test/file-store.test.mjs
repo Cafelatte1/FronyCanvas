@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { crc32, deflateSync } from "node:zlib";
 import sharp from "sharp";
-import { has, imageSize, list, meta, patchMeta, put, read, unused } from "../backend/file-store.mjs";
+import { has, imageSize, list, meta, patchMeta, put, read, renameFile, unused } from "../backend/file-store.mjs";
 import { readSet, updateSet } from "../backend/image-sets.mjs";
 import { addRefine, addRetrieval, emptySet } from "../shared/image-set.mjs";
 
@@ -216,6 +216,16 @@ test("the same bytes again give the same id, no second file, and merge metadata 
   assert.equal(await patchMeta(dir, "0".repeat(64), { extra: {} }), null);
   await rejects(patchMeta(dir, first.id, { generation: { mood: "x" } }));
   assert.equal((await list(dir)).length, 1);
+  // A name is the upload's original.name, replaced or cleared by a rename and kept by a later upload (FCV-099).
+  const renamed = await renameFile(dir, first.id, "  새벽 부두  ");
+  assert.equal(renamed.original.name, "새벽 부두");
+  assert.deepEqual({ ...renamed, original: first.meta.original }, { ...patched, original: first.meta.original });
+  assert.equal((await put(dir, bytes, "image/png", { name: "다른 이름.png" })).meta.original.name, "새벽 부두");
+  assert.equal("name" in (await renameFile(dir, first.id, "")).original, false);
+  assert.equal(await renameFile(dir, "0".repeat(64), "x"), null);
+  await rejects(renameFile(dir, first.id, "가".repeat(101)), (error) => error.code === "invalid_name" && error.status === 400);
+  await rejects(renameFile(dir, first.id, "두\n줄"), (error) => error.code === "invalid_name");
+  await rejects(renameFile(dir, first.id, 7), (error) => error.code === "invalid_name");
 }));
 
 test("writes are atomic: no temp files, and a set without its json does not count", () => withProject(async (dir) => {

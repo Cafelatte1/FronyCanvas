@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { newId } from "../../shared/board-graph.js";
 
 // One event stream per open canvas (FCV-025), none while `path` is null: `onBoard({ etag, source })` after
-// any write to the board, `onImages({ node })` after a change to a node's image candidates, and `onOpen()`
+// any write to the board, `onImages({ node })` after a change to a node's image candidates, `onFile({ file })`
+// after an image of the project is renamed (FCV-099), and `onOpen()`
 // on every (re)connect, since a write while it was not connected sent no event. Keyed by the canvas path
 // alone, so a reload that remounts the editor beneath it keeps the stream and misses nothing.
 export function useLiveBoard(path, handlers) {
@@ -18,6 +19,7 @@ export function useLiveBoard(path, handlers) {
     };
     source.addEventListener("board", listen("onBoard"));
     source.addEventListener("images", listen("onImages"));
+    source.addEventListener("file", listen("onFile"));
     source.addEventListener("open", () => latest.current.onOpen?.());
     return () => source.close();
   }, [path]);

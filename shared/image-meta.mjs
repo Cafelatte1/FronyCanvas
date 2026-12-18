@@ -101,6 +101,23 @@ export function mergeImageInput(meta, input, at) {
   };
 }
 
+// An image's name (FCV-099) is `original.name`, which an upload gives and a rename replaces: one line, trimmed,
+// at most `imageNameLimit` characters (older uploads may hold up to 500). "" clears it, and the app and MCP
+// then show the node's Draft code instead.
+export const imageNameLimit = 100;
+export function validateImageName(name) {
+  const clean = typeof name === "string" ? name.trim() : null;
+  if (clean === null || clean.length > imageNameLimit || /[\u0000-\u001f\u007f]/.test(clean)) {
+    throw Object.assign(new Error(`이미지 이름은 한 줄로 ${imageNameLimit}자까지 쓸 수 있습니다.`), { status: 400, code: "invalid_name" });
+  }
+  return clean;
+}
+
+export function renamedMeta(meta, name) {
+  const { name: _previous, ...original } = meta.original;
+  return { ...meta, original: name ? { ...original, name } : original };
+}
+
 const positiveInt = (value) => Number.isSafeInteger(value) && value > 0;
 const isTime = (value) => typeof value === "string" && isoDateTime.test(value) && !Number.isNaN(Date.parse(value));
 const onlyKeys = (value, required, optional = []) => record(value) &&

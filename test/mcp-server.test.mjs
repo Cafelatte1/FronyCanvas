@@ -164,7 +164,7 @@ test("tools/list shows every tool with a description within 2 KB, and the instru
     const { tools } = await client.listTools();
     assert.deepEqual(tools.map((tool) => tool.name), [
       "help", "list_projects", "read_project", "read_canvas", "find_text", "edit_project_description", "copy_nodes", "move_nodes", "create_project", "rename_project", "rename_canvas", "create_canvas", "edit_canvas", "list_image_candidates",
-      "set_final_image", "view_image", "list_canvas_versions", "restore_canvas_version",
+      "set_final_image", "view_image", "rename_image", "list_canvas_versions", "restore_canvas_version",
     ]);
     for (const tool of tools) assert.ok(Buffer.byteLength(tool.description) <= 2048, `${tool.name}: ${tool.description.length}`);
     const guide = (await client.callTool({ name: "help", arguments: {} })).content[0].text;
@@ -898,6 +898,17 @@ test("create_canvas, image candidates, view_image and set_final_image", async ()
     const ambiguous = await call(client, "view_image", { project_id: project.id, file: "0123abcd" });
     assert.deepEqual([ambiguous.value.code, ambiguous.value.retryable, ambiguous.value.next_tool, ambiguous.value.matches], ["file_ambiguous", false, "list_image_candidates", 2]);
     for (const path of twinPaths) await rm(path);
+    // A name belongs to the file: rename_image takes a short id, and the candidates and the caption show it (FCV-099).
+    const named = await call(client, "rename_image", { project_id: project.id, file: files[1].slice(0, 8), name: "등대 새벽" });
+    assert.deepEqual(named.value, { file: files[1], name: "등대 새벽" });
+    const relisted = await call(client, "list_image_candidates", { project_id: project.id, canvas_id: canvas.id, node_id: "intro" });
+    assert.deepEqual(relisted.value.retrieval.map((item) => item.name), [null, "등대 새벽", null]);
+    const captioned = await client.callTool({ name: "view_image", arguments: { project_id: project.id, file: files[1] } });
+    assert.match(captioned.content[1].text, /^Image [0-9a-f]{8} "등대 새벽" \(/);
+    const badName = await call(client, "rename_image", { project_id: project.id, file: files[1], name: "두\n줄" });
+    assert.deepEqual([badName.value.code, badName.value.next_tool], ["invalid_name", "rename_image"]);
+    assert.equal((await call(client, "rename_image", { project_id: project.id, file: "fedcba98", name: "x" })).value.code, "file_not_found");
+    assert.equal((await call(client, "rename_image", { project_id: project.id, file: files[1], name: "" })).value.name, null);
     const none = await call(client, "view_image", { project_id: project.id, file: "fedcba98" });
     assert.equal(none.value.code, "file_not_found");
     assert.equal((await call(client, "view_image", { project_id: project.id, file: files[1].slice(0, 7) })).value.code, "invalid_arguments");

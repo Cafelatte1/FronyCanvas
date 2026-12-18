@@ -227,6 +227,7 @@ function App() {
       void canvasSave.current?.check?.();
     },
     onImages: (event) => canvasSave.current?.images?.(event),
+    onFile: (event) => canvasSave.current?.file?.(event),
   });
 
   useEffect(() => {

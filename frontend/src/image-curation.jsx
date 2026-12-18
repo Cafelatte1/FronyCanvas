@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { generationFields } from "../../shared/image-meta.mjs";
+import { generationFields, imageNameLimit } from "../../shared/image-meta.mjs";
 import { finalCandidates, lineage, locate, summary } from "../../shared/image-set.mjs";
 import { fileUrl, uploadBody } from "./image-files.js";
 import { MarkdownText } from "./markdown.jsx";
@@ -58,7 +58,30 @@ function Fold({ label, open, onToggle, className = "", children }) {
   );
 }
 
-function MetaPanel({ item, info, set, folds, onFold }) {
+// The image's name (FCV-099), saved on Enter or when the field is left; Escape puts the saved name back. An
+// empty name shows the node's Draft code, which the empty field shows as its placeholder.
+function NameField({ item, name, onRename }) {
+  const [value, setValue] = useState(name);
+  useEffect(() => setValue(name), [name]);
+  return (
+    <input className="curation-name-input" aria-label={t("이미지 이름")} value={value} maxLength={imageNameLimit}
+      placeholder={item.code} spellCheck={false}
+      onChange={(event) => setValue(event.target.value)}
+      onBlur={() => { if (value.trim() !== name) onRename(item.file, value); }}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+          event.preventDefault();
+          event.currentTarget.blur();
+        } else if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          setValue(name);
+        }
+      }} />
+  );
+}
+
+function MetaPanel({ item, info, set, folds, onFold, onRename }) {
   if (!item) {
     return (
       <aside className="curation-meta" aria-label={t("이미지 메타정보")}>
@@ -91,10 +114,10 @@ function MetaPanel({ item, info, set, folds, onFold }) {
       <div className="curation-meta-label">{t("파일")}</div>
       {info ? (
         <dl>
+          <div><dt>{t("이름")}</dt><dd><NameField key={item.file} item={item} name={info.original.name ?? ""} onRename={onRename} /></dd></div>
           <div><dt>{t("저장 크기")}</dt><dd>{info.stored.width} × {info.stored.height} · WebP</dd></div>
           <div><dt>{t("저장 용량")}</dt><dd>{formatBytes(info.stored.bytes)}</dd></div>
           <div><dt>{t("원본")}</dt><dd>{typeName(info.original.mimeType)} · {formatBytes(info.original.bytes)}</dd></div>
-          {info.original.name && <div><dt>{t("원본 이름")}</dt><dd>{info.original.name}</dd></div>}
         </dl>
       ) : <p className="curation-muted">{t("파일 정보를 불러오지 못했어요.")}</p>}
       <div className="curation-meta-label">{t("계보")}</div>
@@ -236,6 +259,12 @@ export function ImageCuration({ path, projectPath, node, choose, onSet, close, r
     setNotice(t("최종 이미지: {code}", { code: item.code }));
   }
 
+  // A name belongs to the file, so every node showing it gets it (FCV-099).
+  const rename = (file, name) => run(async () => {
+    const info = await request(`${projectPath}/files/${file}/meta`, "PATCH", { name });
+    setMeta((previous) => ({ ...previous, [file]: info }));
+  });
+
   const addFiles = (files, parent) => run(async () => {
     for (const file of files) {
       const answer = await request(parent ? `${base}/refine/${parent}` : `${base}/retrieval`, "POST", await uploadBody(file));
@@ -321,6 +350,7 @@ export function ImageCuration({ path, projectPath, node, choose, onSet, close, r
               </div>
               <figcaption>
                 <strong>{current.code}</strong>
+                {meta[current.file]?.original.name && <span className="curation-name">{meta[current.file].original.name}</span>}
                 <span className="curation-muted">
                   {current.parent ? t("{code}에서 다듬은 이미지", { code: current.parentCode }) : t("시안")}
                 </span>
@@ -357,7 +387,7 @@ export function ImageCuration({ path, projectPath, node, choose, onSet, close, r
         </section>
         <div className="curation-side">
           <NodePanel node={node} folds={folds} onFold={fold} />
-          <MetaPanel item={current} info={current ? meta[current.file] : null} set={set ?? { retrieval: [], refine: {} }} folds={folds} onFold={fold} />
+          <MetaPanel item={current} info={current ? meta[current.file] : null} set={set ?? { retrieval: [], refine: {} }} folds={folds} onFold={fold} onRename={rename} />
         </div>
       </div>
     </div>

@@ -61,6 +61,7 @@ const errorTable = {
   has_refines: [false, "list_image_candidates", "This Retrieval image has Refine images, so it cannot be removed until they are; images are removed in the FronyCanvas app. Call list_image_candidates to see them."],
   duplicate: [false, "list_image_candidates", "That image is already a candidate of this node."],
   invalid_set: [false, "list_image_candidates", "The node's stored candidate list is damaged and was not changed."],
+  invalid_name: [false, "rename_image", "An image name is one line of at most 100 characters. Shorten it and call rename_image again."],
   invalid_request: [false, "help", "The request was not valid for this tool."],
   invalid_change: [false, "read_canvas", null],
   description_changed: [true, "read_project", "The project description changed since your revision, so the whole-text replacement was not saved. Call read_project for the current text and revision, redo the change on it (or send edits, which apply to the text as it is now), then call again."],
@@ -297,6 +298,7 @@ This guide is for FronyCanvas ${packageInfo.version}. If a tool named here is mi
 - \`edit_canvas\`: every content change to a canvas, in one call.
 - \`copy_nodes\`, \`move_nodes\`: nodes and containers to another canvas of the project, with their bodies, images and the edges among them; the answer maps each old id to its new one.
 - \`list_image_candidates\`, \`set_final_image\`, \`view_image\`: a node's image candidates.
+- \`rename_image\`: give an image a name, or clear it.
 - \`list_canvas_versions\`, \`restore_canvas_version\`: the canvas's edit history.
 - \`help\`: this guide.
 
@@ -346,6 +348,7 @@ Outside image generators add candidates to a node through the app's REST API; th
 - An image keeps its code for good: numbers and letters follow the order images were added and are never reused, so a removal leaves a gap (Draft-01, Draft-03) rather than renaming the rest.
 - The **final** image is the node's \`image\`, chosen with \`set_final_image\` from any of the node's candidates, Retrieval or Refine.
 - \`view_image\` shows a 480 px thumbnail. It takes a file id whole or by its first 8 or more characters; \`file_ambiguous\` means more than one file starts so.
+- An image may have a **name** (\`name\`), usually the file name it was uploaded with. It belongs to the image file, so it is the same on every node that uses it; \`rename_image\` changes or clears it. Without one the app shows the node's code (Draft-03).
 
 ## History
 Earlier versions of a canvas are kept on this machine: on the first write, after 10 minutes, whenever the writer changes (browser, api, mcp) and before a restore. \`restore_canvas_version\` keeps the current state as a version first, so a restore can be undone.
@@ -458,7 +461,7 @@ const tools = [
   },
   {
     name: "list_image_candidates",
-    description: "Use when the person asks about the pictures or image options for a scene: which candidates exist, which is shown, or how one was generated. Needs project_id and canvas_id from list_projects and node_id from read_canvas. Returns the node's Retrieval candidates (Draft-01, Draft-02, ...) and Refine images (Draft-01a, ...), each with file, addedAt, width, height, its generation details (model, prompt, seed, ...) and extra, plus the node's final image. To look at one, use view_image.",
+    description: "Use when the person asks about the pictures or image options for a scene: which candidates exist, which is shown, or how one was generated. Needs project_id and canvas_id from list_projects and node_id from read_canvas. Returns the node's Retrieval candidates (Draft-01, Draft-02, ...) and Refine images (Draft-01a, ...), each with file, name, addedAt, width, height, its generation details (model, prompt, seed, ...) and extra, plus the node's final image. To look at one, use view_image.",
     inputSchema: object({ project_id: projectId, canvas_id: canvasId, node_id: nodeId }, ["project_id", "canvas_id", "node_id"]),
     annotations: { readOnlyHint: true },
   },
@@ -473,6 +476,15 @@ const tools = [
     description: "Use when the person wants to see a picture, or when you need to look at an image before describing or choosing it. Needs project_id and a file id from read_canvas or list_image_candidates (all 64 characters, or its first 8 or more when only one file starts so). Returns a 480 px thumbnail and a one-line caption with the candidate code when known; never the full-size file. Images cannot be uploaded here.",
     inputSchema: object({ project_id: projectId, file: shortFileArg }, ["project_id", "file"]),
     annotations: { readOnlyHint: true },
+  },
+  {
+    name: "rename_image",
+    description: "Use when the person asks to name or rename a picture (\"call Draft-03 harbour at dawn\"), or to clear its name. Needs project_id and a file id from list_image_candidates or read_canvas (all 64 characters, or its first 8 or more when only one file starts so). The name belongs to the image file, so every node that uses it shows the new name; an empty name clears it and the app shows the node's Draft code instead. Returns the file and its name.",
+    inputSchema: object({
+      project_id: projectId, file: shortFileArg,
+      name: string("The new name, one line of at most 100 characters; an empty string clears it.", { minLength: 0, maxLength: 100 }),
+    }, ["project_id", "file", "name"]),
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
   },
   {
     name: "list_canvas_versions",
@@ -635,7 +647,7 @@ function handlers(store) {
   async function imageInfo(projectId, file) {
     const info = await fileMeta(projectPath(projectId), file);
     return {
-      width: info?.stored.width ?? null, height: info?.stored.height ?? null,
+      name: info?.original.name ?? null, width: info?.stored.width ?? null, height: info?.stored.height ?? null,
       generation: info?.generation ?? {}, extra: info?.extra ?? {},
     };
   }
@@ -813,13 +825,7 @@ function handlers(store) {
       if (!/^[0-9a-f]{8,64}$/.test(asked ?? "")) failWith("file_not_found");
       const { found, caption } = await store.withProjectLock(project_id, async () => {
         const { path } = await store.projectMetadata(project_id);
-        // The first 8 or more characters name a file when only one of the project's files starts so (FCV-083).
-        let file = asked;
-        if (!isFileId(asked)) {
-          const ids = await idsStartingWith(path, asked);
-          if (ids.length > 1) failWith("file_ambiguous", undefined, { matches: ids.length });
-          file = ids[0] ?? asked;
-        }
+        const file = await wholeFileId(path, asked);
         const bytes = isFileId(file) && await readFileBytes(path, file, { thumb: true });
         return { found: bytes, caption: bytes && `${file === asked ? "" : `File ${file}. `}${await captionOf(store, path, file)}` };
       });
@@ -830,6 +836,14 @@ function handlers(store) {
           { type: "text", text: caption },
         ],
       };
+    },
+
+    async rename_image({ project_id, file: asked, name }) {
+      if (!/^[0-9a-f]{8,64}$/.test(asked ?? "")) failWith("file_not_found");
+      const file = await store.withProjectLock(project_id, async () => wholeFileId((await store.projectMetadata(project_id)).path, asked));
+      const info = isFileId(file) && await store.renameImage(project_id, file, name);
+      if (!info) failWith("file_not_found");
+      return text({ file, name: info.original.name ?? null });
     },
 
     async list_canvas_versions({ project_id, canvas_id }) {
@@ -868,11 +882,20 @@ function handlers(store) {
   };
 }
 
-// "Image 1a2b3c4d (480×320 thumbnail): Draft-04b of node <id> in canvas "<name>"", the code taken from the
+// The whole id of the project's file that `asked` names: all 64 characters, or the first 8 or more when only one
+// of the project's files starts so (FCV-083). Returns `asked` when nothing matches, for the caller's not-found.
+async function wholeFileId(projectDir, asked) {
+  if (isFileId(asked)) return asked;
+  const ids = await idsStartingWith(projectDir, asked);
+  if (ids.length > 1) failWith("file_ambiguous", undefined, { matches: ids.length });
+  return ids[0] ?? asked;
+}
+
+// "Image 1a2b3c4d "name" (480×320 thumbnail): Draft-04b of node <id> in canvas "<name>"", the code taken from the
 // first candidate list of the project that holds the file.
 async function captionOf(store, projectDir, file) {
   const info = await fileMeta(projectDir, file);
-  const size = info ? ` (${info.thumb.width}×${info.thumb.height} thumbnail of ${info.stored.width}×${info.stored.height})` : "";
+  const size = `${info?.original.name ? ` ${JSON.stringify(info.original.name)}` : ""}${info ? ` (${info.thumb.width}×${info.thumb.height} thumbnail of ${info.stored.width}×${info.stored.height})` : ""}`;
   const parent = join(projectDir, "canvases");
   for (const canvas of await store.listFolders(parent, "canvas.json")) {
     const dir = join(parent, canvas.id);

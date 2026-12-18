@@ -696,6 +696,33 @@ test("the event stream gets board after a PUT and images after a candidate chang
   await refusedWith(await request(`/${project.id}/canvases/00000000-0000-4000-8000-000000000000/events`), 404, "not_found");
 });
 
+test("renaming an image answers its metadata, tells every open canvas of the project and refuses a bad name (FCV-099)", async () => {
+  const { project, canvas, set } = await canvasWithNode("Image names");
+  const other = await (await request(`/${project.id}/canvases`, "POST", { name: "다른 캔버스" })).json();
+  const added = await (await request(`${set}/retrieval`, "POST", {
+    data: (await noisePng(20, 14)).toString("base64"), mimeType: "image/png", name: "부두.png", generation: { prompt: "새벽" },
+  })).json();
+  const file = added.set.retrieval[0].file;
+  assert.equal(added.meta[file].original.name, "부두.png");
+  const streams = await Promise.all([canvas.id, other.id].map((id) => events(`${base}/${project.id}/canvases/${id}/events`)));
+  try {
+    const renamed = await request(`/${project.id}/files/${file}/meta`, "PATCH", { name: " 새벽 부두 " });
+    assert.equal(renamed.status, 200);
+    const info = await renamed.json();
+    assert.deepEqual([info.original.name, info.generation, info.history], ["새벽 부두", { prompt: "새벽" }, undefined]);
+    for (const stream of streams) assert.deepEqual(await stream.next("file"), { file });
+  } finally {
+    for (const stream of streams) stream.close();
+  }
+  const cleared = await (await request(`/${project.id}/files/${file}/meta`, "PATCH", { name: "" })).json();
+  assert.equal("name" in cleared.original, false);
+  await refusedWith(await request(`/${project.id}/files/${file}/meta`, "PATCH", { name: "가".repeat(101) }), 400, "invalid_name");
+  await refusedWith(await request(`/${project.id}/files/${"0".repeat(64)}/meta`, "PATCH", { name: "x" }), 404, "not_found");
+  // generation and extra still merge, with or without a name beside them.
+  const both = await (await request(`/${project.id}/files/${file}/meta`, "PATCH", { name: "둘 다", extra: { 메모: "x" } })).json();
+  assert.deepEqual([both.original.name, both.extra], ["둘 다", { 메모: "x" }]);
+});
+
 test("SIGTERM with an event stream open ends it and exits within 2 s", async () => {
   const dir = await mkdtemp(join(tmpdir(), "fronycanvas-shutdown-"));
   let server;
