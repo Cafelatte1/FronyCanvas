@@ -6,7 +6,7 @@ A story-planning canvas that you and an AI edit together. Every story is built f
 
 <sub>Two branches drawn by hand, grouped into a container, then Claude adds the next three scenes over MCP and they appear in the open tab.</sub>
 
-FronyCanvas is local-first and made for one person: it runs on your own computer or home server, with no accounts and no hosted service.
+FronyCanvas is local-first and made for one person: it runs on your own computer or server, with no accounts and no hosted service.
 
 [Contributing](CONTRIBUTING.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)
 
@@ -43,14 +43,14 @@ Open [http://127.0.0.1:5000](http://127.0.0.1:5000). Pass `stop`, `status` or `l
 
 ## Working with an AI (MCP)
 
-With the MCP listener on, Claude (claude.ai on the web and phone, Claude Desktop or Claude Code) can list, create and rename your projects and canvases, read a canvas, search its text, make many changes in one edit, copy or move nodes to another canvas, write a project's description, curate a node's images and restore an earlier version. It cannot upload images or delete projects and canvases.
+Claude Desktop, Claude Code and other MCP clients on your computer (and, with [Self-hosting](#self-hosting), Claude on the web and phone) can list, create and rename your projects and canvases, read a canvas, search its text, make many changes in one edit, copy or move nodes to another canvas, write a project's description, curate a node's images and restore an earlier version. They cannot upload images or delete projects and canvases.
 
 - **Edits merge.** You and the AI can work on the same canvas at once. Changes combine element by element and field by field; only when both of you changed the same field of the same element does the second edit stop, and nothing is lost.
 - **What you are editing is yours.** The node you are typing in, or the element whose details you are changing, is locked against AI edits until your last change is saved. The AI is told to try again a few seconds later.
 - **Every AI edit is a version** in the canvas's **History**, so any of them can be undone.
 - **Reading by heading.** When bodies share Markdown headings (`## Notes` in every scene), the AI can read just those sections across the canvas instead of every whole body.
 
-### On your own computer
+### Connecting a client
 
 `npx fronycanvas` serves MCP at `http://127.0.0.1:8690/mcp` with no sign-in: only programs on this computer reach it, and web pages cannot. Claude Desktop and other clients that start their own server use the `stdio` command, which starts FronyCanvas as well when it is not running, so the canvas is open in your browser while Claude works:
 
@@ -59,28 +59,6 @@ With the MCP listener on, Claude (claude.ai on the web and phone, Claude Desktop
 ```
 
 In Claude Code: `claude mcp add fronycanvas -- npx -y fronycanvas stdio`. Any number of clients share one FronyCanvas: the first starts it and the others connect to it. A FronyCanvas a client started stops when that client closes, and the next one starts it again; run `npx fronycanvas` in a terminal first to keep the canvas open on its own. To run the MCP server in Docker instead, build `Dockerfile.mcp` (`docker build -f Dockerfile.mcp -t fronycanvas-mcp .`) and use `docker run -i --rm -v fronycanvas-data:/data fronycanvas-mcp` as the command; the canvas page then stays inside the container.
-
-### On a server (FronyAuth)
-
-This listener is off unless `FRONYCANVAS_MCP_PORT` is set. It runs on its own port (host `127.0.0.1` unless `FRONYCANVAS_MCP_HOST` says otherwise) and serves only `/mcp` and `/.well-known/oauth-protected-resource/mcp`. Every request needs `Authorization: Bearer <token>`, which an OAuth token introspection service (FronyAuth) checks. With the port set, the server refuses to start without all of:
-
-- `FRONY_AUTH_URL`: FronyAuth's base URL; the server calls its `/introspect`
-- `FRONY_SERVICE_KEY`: FronyCanvas's own key for FronyAuth
-- `FRONY_AUTH_ISSUER`: the authorization server clients are sent to, with no trailing slash
-- `FRONYCANVAS_MCP_RESOURCE`: the public URL of the endpoint, ending in `/mcp`
-
-Keep the values in the deployment's env file, never in the repository. To try it locally, run the mock introspection server from `test/` and point the backend at it:
-
-```sh
-node test/mock-introspect.mjs 5533
-FRONYCANVAS_DATA_DIR=/tmp/fronycanvas-mcp PORT=5531 FRONYCANVAS_MCP_PORT=5532 \
-  FRONY_AUTH_URL=http://127.0.0.1:5533 FRONY_SERVICE_KEY=frony_mock_service \
-  FRONY_AUTH_ISSUER=http://127.0.0.1:5533 FRONYCANVAS_MCP_RESOURCE=http://127.0.0.1:5532/mcp \
-  node backend/index.mjs
-claude mcp add --transport http fronycanvas http://127.0.0.1:5532/mcp --header "Authorization: Bearer frony_mock_api_key"
-```
-
-The mock accepts `frony_mock_api_key` and `fbat_mock_oauth_token`. The default Compose file publishes no MCP port.
 
 ## Files, history and backups
 
@@ -122,19 +100,45 @@ curl -X POST http://127.0.0.1:5000/api/projects/<p>/canvases/<c>/images/<node>/r
 
 `GET …/images/<node>` reads the set; `DELETE …/retrieval/<sha256>` and `DELETE …/refine/<parent>/<sha256>` take an image out of it (the stored file stays). An error answers `{ "code": …, "message": … }`: `has_refines` (take the Refine images out before their draft), `duplicate`, `unknown_file`, `file_not_found` or `node_not_found` (save the canvas first).
 
-## Running on a server
+## Self-hosting
 
-`compose.prod.yaml` runs the app with the MCP listener on. Build it from a release tag:
+To reach FronyCanvas from other machines, or from Claude on the web and phone, run it on a server of your own. The canvas page has no sign-in, so keep it on a private network, such as a [Tailscale](https://tailscale.com/) tailnet; only the MCP endpoint, which checks a token on every request, may face the internet.
+
+**The canvas on a private network.** `npx fronycanvas --no-open` on the server listens on its `127.0.0.1` only; reach it through SSH port forwarding (`ssh -L 8690:127.0.0.1:8690 <server>`). Or build the image from a release tag and keep the data on the host:
 
 ```sh
-docker compose -f compose.prod.yaml -p fronycanvas-prod up -d --build --wait
+docker build -t fronycanvas .
+docker run -d --restart unless-stopped -p <private-ip>:8690:5001 -v /srv/fronycanvas/data:/data \
+  -e FRONYCANVAS_ALLOWED_HOSTS=<server-name>:8690 fronycanvas
 ```
 
-- **Secrets** come from the server's env file (`FRONYCANVAS_ENV_FILE`, default `/srv/fronycanvas-prod/.env`): `FRONY_AUTH_URL` and `FRONY_SERVICE_KEY`.
-- **Data** lives in `FRONYCANVAS_DATA_DIR` (default `/srv/fronycanvas-prod/data`).
-- **Logs** are JSON lines, also written to dated files in `FRONYCANVAS_LOG_HOST_DIR` (default `/srv/fronycanvas-prod/logs`). That folder is kept under `FRONYCANVAS_LOG_MAX_MB` (default 10) by removing the oldest files first.
-- **Ports.** The UI is on `FRONYCANVAS_UI_PORT` (default 8690) and MCP on `FRONYCANVAS_MCP_PUBLISHED_PORT` (default 8691). Both bind to `127.0.0.1` unless `FRONYCANVAS_UI_BIND` or `FRONYCANVAS_MCP_BIND` widen them.
-- **Access.** The UI has no sign-in, so keep it on a private network and put only `/mcp` and its metadata path on a public tunnel. The UI answers only to loopback host names. To open it by a private-network name or address, list each `name:port` as the browser shows it in `FRONYCANVAS_ALLOWED_HOSTS` (comma-separated). Never list the public name.
+The page answers only to loopback host names and to each `name:port` listed in `FRONYCANVAS_ALLOWED_HOSTS` (comma-separated), as the browser shows it. Never list a public name. `FRONYCANVAS_LOG_DIR` adds dated log files, kept under `FRONYCANVAS_LOG_MAX_MB` (default 10).
+
+**MCP over HTTPS, with tokens.** With `FRONYCANVAS_MCP_PORT` set, the server opens a second listener (host `127.0.0.1` unless `FRONYCANVAS_MCP_HOST` says otherwise) that serves only `/mcp` and its OAuth resource metadata at `/.well-known/oauth-protected-resource/mcp`. Every request must carry `Authorization: Bearer <token>`. FronyCanvas does not judge tokens itself; it asks an OAuth token introspection service you run, and refuses to start without all of:
+
+- `FRONY_AUTH_URL`: the service's base URL. FronyCanvas posts `{"token": "…"}` to its `/introspect`; a 200 answer of `{"active": true, "caller": "<name>"}` lets the request in and `{"active": false}` is a 401. An answer is reused for up to a minute, never past its `expires_at` if it gives one.
+- `FRONY_SERVICE_KEY`: FronyCanvas's own key for that service, sent as `Authorization: Bearer …`.
+- `FRONY_AUTH_ISSUER`: the OAuth authorization server whose tokens that introspection accepts, with no trailing slash; clients are sent there to sign in.
+- `FRONYCANVAS_MCP_RESOURCE`: the endpoint's public HTTPS URL, ending in `/mcp`.
+
+When the service cannot be reached or answers anything but 200, requests get 503, never 401. Keep the values in an env file on the server and publish only `/mcp` and the metadata path through your HTTPS proxy or tunnel:
+
+```sh
+docker run -d --restart unless-stopped -p <private-ip>:8690:5001 -p 127.0.0.1:8691:5002 \
+  -v /srv/fronycanvas/data:/data --env-file /srv/fronycanvas/.env \
+  -e FRONYCANVAS_MCP_PORT=5002 -e FRONYCANVAS_MCP_HOST=0.0.0.0 fronycanvas
+```
+
+To try the listener before you have a service, run the mock introspection from `test/`, which accepts the token `frony_mock_api_key`:
+
+```sh
+node test/mock-introspect.mjs 5533
+FRONYCANVAS_DATA_DIR=/tmp/fronycanvas-mcp PORT=5531 FRONYCANVAS_MCP_PORT=5532 \
+  FRONY_AUTH_URL=http://127.0.0.1:5533 FRONY_SERVICE_KEY=frony_mock_service \
+  FRONY_AUTH_ISSUER=http://127.0.0.1:5533 FRONYCANVAS_MCP_RESOURCE=http://127.0.0.1:5532/mcp \
+  node backend/index.mjs
+claude mcp add --transport http fronycanvas http://127.0.0.1:5532/mcp --header "Authorization: Bearer frony_mock_api_key"
+```
 
 ## Develop and test
 
