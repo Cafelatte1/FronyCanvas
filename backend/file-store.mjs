@@ -5,7 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import sharp from "sharp";
-import { IMAGE_META_SCHEMA, mergeImageInput, validateImageInput } from "../shared/image-meta.mjs";
+import { IMAGE_META_SCHEMA, mergeImageInput, renamedMeta, validateImageInput, validateImageName } from "../shared/image-meta.mjs";
 import { snapshotRefs } from "./board-history.mjs";
 import { sidecarRefs } from "./image-sets.mjs";
 
@@ -206,6 +206,15 @@ export async function patchMeta(projectDir, id, input) {
   const merged = mergeImageInput(current, validateImageInput(input), new Date().toISOString());
   await writeAtomic(join(filesDir(projectDir), `${id}.json`), json(merged));
   return merged;
+}
+
+// Gives a stored file a new name, or clears it with "" (FCV-099); null when the project has no such file.
+export async function renameFile(projectDir, id, name) {
+  const current = await meta(projectDir, id);
+  if (!current) return null;
+  const renamed = renamedMeta(current, validateImageName(name));
+  await writeAtomic(join(filesDir(projectDir), `${id}.json`), json(renamed));
+  return renamed;
 }
 
 // The stored WebP bytes (or the thumbnail's), or null when the project has no such file.

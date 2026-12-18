@@ -13,7 +13,7 @@ import { holdElements } from "./element-locks.mjs";
 import { showView } from "./owner-views.mjs";
 import { errorFields, log, newLogId, shortRevision, withLogContext } from "./log.mjs";
 import { externalize } from "./externalize.mjs";
-import { fileId, has as hasFile, isFileId, meta as fileMeta, patchMeta, put, read as readFileBytes } from "./file-store.mjs";
+import { fileId, has as hasFile, isFileId, meta as fileMeta, patchMeta, put, read as readFileBytes, renameFile } from "./file-store.mjs";
 import { readSet, updateSet } from "./image-sets.mjs";
 import { localMcpApp, startMcp } from "./mcp.mjs";
 import { authConfig } from "./mcp-auth.mjs";
@@ -782,16 +782,33 @@ app.get("/api/projects/:projectId/files/:fileId/meta", async (req, res) => {
   res.json(info);
 });
 
+// `name` alone renames the image (FCV-099); `generation` and `extra` merge as before.
 app.patch("/api/projects/:projectId/files/:fileId/meta", async (req, res) => {
   const id = imageId(req.params.fileId);
-  const { generation, extra } = req.body ?? {};
-  const info = await withProjectLock(req.params.projectId, async () => {
-    const { path } = await projectMetadata(req.params.projectId);
-    return patchMeta(path, id, { generation, extra });
-  });
+  const { generation, extra, name } = req.body ?? {};
+  let info = null;
+  if (name === undefined || generation !== undefined || extra !== undefined) {
+    info = await withProjectLock(req.params.projectId, async () => {
+      const { path } = await projectMetadata(req.params.projectId);
+      return patchMeta(path, id, { generation, extra });
+    });
+    if (!info) fileNotFound();
+  }
+  if (name !== undefined) info = await renameImage(req.params.projectId, id, name);
   if (!info) fileNotFound();
   res.json(info);
 });
+
+// Renames a project's image under its lock and tells every open tab of the project, whose image views show the
+// name (FCV-099); null when the project has no such file.
+async function renameImage(projectId, id, name) {
+  const { info, canvases, path } = await withProjectLock(projectId, async () => {
+    const { path } = await projectMetadata(projectId);
+    return { path, info: await renameFile(path, id, name), canvases: await listFolders(join(path, "canvases"), "canvas.json") };
+  });
+  if (info) for (const canvas of canvases) emit(folder(join(path, "canvases"), canvas.id), "file", { file: id });
+  return info;
+}
 
 // Image candidates per node (FCV-024): Retrieval, picks and Refine in canvases/<c>/images/<nodeId>.json.
 // The final image is the node's `image` in board.json, set by the editor's save.
@@ -921,7 +938,7 @@ app.get(["/sw.js", "/service-worker.js"], (_req, res) => {
 const store = {
   projects, folder, withProjectLock, projectMetadata, canvasMetadata, projectDetail, listFolders, isArchived,
   boardDocument, storedBoard, revision, writeBoard, createCanvas, storedNode, writeDescription, descriptionRevision,
-  createProject, renameProject, renameCanvas,
+  createProject, renameProject, renameCanvas, renameImage,
   ...(local && { appUrl: () => `http://127.0.0.1:${server.address().port}` }),
 };
 if (local) app.use(localMcpApp({ store }));
