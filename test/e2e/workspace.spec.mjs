@@ -1614,13 +1614,16 @@ test("deleting a container keeps its nodes, and undo restores both", async ({ pa
   await expect.poll(() => shownOrder(page, "box")).toEqual(["a", "b"]);
 });
 
-test("nodes and containers connect in any combination", async ({ page, request }, info) => {
+test("connections join nodes only: a container offers no handle, and one an older board holds still draws (FCV-097)", async ({ page, request }, info) => {
   const board = await canvasWith(request, "Container edges " + info.project.name, boardV2({
-    nodes: [node("n", "시작점")],
+    nodes: [node("n", "시작점"), node("m", "다음")],
     containers: [container("one", "하나", []), container("two", "둘", [])],
-    layout: { n: { x: 40, y: 60 }, one: { x: 400, y: 60 }, two: { x: 760, y: 60 } },
+    edges: [{ id: "old", from: "two", to: "m", title: "", props: [] }],
+    layout: { n: { x: 40, y: 60 }, one: { x: 400, y: 60 }, two: { x: 760, y: 60 }, m: { x: 40, y: 400 } },
   }));
   await open(page, board.project, board.canvas);
+  await expect(page.locator(".react-flow__edge")).toHaveCount(1);
+  await expect(page.locator('[data-item-id="one"] .react-flow__handle')).toHaveClass([/handle-off/, /handle-off/]);
   async function connect(from, to) {
     const start = await page.locator(`[data-item-id="${from}"] .handle-out`).boundingBox();
     const end = await page.locator(`[data-item-id="${to}"] .react-flow__handle-left`).boundingBox();
@@ -1629,14 +1632,11 @@ test("nodes and containers connect in any combination", async ({ page, request }
     await page.mouse.move(end.x + end.width / 2, end.y + end.height / 2, { steps: 10 });
     await page.mouse.up();
   }
+  // Dropped on a container, the drag makes neither a connection nor a new node; node to node still connects.
   await connect("n", "one");
-  await expect.poll(async () => (await board.stored()).edges.map(({ from, to, title }) => [from, to, title])).toEqual([["n", "one", ""]]);
-  await savedPill(page);
-  await page.reload();
-  await open(page, board.project, board.canvas);
-  await expect(page.locator(".react-flow__edge")).toHaveCount(1);
-  await connect("one", "two");
-  await expect.poll(async () => (await board.stored()).edges.map(({ from, to }) => [from, to])).toEqual([["n", "one"], ["one", "two"]]);
+  await connect("n", "m");
+  await expect.poll(async () => (await board.stored()).edges.map(({ from, to }) => [from, to])).toEqual([["two", "m"], ["n", "m"]]);
+  expect((await board.stored()).nodes.map(({ id }) => id)).toEqual(["n", "m"]);
   await savedPill(page);
   await page.reload();
   await open(page, board.project, board.canvas);

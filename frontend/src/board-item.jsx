@@ -378,7 +378,7 @@ export const NodeCard = memo(function NodeCard({ data, selected, isConnectable, 
 });
 
 // An ordered container drawn as an index-card folder; React Flow places its children inside.
-export const ContainerCard = memo(function ContainerCard({ data, selected, isConnectable, height }) {
+export const ContainerCard = memo(function ContainerCard({ data, selected, height }) {
   const { container, look, dark } = data;
   const style = {
     "--folder-fill": look.fill ? safeColor(look.fill, undefined) : undefined,
@@ -391,7 +391,8 @@ export const ContainerCard = memo(function ContainerCard({ data, selected, isCon
       {/* A container holding nodes sizes itself to them (FCV-053); only an empty one takes a width. */}
       <NodeResizer isVisible={selected && !container.nodes.length} minWidth={160} minHeight={height} maxHeight={height}
         handleClassName="board-resize-handle" lineClassName="board-resize-edge" />
-      <FlowHandles connectable={isConnectable}>
+      {/* Edges join nodes only (FCV-097): the handles stay, hidden, for the edges older boards still hold. */}
+      <FlowHandles connectable={false}>
         <section className="container-folder">
           <header className="container-head">
             <strong className="container-title">{container.title || t("제목 없는 컨테이너")}</strong>

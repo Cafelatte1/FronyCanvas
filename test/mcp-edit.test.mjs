@@ -26,7 +26,7 @@ test("edit_canvas: refs stand for new ids in later changes, and the result valid
   const { board: next, created } = applyChanges(seeded(), {
     add_nodes: [{ ref: "n1", title: "하나", type: " 장면 ", body: "**굵게**" }, { ref: "n2", title: "둘" }, { ref: "n3", title: "셋", props: [{ key: " 장소 ", value: "숲" }] }],
     add_containers: [{ ref: "group", title: "묶음", children: ["n2", "n1"] }],
-    add_edges: [{ ref: "e", from: "group", to: "n3", title: "간다", directed: false }],
+    add_edges: [{ ref: "e", from: "n1", to: "n3", title: "간다", directed: false }],
     start: "n1",
     ends: { add: ["n3"] },
   });
@@ -42,7 +42,7 @@ test("edit_canvas: refs stand for new ids in later changes, and the result valid
   assert.deepEqual(view.nodes.find((item) => item.id === created.n3).props, [{ key: "장소", value: "숲" }]);
   // Children keep the order given, not a layout order.
   assert.deepEqual(next.containers.find((item) => item.id === created.group).nodes, [created.n2, created.n1]);
-  assert.deepEqual(view.edges.find((item) => item.id === created.e), { id: created.e, from: created.group, to: created.n3, title: "간다", props: [], directed: false });
+  assert.deepEqual(view.edges.find((item) => item.id === created.e), { id: created.e, from: created.n1, to: created.n3, title: "간다", props: [], directed: false });
   assert.equal(next.start, created.n1);
   assert.deepEqual(next.ends, [created.n3]);
   // Free new elements have no layout; nodes put in a container stack there from its anchor (FCV-053).
@@ -50,6 +50,19 @@ test("edit_canvas: refs stand for new ids in later changes, and the result valid
   assert.deepEqual(next.layout[created.n2], { dx: 0, dy: 0 });
   assert.deepEqual(next.layout[created.n1], { dx: 0, dy: 165 + 12 });
   assert.deepEqual(next.layout.a, { x: 10, y: 20 });
+});
+
+test("edit_canvas: edges join nodes only, a container never, though one an older board holds still reads (FCV-097)", () => {
+  changeError(() => applyChanges(seeded(), { add_edges: [{ from: "a", to: "box" }] }), "add_edges[0].to");
+  changeError(() => applyChanges(seeded(), {
+    add_containers: [{ ref: "g", title: "새 묶음" }], add_edges: [{ from: "g", to: "b", directed: false }],
+  }), "add_edges[0].from");
+  assert.throws(() => applyChanges(seeded(), { add_edges: [{ from: "a", to: "box" }] }), /edges join nodes only, so connect one of its nodes instead/);
+  const older = { ...seeded(), edges: [...seeded().edges, { id: "old", from: "box", to: "a", title: "", props: [] }] };
+  assert.deepEqual(readView(validateBoard(older)).edges.find((item) => item.id === "old"), { id: "old", from: "box", to: "a", title: "", props: [], directed: true });
+  const { board: renamed } = applyChanges(older, { update_edges: [{ id: "old", title: "예전" }] });
+  assert.equal(renamed.edges.find((item) => item.id === "old").title, "예전");
+  assert.deepEqual(applyChanges(older, { remove: ["old"] }).board.edges.map((item) => item.id), ["ab"]);
 });
 
 test("edit_canvas: changes run in the fixed order whatever order the object lists them in", () => {

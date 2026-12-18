@@ -327,6 +327,13 @@ export function applyChanges(original, changes) {
     if (!isNode(id) && !isContainer(id)) absent(path, `no node or container "${value}" on this canvas`, id);
     return id;
   };
+  // Edges join nodes only (FCV-097): a container is named with the way round it.
+  const edgeEnd = (value, path) => {
+    const id = resolve(value);
+    if (isContainer(id)) fail(path, `"${value}" is a container; edges join nodes only, so connect one of its nodes instead`);
+    if (!isNode(id)) absent(path, `no node "${value}" on this canvas`, id);
+    return id;
+  };
   const each = (name, action) => (changes[name] ?? []).forEach((change, index) => action(change, `${name}[${index}]`));
   // Positions and sizes apply once every other change has run, to the board as the call leaves it, so a node
   // released or added in the same call can be placed (FCV-039).
@@ -408,8 +415,8 @@ export function applyChanges(original, changes) {
     board = { ...board, layout };
   });
   each("add_edges", (change, path) => {
-    const from = endpoint(change.from, `${path}.from`);
-    const to = endpoint(change.to, `${path}.to`);
+    const from = edgeEnd(change.from, `${path}.from`);
+    const to = edgeEnd(change.to, `${path}.to`);
     if (from === to) fail(`${path}.to`, "an edge cannot join an element to itself");
     const directed = change.directed !== false;
     if (board.edges.some((edge) => edge.from === from && edge.to === to && (edge.directed !== false) === directed)) {

@@ -265,7 +265,7 @@ const changesSchema = object({
   }, ["node", "container"]), "5. Move nodes into a container (out of any other), each below its lowest node unless given x and y."),
   release_nodes: list(elementRef("Node"), "6. Take nodes out of their container."),
   add_edges: list(object({
-    ref, from: elementRef("Node or container"), to: elementRef("Node or container"), title, type: typeArg, props,
+    ref, from: elementRef("Node (never a container)"), to: elementRef("Node (never a container)"), title, type: typeArg, props,
     directed: { type: "boolean", description: "true (default): the story leads from one element to the other. false: a relation only." },
   }, ["from", "to"]), "7. New edges."),
   update_edges: list(object({ id: elementRef("Edge"), title, type: typeArg, props, directed: { type: "boolean" } }, ["id"]), "8. Changed fields of edges."),
@@ -280,7 +280,7 @@ FronyCanvas is the owner's story-planning canvas. Everything belongs to one pers
 
 ## What it holds
 - **Projects** hold a Markdown description and **canvases**. \`read_project\` gives the description with its \`revision\`; \`edit_project_description\` changes it, with \`edits\` like a node body's or as a whole \`description\` (refused with \`description_changed\` if it changed since that revision, and \`description_locked\` while the owner edits it in the app).
-- A canvas holds **nodes** (a title, a Markdown body, an optional image), **containers** (a frame around nodes placed freely inside it; a node sits in at most one) and **edges** between nodes or containers.
+- A canvas holds **nodes** (a title, a Markdown body, an optional image), **containers** (a frame around nodes placed freely inside it; a node sits in at most one) and **edges** between nodes. An edge joins two nodes, never a container: to tie a group in, connect one of its nodes.
 - Nodes, containers and edges each have an optional free-form \`type\` (장면, 인물, 복선, ...) and \`props\`, a list of \`{ key, value }\`.
 - A canvas has a \`start\` node and \`ends\` nodes. A **directed** edge leads the story from one element to the next; an undirected edge (\`directed: false\`) is a relation, such as a friendship or a foreshadowing.
 - Nodes and containers have a place and size on the canvas (see **Layout**); styling such as colours exists only in the app. An open tab reloads by itself after your edit.
