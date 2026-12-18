@@ -1779,8 +1779,8 @@ test("image view: an image's name is edited in its details, cleared back to its 
   // 다운로드 saves the stored WebP under the name, or without one under the node's title and code (FCV-100).
   const save = async () => {
     const [download] = await Promise.all([page.waitForEvent("download"), view.getByRole("link", { name: "다운로드" }).click()]);
-    // WebKit on a Mac hands the name over decomposed (NFD), as the file system keeps it.
-    return download.suggestedFilename().normalize("NFC");
+    // WebKit hands the name over as it would save it: decomposed (NFD) on a Mac, spaces as "_" on Linux.
+    return download.suggestedFilename().normalize("NFC").replaceAll("_", " ");
   };
   expect(await save()).toBe("바깥에서 바꿈.webp");
   await field.fill("");
