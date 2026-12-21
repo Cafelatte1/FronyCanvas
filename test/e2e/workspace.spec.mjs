@@ -3465,6 +3465,26 @@ test("집중 편집 opens one node over the canvas to write and preview it, and 
   await expect(page.locator('[data-item-id="dock"]')).toHaveClass(/is-selected/);
 });
 
+test("the save pill and the zoom control sit level in the bottom corners and fade while nothing is done (FCV-105)", async ({ page, request }, info) => {
+  const fixture = await canvasWith(request, "Corners " + info.project.name, boardV2({ nodes: [node("a", "한 장면")] }));
+  await open(page, fixture.project, fixture.canvas);
+  await expect(page.locator(".react-flow__attribution")).toHaveCount(0);
+  await savedPill(page);
+  const pill = page.locator(".board-status");
+  const zoom = page.locator(".board-zoom");
+  const [left, right, surface] = await Promise.all([pill.boundingBox(), zoom.boundingBox(), page.locator(".board-surface").boundingBox()]);
+  expect(Math.abs(left.y + left.height - (right.y + right.height))).toBeLessThan(1);
+  expect(Math.abs(left.height - right.height)).toBeLessThan(1);
+  expect(Math.abs(left.x - surface.x - (surface.x + surface.width - right.x - right.width))).toBeLessThan(1);
+  // Left alone, both fade; a move brings them back.
+  await expect(pill).toHaveCSS("opacity", "0", { timeout: 8000 });
+  await expect(zoom).toHaveCSS("opacity", "0");
+  await page.mouse.move(300, 300);
+  await page.mouse.move(320, 330);
+  await expect(pill).toHaveCSS("opacity", "1");
+  await expect(zoom).toHaveCSS("opacity", "1");
+});
+
 test.describe("interface language", () => {
   test.use({ storageState: { cookies: [], origins: [] } });
 
