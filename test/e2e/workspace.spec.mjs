@@ -3298,7 +3298,9 @@ test("focus in 선택 정보 locks its element only while it stays there (FCV-04
     await page.waitForTimeout(500);
     expect(await lockedNodes()).toEqual([]);
     // 집중 편집 holds its node the same way, and leaving it lets go (FCV-103).
-    await tool(page, "집중 편집").click();
+    // Framed with room around it, so the card's toolbar above it is on the canvas.
+    await tool(page, "전체 보기").click();
+    await page.locator('[data-item-id="b"]').getByRole("button", { name: "집중 편집" }).click();
     await expect.poll(lockedNodes).toEqual(["b"]);
     await page.keyboard.press("Escape");
     await expect.poll(lockedNodes).toEqual([]);
@@ -3409,20 +3411,15 @@ test("집중 편집 opens one node over the canvas to write and preview it, and 
     layout: { script: { x: 40, y: 40, width: 300, height: 200 }, dock: { x: 420, y: 40 } },
   }));
   await open(page, fixture.project, fixture.canvas);
-  const focusTool = tool(page, "집중 편집");
-  await expect(focusTool).toBeDisabled();
-  await page.locator('[data-item-id="script"]').click();
-  await page.locator('[data-item-id="dock"]').click({ modifiers: ["ControlOrMeta"] });
-  await expect(focusTool).toBeDisabled();
-  // One node selected alone; selecting never unfolds 선택 정보.
-  await page.keyboard.press("Escape");
-  await page.locator('[data-item-id="script"]').click();
+  // It opens from the toolbar of a node selected alone (FCV-104), never from the header; selecting never unfolds 선택 정보.
+  await expect(tool(page, "집중 편집")).toHaveCount(0);
+  const card = page.locator('[data-item-id="script"]');
+  const focusTool = card.getByRole("button", { name: "집중 편집" });
+  await card.click();
   await expect(panelOf(page)).toHaveCount(0);
-  await expect(focusTool).toBeEnabled();
   await focusTool.click();
 
   const view = page.getByRole("dialog", { name: "집중 편집" });
-  await expect(focusTool).toHaveAttribute("aria-pressed", "true");
   await expect(button(page, "선택 정보 열기")).toHaveCount(0);
   const body = view.getByRole("textbox", { name: "노드 설명 (Markdown)" });
   await expect(body).toBeFocused();
@@ -3447,20 +3444,18 @@ test("집중 편집 opens one node over the canvas to write and preview it, and 
   expect(await body.evaluate((field) => field.selectionStart)).toBeGreaterThanOrEqual(14);
   await page.keyboard.press("Escape");
   await expect(view).toHaveCount(0);
-  await expect(focusTool).toHaveAttribute("aria-pressed", "false");
-  const card = page.locator('[data-item-id="script"]');
   await expect(card.locator(".scene-title")).toHaveText("대본 1 고침");
   await expect(card.locator(".canvas-markdown")).toContainText("둘째 줄");
   await expect.poll(async () => (await fixture.stored()).nodes[0]).toMatchObject({ title: "대본 1 고침", body: "## 시작\n둘째 줄 @부\n첫 줄 @부두" });
 
-  // The card's own toolbar opens it too (FCV-104); a mention's 이동 in the preview opens the node it names in the mode.
+  // A mention's 이동 in the preview opens the node it names in the mode, and 닫기 ends it.
   await card.click();
-  await card.getByRole("button", { name: "집중 편집" }).click();
+  await focusTool.click();
   await expect(view.getByRole("textbox", { name: "노드 제목" })).toHaveValue("대본 1 고침");
   await button(view, "미리보기").click();
   await preview.locator(".node-ref", { hasText: "@부두" }).click({ modifiers: ["ControlOrMeta"] });
   await expect(view.getByRole("textbox", { name: "노드 제목" })).toHaveValue("부두 밤");
-  await page.keyboard.press("Escape");
+  await button(view, "집중 편집 끝내기 (Esc)").click();
   await expect(view).toHaveCount(0);
   await expect(page.locator('[data-item-id="dock"]')).toHaveClass(/is-selected/);
 });

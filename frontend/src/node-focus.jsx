@@ -47,6 +47,8 @@ export function NodeFocus({ node, update, close }) {
           <button type="button" aria-pressed={!preview} onClick={() => setPreview(false)}>{t("편집")}</button>
           <button type="button" aria-pressed={preview} onClick={() => setPreview(true)}>{t("미리보기")}</button>
         </div>
+        <button type="button" className="quiet node-focus-close" aria-label={t("집중 편집 끝내기 (Esc)")} title={t("집중 편집 끝내기 (Esc)")}
+          onClick={close}>{t("닫기")}</button>
       </header>
       {preview ? (
         <div className="node-focus-text node-focus-preview canvas-markdown" ref={shown} onScroll={keepScroll}

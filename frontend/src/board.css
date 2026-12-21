@@ -21,7 +21,6 @@
 }
 .board-tool.icon-tool { display: grid; place-items: center; width: 36px; padding: 0; flex-shrink: 0; }
 .board-tool:not(:disabled):hover, .board-export-menu :is(button,a):hover { background: var(--hover); }
-.board-tool[aria-pressed=true], .board-tool[aria-pressed=true]:not(:disabled):hover { background: var(--ink); color: var(--card); border-color: var(--ink); }
 .board-export { position: relative; }
 .board-export-menu {
   display: flex;
@@ -479,5 +478,6 @@
 .workspace .node-focus-body:focus { outline: none; border: 1.5px solid var(--accent); }
 .node-focus-preview.canvas-markdown { max-height: none; }
 .node-focus-empty { color: var(--muted); }
+.workspace .node-focus-close { flex: none; padding: 5px 12px; border-color: var(--line); }
 .node-focus-count { flex: none; margin: 0; align-self: flex-end; font-size: 12px; color: var(--muted); }
 .node-focus-count.is-full { color: var(--danger); }
