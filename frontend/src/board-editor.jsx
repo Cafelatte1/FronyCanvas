@@ -14,7 +14,7 @@ import {
 } from "../../shared/board-graph.js";
 import {
   containerOf, containerWidth, defaultLinkColor, elementFrame, insertNode, makeContainer, makeNode,
-  nodeKind, nodeSize, safeColor, updateElement, withUsedFiles,
+  nodeSize, safeColor, updateElement, withUsedFiles,
 } from "./board-model.js";
 import { imageSrc, inlineCached, inlineImages, uploadImage, warmImages } from "./image-files.js";
 import { colorsFor } from "./palette.js";
@@ -628,7 +628,7 @@ function BoardWorkspace({
         data: {
           kind: "node", node, look: { ...layout, width: at.width, height: at.height },
           src: imageSrc(board, projectPath, node.image, { thumb: true }),
-          role: nodeKind(board, node.id), dark, editing, editAt: editing ? editStart.current : null, update, finish: finishEditing, pickImage, openImages,
+          dark, editing, editAt: editing ? editStart.current : null, update, finish: finishEditing, pickImage, openImages,
           focusEdit: openFocusEdit,
           // Only a selected card reads it: on every card, selecting anything would redraw them all.
           alone: selection.items.length === 1 && !selection.links.length && selection.items[0] === node.id,

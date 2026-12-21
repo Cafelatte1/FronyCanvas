@@ -131,12 +131,7 @@
 .board-edge.selected .react-flow__edge-textbg { stroke: var(--accent); }
 
 /* Scene cards */
-.scene-card { position: relative; height: 100%; width: 100%; --band: var(--accent); --chip: var(--accent); --chip-ink: var(--accent); }
-.scene-card.kind-start { --band: var(--start); --chip: var(--start); --chip-ink: var(--start-ink); }
-.scene-card.kind-end { --band: var(--end); --chip: var(--end); --chip-ink: var(--end-ink); }
-.scene-card.kind-both { --band: var(--start); }
-.scene-chip.chip-start { --chip: var(--start); --chip-ink: var(--start-ink); }
-.scene-chip.chip-end { --chip: var(--end); --chip-ink: var(--end-ink); }
+.scene-card { position: relative; height: 100%; width: 100%; --band: var(--accent); }
 .scene-backing {
   position: absolute; inset: 0; overflow: hidden; background: var(--card);
   box-shadow: 3px 4px 0 var(--shadow);
@@ -153,10 +148,6 @@
 .scene-card-head { display: flex; align-items: flex-start; gap: 8px; justify-content: space-between; }
 .scene-title { flex: 1; min-width: 0; font-size: var(--scene-title-size); line-height: 1.1; overflow-wrap: anywhere; }
 .scene-card.hand .scene-title { font-family: var(--font-sketch); font-weight: 400; }
-.scene-chip {
-  flex: none; margin-top: 3px; padding: 1px 8px; border: 1.5px solid var(--chip); border-radius: 999px;
-  color: var(--chip-ink); background: var(--card); font: 12px/1.4 var(--font-body); white-space: nowrap;
-}
 .scene-card-head + .card-meta { margin-top: -2px; }
 .card-meta { display: grid; gap: 4px; justify-items: start; min-width: 0; }
 .type-chip {
@@ -326,6 +317,18 @@
 .selection-body { flex: 1; min-height: 0; overflow: auto; padding: 10px 16px 18px; scrollbar-width: thin; }
 .selection-actions { display: grid; gap: 4px; justify-items: start; }
 .selection-empty { margin: 4px 0; color: var(--muted); font-size: 14px; }
+/* 색 presets (FCV-106): round swatches, the chosen one ringed; 기본 is the card colour crossed out. */
+.color-presets { display: flex; flex-wrap: wrap; gap: 8px; padding: 2px; }
+.workspace .color-swatch {
+  width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%; background: var(--swatch);
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / .12); cursor: pointer;
+}
+.workspace .color-swatch.is-default {
+  background: linear-gradient(135deg, transparent 46%, var(--muted) 46% 54%, transparent 54%), var(--card);
+  box-shadow: inset 0 0 0 1.5px var(--line);
+}
+.workspace .color-swatch[aria-pressed=true] { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--ink); }
+.workspace .color-swatch:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .selection-actions .quiet { padding-inline: 8px; }
 .selection-actions .error-text { color: var(--danger); }
 /* 선택 정보 slides in from its folded tab on the canvas's right edge (FCV-103). */

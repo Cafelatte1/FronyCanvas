@@ -1,7 +1,7 @@
 import React, { useEffect, useId, useState } from "react";
 import { nodeTextSizes, propsError, textLimits } from "../../shared/board-graph.js";
 import { defaultLinkColor } from "./board-model.js";
-import { colorsFor } from "./palette.js";
+import { colorPresets, colorsFor } from "./palette.js";
 import { t } from "./i18n.js";
 import { RefUses } from "./node-refs.jsx";
 
@@ -90,6 +90,26 @@ function ColorField({ label, value, fallback, onChange }) {
       <span>{label}</span>
       <input type="color" value={colorValue(value, fallback)} onChange={(event) => onChange(event.target.value)} />
     </label>
+  );
+}
+
+// 색 (FCV-106): one click sets the line colour, which a node's band and outline and a container's border take;
+// 기본 clears it back to the theme's own. 모양's 선 색상 sets the same field.
+function ColorPresets({ value, onChange }) {
+  const names = {
+    brown: t("갈색"), red: t("빨강"), orange: t("주황"), yellow: t("노랑"), green: t("초록"), teal: t("청록"),
+    blue: t("파랑"), purple: t("보라"), pink: t("분홍"), gray: t("회색"),
+  };
+  const current = typeof value === "string" ? value.toLowerCase() : null;
+  return (
+    <div className="color-presets" role="group" aria-label={t("색")}>
+      <button type="button" className="color-swatch is-default" aria-label={t("기본 색")} title={t("기본 색")}
+        aria-pressed={!value} onClick={() => onChange(undefined)} />
+      {Object.entries(colorPresets).map(([id, hex]) => (
+        <button key={id} type="button" className="color-swatch" style={{ "--swatch": hex }} aria-label={names[id]} title={names[id]}
+          aria-pressed={current === hex.toLowerCase()} onClick={() => onChange(hex)} />
+      ))}
+    </div>
   );
 }
 
@@ -206,6 +226,7 @@ export function BoardInspector({ id, kind, board, update, setStart, setEnd, remo
         <Section title={t("내용")}>
           <TypeField value={node.type} used={usedTypes(board.nodes)} onChange={(type) => set({ type })} />
         </Section>
+        <Section title={t("색")}><ColorPresets value={look.stroke} onChange={(stroke) => set({ stroke })} /></Section>
         <Section title={t("속성")}><PropsEditor props={node.props} onChange={(props) => set({ props })} /></Section>
         <RefUses board={board} id={id} reveal={reveal} />
         {images && (
@@ -243,6 +264,7 @@ export function BoardInspector({ id, kind, board, update, setStart, setEnd, remo
           <TypeField value={container.type} used={usedTypes(board.containers)} onChange={(type) => set({ type })} />
           <p className="inspector-note">{t("노드 {count}개를 담고 있습니다.", { count: container.nodes.length })}</p>
         </Section>
+        <Section title={t("색")}><ColorPresets value={look.stroke} onChange={(stroke) => set({ stroke })} /></Section>
         <Section title={t("속성")}><PropsEditor props={container.props} onChange={(props) => set({ props })} /></Section>
         <details className="inspector-details">
           <summary>{t("모양")}</summary>
