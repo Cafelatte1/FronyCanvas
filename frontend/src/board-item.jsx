@@ -263,7 +263,7 @@ function NodeMemo({ id, memo, place, update, close }) {
 // A story node: an index card with its type chip, first props and Markdown body.
 export const NodeCard = memo(function NodeCard({ data, selected, isConnectable, dragging }) {
   const {
-    node, look, src, role, dark, editing, update, finish, pickImage, openImages, imageStatus, release, reportFit, memoOpen, toggleMemo,
+    node, look, src, role, dark, editing, update, finish, pickImage, openImages, focusEdit, imageStatus, release, reportFit, memoOpen, toggleMemo,
   } = data;
   const { id } = node;
   const { width, height, roughness, strokeWidth } = look;
@@ -356,6 +356,7 @@ export const NodeCard = memo(function NodeCard({ data, selected, isConnectable, 
             <ToolButton label={t("이미지 작업")} icon="images" onClick={() => openImages(id)} />
             <ToolButton label={t("높이 맞춤")} icon="fitHeight" onClick={() => fitHeight()} />
             <ToolButton label={t("메모")} icon="memo" pressed={memoOpen} onMouseDown={keepFocus} onClick={() => toggleMemo(id)} />
+            <ToolButton label={t("집중 편집")} icon="focusEdit" onClick={() => focusEdit(id)} />
             {release && (
               // Dragging a node to its container's edge grows the container, so leaving it is a button (FCV-053).
               <ToolButton label={t("컨테이너에서 빼기")} icon="release" onClick={() => release(id)} />

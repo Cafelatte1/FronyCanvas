@@ -3453,8 +3453,10 @@ test("집중 편집 opens one node over the canvas to write and preview it, and 
   await expect(card.locator(".canvas-markdown")).toContainText("둘째 줄");
   await expect.poll(async () => (await fixture.stored()).nodes[0]).toMatchObject({ title: "대본 1 고침", body: "## 시작\n둘째 줄 @부\n첫 줄 @부두" });
 
-  // A mention's 이동 in the preview opens the node it names in the mode.
-  await focusTool.click();
+  // The card's own toolbar opens it too (FCV-104); a mention's 이동 in the preview opens the node it names in the mode.
+  await card.click();
+  await card.getByRole("button", { name: "집중 편집" }).click();
+  await expect(view.getByRole("textbox", { name: "노드 제목" })).toHaveValue("대본 1 고침");
   await button(view, "미리보기").click();
   await preview.locator(".node-ref", { hasText: "@부두" }).click({ modifiers: ["ControlOrMeta"] });
   await expect(view.getByRole("textbox", { name: "노드 제목" })).toHaveValue("부두 밤");
