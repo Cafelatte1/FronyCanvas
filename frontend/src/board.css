@@ -21,6 +21,7 @@
 }
 .board-tool.icon-tool { display: grid; place-items: center; width: 36px; padding: 0; flex-shrink: 0; }
 .board-tool:not(:disabled):hover, .board-export-menu :is(button,a):hover { background: var(--hover); }
+.board-tool[aria-pressed=true], .board-tool[aria-pressed=true]:not(:disabled):hover { background: var(--ink); color: var(--card); border-color: var(--ink); }
 .board-export { position: relative; }
 .board-export-menu {
   display: flex;
@@ -321,8 +322,20 @@
 .selection-head .quiet { flex: none; padding: 4px 8px; }
 .selection-body { flex: 1; min-height: 0; overflow: auto; padding: 10px 16px 18px; scrollbar-width: thin; }
 .selection-actions { display: grid; gap: 4px; justify-items: start; }
+.selection-empty { margin: 4px 0; color: var(--muted); font-size: 14px; }
 .selection-actions .quiet { padding-inline: 8px; }
 .selection-actions .error-text { color: var(--danger); }
+/* 선택 정보 slides in from its folded tab on the canvas's right edge (FCV-103). */
+.selection-panel { animation: details-in 160ms ease-out; }
+@keyframes details-in { from { transform: translateX(32px); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .selection-panel { animation: none; } }
+.workspace .details-handle {
+  position: absolute; z-index: 6; top: 14px; right: 0; display: flex; align-items: center; gap: 6px;
+  padding: 7px 10px 7px 12px; border: 1.5px solid var(--ink); border-right: 0; border-radius: 10px 0 0 10px;
+  background: var(--panel); color: var(--ink); font-size: 13px; box-shadow: -3px 3px 0 var(--shadow);
+}
+.workspace .details-handle:hover { background: var(--card); }
+.details-handle span { font-size: 16px; line-height: 1; }
 @media (max-width: 899px) {
   .selection-panel { position: absolute; z-index: 9; inset: 0 0 0 auto; box-shadow: -4px 0 0 var(--shadow); }
 }
@@ -432,3 +445,35 @@
 .ref-strip-item { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border: 1px solid var(--line); border-radius: 5px; overflow: hidden; background: var(--desk); font-size: 10px; }
 .ref-strip-item img { width: 100%; height: 100%; object-fit: cover; }
 .ref-strip-more { flex: none; color: var(--muted); font-size: 12px; }
+
+/* 집중 편집 (FCV-103): one node's title and body over the canvas area, the save status still in sight. */
+.node-focus {
+  position: absolute; z-index: 20; inset: 0; display: flex; flex-direction: column; gap: 12px;
+  padding: 18px max(24px, calc((100% - 920px) / 2)) 58px; background: var(--card); color: var(--ink); outline: none;
+}
+.board-main.has-focus .board-status { z-index: 21; }
+.node-focus-head { flex: none; display: flex; align-items: center; gap: 12px; }
+.workspace .node-focus-head input.node-focus-title {
+  flex: 1; min-width: 0; padding: 4px 8px; font: 30px/1.2 var(--font-sketch); color: inherit;
+  background: transparent; border: 1.5px solid transparent; border-radius: 8px;
+}
+.workspace .node-focus-head input.node-focus-title:hover { border-color: var(--line); }
+.workspace .node-focus-head input.node-focus-title:focus { border-color: var(--accent); outline: none; }
+.node-focus-title::placeholder { color: var(--muted); }
+.node-focus-modes { flex: none; display: flex; border: 1.5px solid var(--ink); border-radius: 9px; overflow: hidden; }
+.workspace .node-focus-modes button {
+  padding: 5px 14px; border: 0; border-radius: 0; background: transparent; color: var(--ink); font-size: 14px;
+}
+.workspace .node-focus-modes button + button { border-left: 1.5px solid var(--ink); }
+.workspace .node-focus-modes button[aria-pressed=true] { background: var(--ink); color: var(--card); }
+.node-focus-text {
+  flex: 1; min-height: 0; width: 100%; margin: 0; padding: 14px 16px; overflow: auto; scrollbar-width: thin;
+  font: 19px/1.6 var(--font-sketch); color: inherit; background: var(--card);
+  border: 1.5px dashed var(--line); border-radius: 10px;
+}
+.workspace .node-focus-body { resize: none; }
+.workspace .node-focus-body:focus { outline: none; border: 1.5px solid var(--accent); }
+.node-focus-preview.canvas-markdown { max-height: none; }
+.node-focus-empty { color: var(--muted); }
+.node-focus-count { flex: none; margin: 0; align-self: flex-end; font-size: 12px; color: var(--muted); }
+.node-focus-count.is-full { color: var(--danger); }
