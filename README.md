@@ -39,7 +39,7 @@ Open [http://127.0.0.1:5000](http://127.0.0.1:5000). Pass `stop`, `status` or `l
 - **Details.** **Show details**, the tab on the canvas's right edge, opens **Details** for what is selected, and it stays open or folded until you change it: title, type, a colour from presets (a node's top band and outline, a container's border), key-value properties, start and end node (marked only in the **Flow** outline), image, font, title and body size, alignment and colours. The left sidebar stays for navigation: the project, its canvases and the **Flow** outline of the open canvas.
 - **Focus edit.** Select one node and choose **Focus edit** in its toolbar to write its title and body over the whole canvas area, switching between the Markdown and a **Preview** of the card; double-click the preview to write from that spot, and press Esc or **Close** to go back.
 - **@ references.** Give a node a `ref` property of one word (`ref: harbour`) and write `@harbour` in any node's body. Hovering the mention previews the named node's picture and title; Ctrl+click (Cmd+click on a Mac) or **Go** in the preview takes you there, and **Details** lists every line that names the node under **Used in**. A mention no node answers to shows in red, and typing `@` suggests the canvas's refs. A node joined to another by an undirected connection, such as a scene and its script, shows a row of the pictures that node names.
-- **Images.** Drop an image file on a node, or use **Image work** to compare candidates and choose the final one (see [Image candidates API](#image-candidates-api)). The final image shows large under the title, at its own ratio. **Fit height** sizes a node to its whole content.
+- **Images.** Drop an image file on a node, or use **Image work** to compare candidates and choose the final one (see [Image candidates](#image-candidates)). The final image shows large under the title, at its own ratio. **Fit height** sizes a node to its whole content.
 - **Settings**, at the top right, switch the theme (system, light, dark) and the language (English, 한국어).
 
 ## Working with an AI (MCP)
@@ -72,34 +72,23 @@ Projects live in the data folder's `projects/`: the folder above with `npx frony
 
 A board request is limited to 48 MiB and a project zip to 1 GiB.
 
-## Image candidates API
+## Image candidates
 
-Each node can collect any number of image candidates: **Retrieval** images (shown as **Drafts**, 시안) and **Refine** images (**Refine**, 다듬기) linked to any draft; the view counts them. **Image work** on a node, or a double-click on its image, lists the drafts as 4:5 tiles, shows the one you click large with its draft and the images refined from it underneath, and makes any of them the node's **Final** image. Each image keeps the name it was added with — Draft-01, Draft-02, and Draft-01a, Draft-01b for the images refined from Draft-01 — so taking one out leaves a gap instead of renaming the rest. FronyCanvas makes no images itself; other tools add them over the local API. `<p>` and `<c>` are the project and canvas ids from the app's URLs or from `GET /api/projects`, and `<node>` is the node's id in the saved board.
+Each node can collect any number of image candidates: **Retrieval** images (shown as **Drafts**, 시안) and **Refine** images (**Refine**, 다듬기) linked to any draft; the view counts them. **Image work** on a node, or a double-click on its image, lists the drafts as 4:5 tiles, shows the one you click large with its draft and the images refined from it underneath, and makes any of them the node's **Final** image. Each image keeps the name it was added with — Draft-01, Draft-02, and Draft-01a, Draft-01b for the images refined from Draft-01 — so taking one out leaves a gap instead of renaming the rest. FronyCanvas makes no images itself: a generator adds them with the MCP tool `add_image_candidate`, which takes the node from `read_canvas` and the picture as base64 in `data`, with what made it in `generation` (known keys only: `model`, `provider`, `tool`, `toolVersion`, `createdAt`, `prompt`, `negativePrompt`, `seed`, `size`, `quality`, `style`, `upscale`, `references`), anything else in `extra` and its `name`. `refine_of` adds it as a Refine image of one of the node's drafts, and `file` adds a picture already in the project instead. The tool answers the file id and its code; `set_final_image` then puts it on the card.
 
-Upload an image to Retrieval in one call, with what made it in `generation` (known keys only: `model`, `provider`, `tool`, `toolVersion`, `createdAt`, `prompt`, `negativePrompt`, `seed`, `size`, `quality`, `style`, `upscale`, `references`) and anything else in `extra`:
-
-```sh
-curl -X POST http://127.0.0.1:5000/api/projects/<p>/canvases/<c>/images/<node>/retrieval \
-  -H 'Content-Type: application/json' \
-  -d '{"data": "iVBORw0KGgo...", "mimeType": "image/png", "name": "cabin-01.png",
-       "generation": {"model": "gpt-image-1", "provider": "OpenAI", "tool": "Codex CLI", "toolVersion": "0.171.0",
-                      "createdAt": "2026-12-14T09:30:00Z", "prompt": "a snowed-in cabin, light in the window", "seed": 48213,
-                      "size": "1536x1024", "quality": "high", "style": "watercolor"},
-       "extra": {"batch": 1}}'
-```
-
-`data` is the image file as base64 (PNG, JPEG, WebP or GIF, up to 32 MiB). An image already in the project can be added by id instead: `-d '{"file": "<sha256>"}'`. Every call answers `{ "set": …, "meta": { "<sha256>": … } }`.
-
-Add a refined version of a Retrieval image:
+A picture is far too long for an AI to write out as an argument, so a script sends the file in one `tools/call` request, with the ids from `list_projects` and `read_canvas`. With `npx fronycanvas` running:
 
 ```sh
-curl -X POST http://127.0.0.1:5000/api/projects/<p>/canvases/<c>/images/<node>/refine/<draft sha256> \
-  -H 'Content-Type: application/json' \
-  -d '{"data": "iVBORw0KGgo...", "mimeType": "image/png",
-       "generation": {"model": "gpt-image-1", "upscale": 2, "references": ["<draft sha256>"]}}'
+jq -n --rawfile data <(base64 < cabin-01.png | tr -d '\n') '{jsonrpc: "2.0", id: 1, method: "tools/call", params: {
+  name: "add_image_candidate", arguments: {project_id: "<p>", canvas_id: "<c>", node_id: "<node>",
+    data: $data, mime_type: "image/png", name: "cabin-01.png",
+    generation: {model: "gpt-image-1", provider: "OpenAI", tool: "Codex CLI", createdAt: "2026-12-14T09:30:00Z",
+                 prompt: "a snowed-in cabin, light in the window", seed: 48213}}}}' |
+  curl -sS http://127.0.0.1:8690/mcp -H 'Content-Type: application/json' \
+    -H 'Accept: application/json, text/event-stream' --data-binary @-
 ```
 
-`name` is the image's name. It belongs to the image file, so it is the same on every node that uses it, and **Image work** shows it and lets you change it, as does `PATCH /api/projects/<p>/files/<sha256>/meta` with `{"name": "harbour at dawn"}`; an empty name clears it and the image goes by its code. `GET /api/projects/<p>/files/<sha256>/download` (or **Download** in **Image work**) saves the stored WebP under that name. `GET …/images/<node>` reads the set; `DELETE …/retrieval/<sha256>` and `DELETE …/refine/<parent>/<sha256>` take an image out of it (the stored file stays). An error answers `{ "code": …, "message": … }`: `has_refines` (take the Refine images out before their draft), `duplicate`, `unknown_file`, `file_not_found` or `node_not_found` (save the canvas first).
+On a self-hosted server, send it to your `/mcp` endpoint with `-H "Authorization: Bearer <token>"`. PNG, JPEG, WebP and GIF are taken up to 32 MiB; the same picture twice on one node is refused. A name belongs to the image file, so it is the same on every node that uses it; **Image work** shows it and lets you change it, as does the MCP tool `rename_image`. **Download** in **Image work** saves the stored WebP under that name.
 
 ## Self-hosting
 
