@@ -198,6 +198,27 @@ export function BoardEditor(props) {
   return <ReactFlowProvider><BoardWorkspace {...props} /></ReactFlowProvider>;
 }
 
+// The save pill and the zoom control fade once nothing has been done for a while (FCV-105): a mark on the
+// workspace element, never React state, so a pointer move redraws nothing. What the pill says changing wakes it.
+const restAfter = 3000;
+function useResting(element, wakeOn) {
+  const timer = useRef(null);
+  const wake = useCallback(() => {
+    element.current?.removeAttribute("data-resting");
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => element.current?.setAttribute("data-resting", ""), restAfter);
+  }, [element]);
+  useEffect(() => {
+    const events = ["pointermove", "pointerdown", "wheel", "keydown"];
+    for (const name of events) window.addEventListener(name, wake, { passive: true, capture: true });
+    return () => {
+      for (const name of events) window.removeEventListener(name, wake, { capture: true });
+      clearTimeout(timer.current);
+    };
+  }, [wake]);
+  useEffect(() => wake(), [wake, ...wakeOn]);
+}
+
 function ZoomControl() {
   const { zoomIn, zoomOut } = useReactFlow();
   const { zoom } = useViewport();
@@ -541,6 +562,7 @@ function BoardWorkspace({
     return () => clearTimeout(timer);
   }, [notice]);
   useEffect(() => { if (save.status !== k("저장됨")) setNotice(""); }, [save.status]);
+  useResting(workspace, [save.status, save.error, notice]);
 
   useLayoutEffect(() => {
     register({
@@ -1101,6 +1123,7 @@ function BoardWorkspace({
         }}>
         <ReactFlow
           nodes={drawnNodes} edges={drawnEdges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} zIndexMode="manual"
+          proOptions={{ hideAttribution: true }}
           onNodesChange={onNodesChange} onEdgesChange={onEdgesChange}
           onNodeDragStart={startDrag} onNodeDragStop={finishDrag}
           onConnect={connect} onConnectEnd={connectEnd} connectionRadius={40}
@@ -1162,7 +1185,7 @@ function BoardWorkspace({
         )}
 
         {componentMenu && <ComponentMenu position={componentMenu} close={closeComponentMenu} actions={menuActions} />}
-        <div className={`board-status${save.error ? " is-failed" : save.status === k("저장됨") ? "" : " is-busy"}`} role="status">
+        <div className={`board-status${save.error ? " is-failed" : save.status === k("저장됨") ? notice ? "" : " can-rest" : " is-busy"}`} role="status">
           <span className={save.error ? "error-text" : ""}>{t(save.error) || notice || t(save.status)}</span>
           {save.conflict ? (
             <>
