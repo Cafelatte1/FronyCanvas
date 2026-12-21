@@ -448,6 +448,18 @@
 .ref-suggest span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12px; }
 /* The pictures a card's related nodes name (FCV-087). */
 /* Zoomed out past reading size, bodies and picture rows keep their place but are not drawn (FCV-089). */
+/* 찾기 (FCV-109): the matches painted by the highlight registry, never by elements; what holds none fades, and the
+   element gone to is ringed, which shows at any zoom and on a card whose text is being typed. */
+::highlight(fc-find) { background-color: var(--find); color: var(--find-ink); }
+::highlight(fc-find-current) { background-color: var(--find-current); color: var(--find-ink); }
+.board-surface[data-finding] .react-flow__node:not([data-find]),
+.board-surface[data-finding] .react-flow__edge { opacity: .3; }
+/* WebKit paints no highlight in text that cannot be selected, and the pane makes the cards' text so (FCV-107). */
+.board-surface[data-finding] .react-flow__node[data-find] :is(.scene-card-content, .container-head, .node-memo-text) {
+  -webkit-user-select: text; user-select: text;
+}
+.react-flow__node[data-find=current] > .flow-item { outline: 3px solid var(--find-current); outline-offset: 6px; border-radius: 12px; }
+
 .board-surface[data-far] .scene-card-content > .canvas-markdown,
 .board-surface[data-far] .ref-strip { visibility: hidden; }
 .ref-strip { display: flex; align-items: center; gap: 4px; margin: 6px 0 2px; overflow: hidden; }

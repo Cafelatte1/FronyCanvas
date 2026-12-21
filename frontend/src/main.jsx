@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { request } from "./storage.js";
 import { convertExcalidraw } from "./board-import.js";
@@ -162,6 +162,15 @@ function App() {
   // 선택 정보 starts folded and opens only by hand, staying as it is from canvas to canvas (FCV-103).
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [outlineTarget, setOutlineTarget] = useState(null);
+  // 찾기 (FCV-109): Ctrl+F on a canvas swaps the sidebar's content for a find field, the editor listing what it
+  // found under it. Kept here, so a remount of the editor on a remote change keeps the query and the field's focus.
+  const [finding, setFinding] = useState(false);
+  const [findQuery, setFindQuery] = useState("");
+  const [findTarget, setFindTarget] = useState(null);
+  const [findFocus, setFindFocus] = useState(0);
+  const findInput = useRef(null);
+  const findControl = useRef(null);
+  const findOpenedSidebar = useRef(false);
   const [toolbarTarget, setToolbarTarget] = useState(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [theme, setTheme] = useState(() => {
@@ -355,6 +364,31 @@ function App() {
       showProject(created);
     });
   }
+
+  // Opening again selects the query, as the browser's find does; a sidebar find had to open folds up again.
+  function openFind() {
+    if (!sidebarOpen) {
+      findOpenedSidebar.current = true;
+      setSidebarOpen(true);
+    }
+    setFinding(true);
+    setFindFocus((count) => count + 1);
+  }
+  function closeFind() {
+    setFinding(false);
+    if (findOpenedSidebar.current) setSidebarOpen(false);
+    findOpenedSidebar.current = false;
+  }
+  useLayoutEffect(() => {
+    if (!findFocus) return;
+    findInput.current?.focus();
+    findInput.current?.select();
+  }, [findFocus]);
+  // Another canvas, or none, ends it: what it found belongs to the canvas it was opened on.
+  useEffect(() => {
+    setFinding(false);
+    findOpenedSidebar.current = false;
+  }, [active?.id]);
 
   function home() {
     return run(async () => {
@@ -667,7 +701,7 @@ function App() {
                 aria-label={sidebarOpen ? t("사이드바 접기") : t("사이드바 열기")}
                 title={sidebarOpen ? t("사이드바 접기") : t("사이드바 열기")}
                 aria-expanded={sidebarOpen} aria-controls="sidebar-content"
-                onClick={() => setSidebarOpen((open) => !open)}>
+                onClick={() => { findOpenedSidebar.current = false; setSidebarOpen((open) => !open); }}>
                 <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24"
                   fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round">
                   <rect x="3" y="4" width="18" height="16" rx="3.5" />
@@ -675,7 +709,29 @@ function App() {
                 </svg>
               </button>
             </div>
-            <div id="sidebar-content" hidden={!sidebarOpen} className="sidebar-content">
+            <div id="sidebar-content" hidden={!sidebarOpen} className={`sidebar-content${finding && active ? " is-finding" : ""}`}>
+              {finding && active && (
+                <section className="find-panel" data-find-panel aria-label={t("찾기")} onKeyDown={(event) => {
+                  if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+                  event.preventDefault();
+                  closeFind();
+                }}>
+                  <div className="side-heading">
+                    <h2 className="side-label">{t("찾기")}</h2>
+                    <button type="button" className="quiet" title={t("찾기 닫기 (Esc)")} onClick={closeFind}>{t("닫기")}</button>
+                  </div>
+                  <input ref={findInput} className="find-input" type="text" enterKeyHint="search" autoComplete="off" spellCheck={false}
+                    aria-label={t("캔버스에서 찾을 내용")} placeholder={t("이 캔버스에서 찾기")} value={findQuery}
+                    onChange={(event) => setFindQuery(event.target.value)}
+                    onKeyDown={(event) => {
+                      // Enter that ends a Hangul syllable is the input method's (Safari reports it as key 229).
+                      if (event.key !== "Enter" || event.nativeEvent.isComposing || event.keyCode === 229) return;
+                      event.preventDefault();
+                      findControl.current?.step(event.shiftKey ? -1 : 1);
+                    }} />
+                  <div className="find-results" ref={setFindTarget} />
+                </section>
+              )}
               <div className="sidebar-project">
                 {projectRename === null ? (
                   <div className="project-name-row">
@@ -785,7 +841,8 @@ function App() {
                   outlineTarget={outlineTarget} toolbarTarget={toolbarTarget}
                   colorMode={colorMode} saveCopy={saveCopy} templates={project.templates} onTemplates={setTemplates}
                   remote={remoteEtag} reload={(next) => reloadCanvas(active.id, next)}
-                  detailsOpen={detailsOpen} setDetailsOpen={setDetailsOpen} />
+                  detailsOpen={detailsOpen} setDetailsOpen={setDetailsOpen}
+                  find={finding ? findQuery : ""} findTarget={finding ? findTarget : null} findControl={findControl} openFind={openFind} />
               </div>
             ) : (
               <>

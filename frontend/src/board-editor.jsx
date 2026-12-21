@@ -30,7 +30,8 @@ import { ContainerCard, NodeCard } from "./board-item.jsx";
 import { StoryEdge } from "./board-edge.jsx";
 import { edgeRoutes } from "../../shared/edge-route.js";
 import { templateFrom } from "../../shared/node-template.mjs";
-import { RefContext, RefLiveContext, RefPreview, useRefCanvas } from "./node-refs.jsx";
+import { RefContext, RefLiveContext, RefPreview, macLike, useRefCanvas } from "./node-refs.jsx";
+import { FindResults, findInBoard, findNeedle, useFindHighlights } from "./board-find.jsx";
 import { relatedPictures } from "../../shared/node-refs.mjs";
 import { k, t } from "./i18n.js";
 import "./board.css";
@@ -39,6 +40,11 @@ const emptySelection = { items: [], links: [] };
 const defaultViewport = { x: 0, y: 0, zoom: 1 };
 // Below this zoom card bodies are hidden (FCV-089).
 const farZoom = 0.35;
+// A jump to what 찾기 found zooms in to at least this, so its text can be read (FCV-109).
+const readableZoom = 0.6;
+// Ctrl+F, or Cmd+F on a Mac, where Ctrl+F moves the caret; by its code too, since a Hangul layout names the key ㄹ.
+const isFindKey = (event) => (macLike ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) &&
+  !event.altKey && !event.shiftKey && (event.key.toLowerCase() === "f" || event.code === "KeyF");
 
 // Whether two values draw the same: equal primitives, or objects and arrays whose keys hold the same again.
 function sameDrawn(a, b, depth = 6) {
@@ -298,7 +304,7 @@ function ComponentMenu({ position, actions, close }) {
 // differs from the last saved revision, `reload` swaps in the stored board by remounting the editor.
 function BoardWorkspace({
   active, busy, path, projectPath, register, outlineTarget, toolbarTarget, colorMode, saveCopy, remote, reload, templates, onTemplates,
-  detailsOpen, setDetailsOpen,
+  detailsOpen, setDetailsOpen, find, findTarget, findControl, openFind,
 }) {
   // A save that stored inline images answers with their ids; the editor then drops the inline copies.
   const stored = useRef(null);
@@ -407,13 +413,14 @@ function BoardWorkspace({
     return () => { live = false; };
   }, [path]);
 
-  // Selects one element and centres it in the canvas at the current zoom; the 흐름 outline calls it.
-  const focus = useCallback((id) => {
+  // Selects one element and centres it in the canvas at the current zoom, or at least `zoom`; the 흐름 outline
+  // and 찾기 call it.
+  const focus = useCallback((id, { zoom } = {}) => {
     if (!kindOf(current.current, id)) return;
     setEditingId(null);
     setComponentMenu(null);
     setSelection({ items: [id], links: [] });
-    setFocusing({ id });
+    setFocusing({ id, zoom });
     // In 집중 편집 a mention's 이동 opens the named node there instead, and anything else leaves the mode.
     setFocusEditId((open) => open && (kindOf(current.current, id) === "node" ? id : null));
   }, [current]);
@@ -425,7 +432,7 @@ function BoardWorkspace({
     if (!frame) return;
     // Measured after the panel has opened, so the centre is the canvas that is left beside it.
     const area = surface.current.getBoundingClientRect();
-    const { zoom } = flow.getViewport();
+    const zoom = Math.max(flow.getViewport().zoom, focusing.zoom ?? 0);
     flow.setViewport({
       x: area.width / 2 - (frame.x + frame.width / 2) * zoom, y: area.height / 2 - (frame.y + frame.height / 2) * zoom, zoom,
     }, { duration: 160 });
@@ -810,7 +817,15 @@ function BoardWorkspace({
   useEffect(() => {
     function keyboard(event) {
       // The image view handles its own keys; with it open nothing reaches the canvas behind.
-      if (busy || curation || event.isComposing || event.target.closest?.("dialog,[role=dialog]")) return;
+      if (busy || curation) return;
+      // 찾기 opens from anywhere on the canvas page, a card being written or 집중 편집 included, mid-syllable too
+      // (FCV-109); its panel takes its own keys, Escape first.
+      if (openFind && isFindKey(event)) {
+        event.preventDefault();
+        openFind();
+        return;
+      }
+      if (event.isComposing || event.target.closest?.("[data-find-panel],dialog,[role=dialog]")) return;
       // An open @ref list takes Escape for itself, leaving the card in editing (FCV-086).
       if (event.key === "Escape" && event.target.getAttribute?.("aria-expanded") === "true") return;
       if (event.key === "Escape") {
@@ -1049,6 +1064,35 @@ function BoardWorkspace({
   }
 
   const units = useMemo(() => outline(board), [board]);
+  // 찾기 (FCV-109): the query lives in main.jsx, so a remount on a remote change keeps it; which element is
+  // current is this editor's, by id, so an edit that reorders the list keeps it.
+  const needle = findNeedle(find);
+  const hits = useMemo(() => findInBoard(board, units, needle), [board, units, needle]);
+  const [findCurrent, setFindCurrent] = useState(null);
+  useEffect(() => setFindCurrent(null), [needle]);
+  const findScroll = useRef(null);
+  // Going to what was found leaves 집중 편집 for the canvas, where it is, ends card editing (`focus`) so the
+  // text is drawn and painted, and opens the memo that holds it.
+  function jumpToFound(index) {
+    const hit = hits[index];
+    if (!hit) return;
+    setFindCurrent(hit.id);
+    focus(hit.id, { zoom: readableZoom });
+    setFocusEditId(null);
+    if (hit.fields.has("memo") && !memos.has(hit.id)) toggleMemo(hit.id);
+    findScroll.current = { id: hit.id, field: ["body", "memo"].find((field) => hit.fields.has(field)) };
+  }
+  function stepFound(direction) {
+    if (!hits.length) return;
+    const at = hits.findIndex((hit) => hit.id === findCurrent);
+    jumpToFound(at < 0 ? (direction > 0 ? 0 : hits.length - 1) : (at + direction + hits.length) % hits.length);
+  }
+  useEffect(() => {
+    if (!findControl) return undefined;
+    findControl.current = { step: stepFound };
+    return () => { findControl.current = null; };
+  });
+  useFindHighlights({ root: workspace, surface, hits, needle, currentId: findCurrent, focusEditId, scrollTo: findScroll });
   const empty = !board.nodes.length && !board.containers.length;
   const menuActions = componentMenu && (componentMenu.target ? {
     edit: () => editContent(componentMenu.target.id),
@@ -1236,6 +1280,13 @@ function BoardWorkspace({
       )}
       {focused && <NodeFocus key={focused.id} node={focused} update={update} close={() => setFocusEditId(null)} />}
       </div>
+
+      {findTarget && createPortal(
+        <div inert={busy ? "" : undefined}>
+          <FindResults needle={needle} hits={hits} currentId={findCurrent} step={stepFound} jump={jumpToFound} />
+        </div>,
+        findTarget,
+      )}
 
       {outlineTarget && createPortal(
         <div inert={busy ? "" : undefined}>

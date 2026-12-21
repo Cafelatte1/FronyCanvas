@@ -3530,6 +3530,137 @@ test("색 presets in Details colour a node's band and outline and a container's 
   await expect.poll(async () => (await fixture.stored()).layout.a.stroke).toBeUndefined();
 });
 
+// What 찾기 paints (FCV-109): each highlight's ranges as text, and the flow nodes it marks.
+function findState(page) {
+  return page.evaluate(() => ({
+    all: [...(CSS.highlights.get("fc-find") ?? [])].map((range) => range.toString()),
+    current: [...(CSS.highlights.get("fc-find-current") ?? [])].map((range) => range.toString()),
+    marked: Object.fromEntries([...document.querySelectorAll(".react-flow__node[data-find]")].map((element) => [element.dataset.id, element.dataset.find])),
+    finding: document.querySelector(".board-surface").hasAttribute("data-finding"),
+  }));
+}
+const findField = (page) => page.getByRole("textbox", { name: "캔버스에서 찾을 내용" });
+
+test("Ctrl+F swaps the sidebar for 찾기, which lists what the cards show in 흐름 order and paints it on the canvas (FCV-109)", async ({ page, request }, info) => {
+  const fixture = await canvasWith(request, "Find " + info.project.name, boardV2({
+    nodes: [
+      node("harbor", "등대 항구", { type: "장면", props: [{ key: "분위기", value: "조용한 등불" }], body: "미라가 **등불** 부두를 걷는다.\n노인이 손을 흔든다." }),
+      node("storm", "바다 폭풍", { body: "파도가 갑판을 덮친다.", memo: "여기서 등불이 떨어질까?" }),
+      node("cabin", "오두막", { body: "- 심지 없는 등불\n- 편지" }),
+      node("dawn", "새벽", { body: "안개가 걷힌다." }),
+    ],
+    containers: [container("act", "둘째 막", ["storm", "cabin"])],
+    edges: [edge("e1", "harbor", "storm")],
+    start: "harbor",
+    layout: { harbor: { x: 0, y: 0 }, act: { x: 360, y: -40 }, dawn: { x: 1100, y: 0 } },
+  }));
+  await open(page, fixture.project, fixture.canvas);
+  await page.keyboard.press("ControlOrMeta+f");
+  await expect(findField(page)).toBeFocused();
+  await expect(page.getByRole("navigation", { name: "캔버스" })).toBeHidden();
+  await expect(page.getByText("제목, 유형, 속성, 본문, 메모에서 찾습니다.")).toBeVisible();
+
+  await page.keyboard.type("등불");
+  const list = page.getByRole("list", { name: "찾은 곳" });
+  await expect(list.locator(".find-title")).toHaveText(["등대 항구", "바다 폭풍", "오두막"]);
+  await expect(list.locator(".find-hit-count")).toHaveText(["2", "1", "1"]);
+  await expect(page.getByText("3곳에서 찾음")).toBeVisible();
+  // A body line reads as the card shows it, without its Markdown marks.
+  await expect(list.locator(".find-row").nth(1)).toHaveText("본문미라가 등불 부두를 걷는다.");
+  // A closed memo is listed but not drawn, so not painted; what holds nothing fades.
+  await expect.poll(() => findState(page)).toEqual({
+    all: ["등불", "등불", "등불"], current: [], finding: true, marked: { harbor: "hit", storm: "hit", cabin: "hit" },
+  });
+  await expect(page.locator('.react-flow__node[data-id="dawn"]')).toHaveCSS("opacity", "0.3");
+
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".find-count")).toHaveText("1 / 3");
+  await expect(page.locator('[data-item-id="harbor"]')).toHaveClass(/is-selected/);
+  await expect.poll(async () => (await findState(page)).current).toEqual(["등불", "등불"]);
+  // Going to a match in a memo opens the memo, where it is painted.
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".find-count")).toHaveText("2 / 3");
+  await expect(page.locator('[data-item-id="storm"] .node-memo-text')).toBeVisible();
+  await expect.poll(async () => (await findState(page)).current).toEqual(["등불"]);
+  await expect.poll(async () => (await findState(page)).marked.storm).toBe("current");
+  await page.keyboard.press("Shift+Enter");
+  await expect(page.locator(".find-count")).toHaveText("1 / 3");
+  await list.locator(".find-hit").nth(2).click();
+  await expect(page.locator(".find-count")).toHaveText("3 / 3");
+
+  await findField(page).fill("없는 말");
+  await expect(page.getByText("이 캔버스에는 없습니다.")).toBeVisible();
+  await expect.poll(() => findState(page)).toEqual({ all: [], current: [], finding: false, marked: {} });
+  await findField(page).fill("등불");
+  await page.keyboard.press("Escape");
+  await expect(findField(page)).toHaveCount(0);
+  await expect(page.getByRole("navigation", { name: "캔버스" })).toBeVisible();
+  await expect.poll(() => findState(page)).toEqual({ all: [], current: [], finding: false, marked: {} });
+  // Opening again keeps the query, selected.
+  await page.keyboard.press("ControlOrMeta+f");
+  await expect(findField(page)).toHaveValue("등불");
+  expect(await findField(page).evaluate((field) => [field.selectionStart, field.selectionEnd])).toEqual([0, 2]);
+});
+
+test("찾기 opens from a card being written and from 집중 편집, goes to the match in a long body, and a sidebar it opened folds back (FCV-109)", async ({ page, request }, info) => {
+  const long = [...Array.from({ length: 30 }, (_, index) => `줄 ${index + 1}`), "끝에 숨은 등불"].join("\n");
+  const fixture = await canvasWith(request, "Find modes " + info.project.name, boardV2({
+    nodes: [node("lamp", "등대", { body: "등불 하나" }), node("pier", "부두", { body: long })],
+    layout: { lamp: { x: 40, y: 40 }, pier: { x: 400, y: 40, width: 240, height: 160 } },
+  }));
+  await open(page, fixture.project, fixture.canvas);
+  await button(page, "사이드바 접기").click();
+
+  // From a card being written: the field keeps its text unpainted (no browser paints inside a field), but the card
+  // is marked, and going to it ends the writing so its text is drawn and painted.
+  await page.locator('[data-item-id="lamp"] .scene-title').dblclick();
+  await expect(page.getByRole("textbox", { name: "노드 설명 (Markdown)" })).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+f");
+  await expect(findField(page)).toBeFocused();
+  await page.keyboard.type("등불");
+  await expect(page.getByRole("textbox", { name: "노드 설명 (Markdown)" })).toBeVisible();
+  await expect.poll(() => findState(page)).toEqual({ all: ["등불"], current: [], finding: true, marked: { lamp: "hit", pier: "hit" } });
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("textbox", { name: "노드 설명 (Markdown)" })).toHaveCount(0);
+  await expect.poll(async () => (await findState(page)).current).toEqual(["등불"]);
+  // A match far down a body that scrolls is brought into view.
+  const body = page.locator('[data-item-id="pier"] .canvas-markdown');
+  expect(await body.evaluate((box) => box.scrollTop)).toBe(0);
+  await page.keyboard.press("Enter");
+  await expect.poll(() => body.evaluate((box) => box.scrollTop)).toBeGreaterThan(0);
+  const shown = await page.evaluate(() => {
+    const range = [...CSS.highlights.get("fc-find-current")][0];
+    const place = range.getBoundingClientRect();
+    const box = document.querySelector('[data-item-id="pier"] .canvas-markdown').getBoundingClientRect();
+    return place.top >= box.top && place.bottom <= box.bottom;
+  });
+  expect(shown).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(findField(page)).toHaveCount(0);
+  await expect(button(page, "사이드바 열기")).toBeVisible();
+
+  // From 집중 편집: going to what was found leaves it for the canvas, zoomed in enough to read.
+  const zoom = async () => parseInt(await page.locator(".board-zoom output").textContent());
+  // Each step zooms from where the last one's animation ended.
+  for (let step = 0; step < 10 && await zoom() >= 50; step += 1) {
+    await button(page, "축소").click();
+    await page.waitForTimeout(200);
+  }
+  expect(await zoom()).toBeLessThan(50);
+  await page.locator('[data-item-id="pier"]').click();
+  await page.locator('[data-item-id="pier"]').getByRole("button", { name: "집중 편집" }).click();
+  const view = page.getByRole("dialog", { name: "집중 편집" });
+  await expect(view.getByRole("textbox", { name: "노드 설명 (Markdown)" })).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+f");
+  await expect(findField(page)).toBeFocused();
+  await expect(findField(page)).toHaveValue("등불");
+  await expect(view).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(view).toHaveCount(0);
+  await expect(page.locator('[data-item-id="lamp"]')).toHaveClass(/is-selected/);
+  await expect.poll(zoom).toBeGreaterThanOrEqual(60);
+});
+
 test.describe("interface language", () => {
   test.use({ storageState: { cookies: [], origins: [] } });
 
