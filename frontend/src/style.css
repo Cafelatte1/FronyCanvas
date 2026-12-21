@@ -26,6 +26,10 @@
   --memo: #FFE98A;
   --memo-edge: #C9A622;
   --memo-ink: #3A2F10;
+  /* What 찾기 found on the canvas, and the one gone to, apart from the memo's yellow (FCV-109). */
+  --find: #FFC98F;
+  --find-current: #FF9A4D;
+  --find-ink: #2A2520;
   --backdrop: #2A252066;
   --font-hand: Gaegu, cursive;
   /* Node and container text on the canvas: Excalidraw's Excalifont with its Xiaolai Hangul fallback (FCV-034). */
@@ -62,6 +66,9 @@
   --memo: #E9D26A;
   --memo-edge: #A8891E;
   --memo-ink: #2A2208;
+  --find: #7A4F1C;
+  --find-current: #B35F17;
+  --find-ink: #FFF6E8;
   --backdrop: #0D0B09A6;
 }
 
@@ -225,6 +232,42 @@ body { margin: 0; }
 .mark-start::before { border-radius: 50%; background: var(--start); }
 .mark-end { color: var(--end-ink); }
 .mark-end::before { background: var(--end); }
+
+/* 찾기 (FCV-109): the find field and what it found take the sidebar's place while open. */
+.sidebar-content.is-finding > :not(.find-panel) { display: none; }
+.find-panel { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; gap: 6px; }
+.find-panel .side-heading { padding-top: 6px; }
+.find-input { width: 100%; }
+.find-results { flex: 1; min-height: 0; overflow: auto; padding: 0 0 8px; scrollbar-width: thin; }
+.find-hint { margin: 4px; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.find-hint p { margin: 0 0 4px; }
+.find-keys { font-size: 12px; }
+.find-summary { display: flex; align-items: center; gap: 2px; padding: 0 0 4px 4px; }
+.find-count { flex: 1; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.find-step { width: 30px; height: 28px; padding: 0 !important; font-size: 15px !important; }
+.find-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 1px; }
+.find-hit {
+  width: 100%; min-width: 0; display: grid; gap: 3px; border: 0; border-radius: 8px; padding: 6px 8px;
+  background: transparent; color: var(--ink); text-align: left; font-size: 13px !important;
+}
+.find-hit:hover { background: var(--hover); }
+.find-hit.is-current, .find-hit.is-current:hover { background: var(--accent-tint); box-shadow: inset 3px 0 0 var(--find-current); }
+.find-hit-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.find-hit-head .type-chip { flex: none; background: transparent; }
+.find-title {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-family: var(--font-hand); font-weight: 700; font-size: 18px; line-height: 1.1;
+}
+.find-hit.is-current .find-title { color: var(--accent); }
+.find-hit-count { flex: none; min-width: 20px; padding: 0 5px; border-radius: 999px; background: var(--card); border: 1px solid var(--line); color: var(--muted); font-size: 11px; text-align: center; }
+.find-row { display: flex; align-items: baseline; gap: 6px; min-width: 0; font-size: 12px; line-height: 1.45; }
+.find-field { flex: none; color: var(--muted); font-size: 11px; }
+.find-text {
+  min-width: 0; overflow: hidden; overflow-wrap: anywhere; color: var(--ink);
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+}
+.find-more { font-size: 11px; color: var(--muted); }
+.find-panel mark { background: var(--find); color: var(--find-ink); border-radius: 3px; padding: 0 1px; }
 
 .sidebar-footer { flex: 0 0 auto; position: sticky; bottom: 0; background: var(--panel); border-top: 1.5px solid var(--line); margin: 0 -12px; padding: 4px 12px 6px; }
 .sidebar-footer .trash-list { max-height: 24vh; overflow: auto; padding: 6px 4px 2px; }
