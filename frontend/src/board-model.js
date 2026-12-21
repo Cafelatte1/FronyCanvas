@@ -2,7 +2,7 @@ import { validateBoard } from "../../shared/board.mjs";
 import { containerOf, elementFrame, newId, setFrame, usedFiles } from "../../shared/board-graph.js";
 import { convertExcalidraw } from "./board-import.js";
 import { colorsFor } from "./palette.js";
-import { k, t } from "./i18n.js";
+import { t } from "./i18n.js";
 
 // The frame maths lives in shared/ so the MCP server reads the same frames the canvas draws (FCV-039).
 export {
@@ -20,15 +20,6 @@ export function defaultLinkColor(colorMode) {
   return colorsFor(colorMode).ink;
 }
 
-// "start", "end", "both" (a node that is start and end) or "node".
-export function nodeKind(board, id) {
-  const start = board.start === id;
-  const end = board.ends.includes(id);
-  return start && end ? "both" : start ? "start" : end ? "end" : "node";
-}
-
-// Korean keys, translated where a chip is drawn.
-export const kindChips = { start: [k("시작")], end: [k("끝")], both: [k("시작"), k("끝")], node: [] };
 
 export function plainMarkdown(markdown) {
   return String(markdown || "")

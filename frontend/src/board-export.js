@@ -1,12 +1,12 @@
 import { boardType } from "../../shared/board.mjs";
 import { edgeRoutes } from "../../shared/edge-route.js";
 import { containerHeader, containerPadding, containerPropRow, nodeTextSizes } from "../../shared/board-graph.js";
-import { defaultLinkColor, elementFrame, kindChips, nodeKind, plainMarkdown, safeColor } from "./board-model.js";
+import { defaultLinkColor, elementFrame, plainMarkdown, safeColor } from "./board-model.js";
 import { bodyFontFamily, embeddedCardFontCss } from "./card-fonts.js";
 import { palette } from "./palette.js";
 import { embeddedSketchFontCss, sketchFontFamily } from "./sketch-fonts.js";
 import { rectangleRadius, sceneRadius, sketchShape } from "./sketch-shapes.js";
-import { k, t } from "./i18n.js";
+import { t } from "./i18n.js";
 
 const PADDING = 48;
 const MAX_PNG_SIDE = 8192;
@@ -223,7 +223,7 @@ function renderContainer(container, board, frame) {
   return `<g transform="translate(${x} ${y})"><rect x="3" y="4" width="${width}" height="${height}" rx="${radius}" fill="${colors.ink}"/><rect width="${width}" height="${height}" rx="${radius}" fill="${escapeXml(safeColor(look.fill, colors.desk))}"/><rect x="0" y="0" width="${width}" height="${containerHeader - 6}" rx="${radius}" fill="${colors.card}"/><rect x="0" y="${radius}" width="${width}" height="${containerHeader - 6 - radius}" fill="${colors.card}"/><path d="M 0 ${containerHeader - 6} H ${width}" stroke="${colors.line}" stroke-width="1.5" stroke-dasharray="4 3"/>${outline}${textLines([title], containerPadding, 36, { size: 24, color: ink, family: sketchFont })}${chipMarkup}${props}${empty}</g>`;
 }
 
-// A node card: band, sketched outline, title, chips, type, props, image and as many body lines as fit.
+// A node card: band, sketched outline, title, type, props, image and as many body lines as fit.
 function renderNode(item, board, index) {
   const x = Number(item.x) || 0;
   const y = Number(item.y) || 0;
@@ -238,19 +238,10 @@ function renderNode(item, board, index) {
   const innerWidth = Math.max(1, width - inset * 2);
   const { title: titleSize, body: bodySize } = nodeTextSizes({ ...item, fontSize });
   const ink = safeColor(item.color, colors.ink);
-  const kind = nodeKind(board, item.id);
-  const band = { start: colors.start, end: colors.end, both: colors.start }[kind] ?? colors.accent;
-  let chipsWidth = 0;
-  let chipMarkup = "";
-  for (const chip of kindChips[kind].toReversed()) {
-    const label = t(chip);
-    const chipWidth = textWidth(label, 12) + 18;
-    const end = chip === k("끝");
-    if (width >= 100) chipMarkup += `<rect x="${width - inset - chipsWidth - chipWidth}" y="22" width="${chipWidth}" height="20" rx="10" fill="${colors.card}" stroke="${end ? colors.end : colors.start}" stroke-width="1.5"/><text x="${width - inset - chipsWidth - chipWidth / 2}" y="36" text-anchor="middle" font-family="${escapeXml(bodyFont)}" font-size="12" fill="${end ? colors.endInk : colors.startInk}">${escapeXml(label)}</text>`;
-    chipsWidth += chipWidth + 6;
-  }
+  // As on the canvas: no start or end mark, and the band takes the line colour (FCV-106).
+  const band = item.stroke ? safeColor(item.stroke, colors.accent) : colors.accent;
   const source = imageSource(board, item.fileId);
-  const titleWidth = Math.max(10, innerWidth - chipsWidth - 2);
+  const titleWidth = Math.max(10, innerWidth - 2);
   const textPosition = alignment(item, "left", inset, width - inset);
   const title = lineText(String(item.title || t("노드")), titleWidth, titleSize, 2, handwritten ? sketchCjk : 1);
   const titleMarkup = textLines(title, textPosition.x, 20 + titleSize * 0.9, {
@@ -291,7 +282,7 @@ function renderNode(item, board, index) {
   const outline = sketchPaths("rect", width, height, {
     id: item.id, stroke: safeColor(item.stroke, colors.ink), strokeWidth, roughness: item.roughness, radius: sceneRadius,
   });
-  const body = `<defs><clipPath id="scene-${index}"><rect width="${width}" height="${height}" rx="${radius}"/></clipPath><clipPath id="image-${index}"><rect x="${inset}" y="${imageTop}" width="${innerWidth}" height="${imageHeight}" rx="8"/></clipPath></defs><rect x="3" y="4" width="${width}" height="${height}" rx="${radius}" fill="${colors.ink}"/><rect width="${width}" height="${height}" rx="${radius}" fill="${escapeXml(sceneFill)}"/><rect width="${width}" height="10" fill="${band}" clip-path="url(#scene-${index})"/>${outline}<g clip-path="url(#scene-${index})">${titleMarkup}${chipMarkup}${metaMarkup}${dividerMarkup}${imageMarkup}${preview}</g>`;
+  const body = `<defs><clipPath id="scene-${index}"><rect width="${width}" height="${height}" rx="${radius}"/></clipPath><clipPath id="image-${index}"><rect x="${inset}" y="${imageTop}" width="${innerWidth}" height="${imageHeight}" rx="8"/></clipPath></defs><rect x="3" y="4" width="${width}" height="${height}" rx="${radius}" fill="${colors.ink}"/><rect width="${width}" height="${height}" rx="${radius}" fill="${escapeXml(sceneFill)}"/><rect width="${width}" height="10" fill="${band}" clip-path="url(#scene-${index})"/>${outline}<g clip-path="url(#scene-${index})">${titleMarkup}${metaMarkup}${dividerMarkup}${imageMarkup}${preview}</g>`;
   return `<g transform="translate(${x} ${y}) rotate(${angle} ${width / 2} ${height / 2})">${body}</g>`;
 }
 

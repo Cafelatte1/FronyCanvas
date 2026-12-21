@@ -1,9 +1,9 @@
 import React, { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Handle, NodeResizer, Position, useStore } from "@xyflow/react";
-import { kindChips, safeColor } from "./board-model.js";
+import { safeColor } from "./board-model.js";
 import { fitHeightLimit, nodeTextSizes, textLimits } from "../../shared/board-graph.js";
 import { BoardIcon } from "./board-icons.jsx";
-import { k, locale, t } from "./i18n.js";
+import { locale, t } from "./i18n.js";
 import { MarkdownText } from "./markdown.jsx";
 import { RefStrip, useRefSuggest } from "./node-refs.jsx";
 import { sketchFontFamily } from "./sketch-fonts.js";
@@ -127,7 +127,7 @@ function FlowHandles({ connectable, children }) {
 // `scroll` keeps how far down the body was read or edited, as a ratio, since the textarea and the rendered text
 // differ in height: entering or leaving editing opens the other at the same place (FCV-046).
 // The final image shows large under the title at its own ratio (FCV-069); there is no thumbnail view (FCV-080).
-function CardContent({ node, role, src, imageStatus, pictures, editing, update, firstEdit, image, imageHeight, scroll, editAt }) {
+function CardContent({ node, src, imageStatus, pictures, editing, update, firstEdit, image, imageHeight, scroll, editAt }) {
   const { id } = node;
   useGrowingField(firstEdit, editing && node.title);
   const body = useRef(null);
@@ -154,7 +154,6 @@ function CardContent({ node, role, src, imageStatus, pictures, editing, update, 
               if (event.key === "Enter" && !event.metaKey && !event.ctrlKey) event.preventDefault();
             }} />
         ) : <strong className="scene-title">{node.title || t("제목 없는 노드")}</strong>}
-        {kindChips[role].map((chip) => <span key={chip} className={`scene-chip chip-${chip === k("끝") ? "end" : "start"}`}>{t(chip)}</span>)}
       </div>
       {(node.type || node.props.length > 0) && (
         <div className="card-meta">
@@ -263,7 +262,7 @@ function NodeMemo({ id, memo, place, update, close }) {
 // A story node: an index card with its type chip, first props and Markdown body.
 export const NodeCard = memo(function NodeCard({ data, selected, isConnectable, dragging }) {
   const {
-    node, look, src, role, dark, editing, update, finish, pickImage, openImages, focusEdit, imageStatus, release, reportFit, memoOpen, toggleMemo,
+    node, look, src, dark, editing, update, finish, pickImage, openImages, focusEdit, imageStatus, release, reportFit, memoOpen, toggleMemo,
   } = data;
   const { id } = node;
   const { width, height, roughness, strokeWidth } = look;
@@ -311,7 +310,7 @@ export const NodeCard = memo(function NodeCard({ data, selected, isConnectable, 
   const inlineProps = editing ? {
     onClick: stop, onDoubleClick: stop, onContextMenu: stop, onKeyDown: finishWith(finish),
   } : undefined;
-  const face = { node, role, src, imageStatus, pictures: data.pictures, update };
+  const face = { node, src, imageStatus, pictures: data.pictures, update };
 
   return (
     <div className={`flow-item type-node${selected ? " is-selected" : ""}${editing ? " is-editing" : ""}`}
@@ -319,7 +318,7 @@ export const NodeCard = memo(function NodeCard({ data, selected, isConnectable, 
       <NodeResizer isVisible={selected && !editing} minWidth={24} minHeight={20}
         handleClassName="board-resize-handle" lineClassName="board-resize-edge" />
       <FlowHandles connectable={connectable}>
-        <article className={`scene-card kind-${role}${handwritten ? " hand" : ""}`} style={{
+        <article className={`scene-card${handwritten ? " hand" : ""}`} style={{
           transform: look.angle ? `rotate(${look.angle}deg)` : undefined,
           color, fontSize,
           fontFamily: handwritten ? sceneBodyFont : fonts[look.fontFamily],
@@ -327,6 +326,8 @@ export const NodeCard = memo(function NodeCard({ data, selected, isConnectable, 
           "--scene-title-size": `${textSizes.title}px`,
           "--scene-body-size": `${textSizes.body}px`,
           "--scene-stroke": look.stroke ? stroke : undefined,
+          // Start and end show only in 흐름; the band takes the line colour a preset or 선 색상 sets (FCV-106).
+          "--band": look.stroke ? stroke : undefined,
           "--scene-heading": look.color ? color : undefined,
         }} {...inlineProps}>
           <div className="scene-backing" style={{

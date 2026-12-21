@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { emptyBoard, validateBoardV2 } from "../shared/board.mjs";
 import { childOffsets, containerPadding } from "../shared/board-graph.js";
-import { containerSize, elementFrame, loadBoard, nodeKind, placeMissing, updateElement } from "../frontend/src/board-model.js";
+import { containerSize, elementFrame, loadBoard, placeMissing, updateElement } from "../frontend/src/board-model.js";
 
 const node = (id, fields = {}) => ({ id, title: id, body: "", props: [], ...fields });
 
@@ -66,7 +66,7 @@ test("loadBoard turns v1, v2 and Excalidraw documents into placed v2 boards", ()
   };
   const fromV1 = loadBoard(v1);
   assert.equal(fromV1.version, 2);
-  assert.equal(nodeKind(fromV1, "s"), "both");
+  assert.deepEqual([fromV1.start, fromV1.ends], ["s", ["s"]]);
   assert.equal(loadBoard({ ...emptyBoard(), nodes: [node("n")] }).layout.n.x, 40);
   const drawing = loadBoard({
     type: "excalidraw", version: 2, files: {},

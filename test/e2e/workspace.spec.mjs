@@ -1040,9 +1040,10 @@ for (const theme of ["light", "dark"]) {
     await canvasButton(page, "Look").click();
     await page.getByRole("toolbar").waitFor();
 
-    await expect(page.locator('[data-item-id="start"] .scene-chip')).toHaveText("시작");
-    await expect(page.locator('[data-item-id="end"] .scene-chip')).toHaveText("끝");
-    await expect(page.locator('[data-item-id="middle"] .scene-chip')).toHaveCount(0);
+    // Start and end show only in 흐름, never on a card or in its band's colour (FCV-106).
+    await expect(page.locator(".scene-chip")).toHaveCount(0);
+    const band = (id) => page.locator(`[data-item-id="${id}"] .scene-band`).evaluate((element) => getComputedStyle(element).backgroundColor);
+    expect([await band("start"), await band("end")]).toEqual([await band("middle"), await band("middle")]);
     await page.locator('[data-item-id="middle"]').click();
     await showDetails(page);
     const surface = await page.locator(".board-surface").boundingBox();
@@ -1095,8 +1096,6 @@ for (const theme of ["light", "dark"]) {
         "container type chip": text('[data-item-id="act"] .type-chip'),
         "container prop key": text('[data-item-id="act"] .prop-row dt'),
         "container prop value": text('[data-item-id="act"] .prop-row dd'),
-        "start chip": text(`${card} .scene-chip`),
-        "end chip": text('[data-item-id="end"] .scene-chip'),
         "header canvas name": text(".crumbs h2"),
         "header button": text(".board-toolbar .board-tool:not(:disabled)"),
         "sidebar text": text(".canvas-list .nav-item:not([aria-current])"),
@@ -1439,7 +1438,7 @@ test("entering editing moves nothing on the card, even a wrapped title", async (
   for (const id of ["wrapped", "pictured"]) {
     const card = page.locator(`[data-item-id="${id}"]`);
     const parts = () => card.evaluate((root) => Object.fromEntries([
-      ["title", ".scene-title, .node-inline-title"], ["chip", ".scene-chip"], ["type", ".type-chip"], ["props", ".prop-rows"],
+      ["title", ".scene-title, .node-inline-title"], ["type", ".type-chip"], ["props", ".prop-rows"],
       ["divider", ".scene-divider"], ["image", ".scene-card-content > img"], ["body", ".scene-card-content > .canvas-markdown, .node-inline-body"],
     ].map(([name, selector]) => {
       const box = root.querySelector(selector)?.getBoundingClientRect();
@@ -1654,7 +1653,7 @@ test("connections join nodes only: a container offers no handle, and one an olde
   await expect(page.locator(".react-flow__edge")).toHaveCount(2);
 });
 
-test("props, type, and end node are edited in the inspector and shown on the card and in playback", async ({ page, request }, info) => {
+test("props, type, and end node are edited in the inspector; props and type show on the card, the end in 흐름", async ({ page, request }, info) => {
   const board = await canvasWith(request, "Inspector props " + info.project.name, boardV2({
     nodes: [node("a", "출발"), node("b", "도착")],
     edges: [{ id: "go", from: "a", to: "b", title: "간다", props: [] }],
@@ -1690,7 +1689,8 @@ test("props, type, and end node are edited in the inspector and shown on the car
   await page.reload();
   await open(page, board.project, board.canvas);
   const card = page.locator('[data-item-id="b"]');
-  await expect(card.locator(".scene-chip")).toHaveText("끝");
+  await expect(card.locator(".scene-chip")).toHaveCount(0);
+  await expect(page.getByRole("list", { name: "흐름" }).locator(".mark-end")).toHaveCount(1);
   await expect(card.locator(".type-chip")).toHaveText("엔딩 장면");
   await expect(card.locator(".prop-row")).toHaveText(["날씨:눈보라", "장소:설산"]);
 });
@@ -3478,6 +3478,33 @@ test("the save pill and the zoom control sit level in the bottom corners and fad
   await page.mouse.move(320, 330);
   await expect(pill).toHaveCSS("opacity", "1");
   await expect(zoom).toHaveCSS("opacity", "1");
+});
+
+test("색 presets in Details colour a node's band and outline and a container's border, and 기본 clears them (FCV-106)", async ({ page, request }, info) => {
+  const fixture = await canvasWith(request, "Presets " + info.project.name, boardV2({
+    nodes: [node("a", "한 장면"), node("b", "다음 장면")], containers: [container("box", "묶음", ["b"])],
+    layout: { a: { x: 40, y: 40 }, box: { x: 400, y: 40 } },
+  }));
+  await open(page, fixture.project, fixture.canvas);
+  await showDetails(page);
+  const presets = page.getByRole("group", { name: "색" });
+  await page.locator('[data-item-id="a"]').click();
+  await expect(button(presets, "기본 색")).toHaveAttribute("aria-pressed", "true");
+  await button(presets, "빨강").click();
+  await expect(button(presets, "빨강")).toHaveAttribute("aria-pressed", "true");
+  await page.locator('[data-item-id="box"] .container-title').click();
+  await button(presets, "파랑").click();
+  await expect.poll(async () => {
+    const { layout } = await fixture.stored();
+    return [layout.a.stroke, layout.box.stroke];
+  }).toEqual(["#E5383B", "#2F7BE5"]);
+  // Drawn when not selected, since a selection draws its own colour.
+  await page.keyboard.press("Escape");
+  await expect(page.locator('[data-item-id="a"] .scene-band')).toHaveCSS("background-color", "rgb(229, 56, 59)");
+  await expect(page.locator('[data-item-id="box"] .container-folder')).toHaveCSS("border-top-color", "rgb(47, 123, 229)");
+  await page.locator('[data-item-id="a"]').click();
+  await button(presets, "기본 색").click();
+  await expect.poll(async () => (await fixture.stored()).layout.a.stroke).toBeUndefined();
 });
 
 test.describe("interface language", () => {
