@@ -3460,6 +3460,29 @@ test("집중 편집 opens one node over the canvas to write and preview it, and 
   await expect(page.locator('[data-item-id="dock"]')).toHaveClass(/is-selected/);
 });
 
+test("clicking the empty canvas leaves no caret in the canvas controls and selects no card text (FCV-107)", async ({ page, request }, info) => {
+  const fixture = await canvasWith(request, "Caret " + info.project.name, boardV2({ nodes: [node("a", "한 장면")], layout: { a: { x: 40, y: 40 } } }));
+  await open(page, fixture.project, fixture.canvas);
+  const surface = await page.locator(".board-surface").boundingBox();
+  const empty = [surface.x + surface.width - 260, surface.y + surface.height / 2];
+  // Where the selection sits: Chromium put the caret in the zoom control's − after editing ended on the canvas.
+  const selection = () => page.evaluate(() => {
+    const current = getSelection();
+    const anchor = current.anchorNode?.nodeType === 3 ? current.anchorNode.parentElement : current.anchorNode;
+    return { text: String(current), inControls: Boolean(anchor?.closest?.(".board-zoom, .board-status")) };
+  });
+  await page.locator('[data-item-id="a"]').dblclick();
+  await expect(page.getByRole("textbox", { name: "노드 제목" })).toBeFocused();
+  await page.mouse.click(...empty);
+  await expect(page.getByRole("textbox", { name: "노드 제목" })).toHaveCount(0);
+  expect(await selection()).toEqual({ text: "", inControls: false });
+  await page.mouse.dblclick(...empty);
+  expect(await selection()).toEqual({ text: "", inControls: false });
+  await page.locator(".board-zoom output").click();
+  expect(await selection()).toEqual({ text: "", inControls: false });
+  await expect(page.locator(".board-zoom output")).toHaveCSS("cursor", "default");
+});
+
 test("the save pill and the zoom control sit level in the bottom corners and fade while nothing is done (FCV-105)", async ({ page, request }, info) => {
   const fixture = await canvasWith(request, "Corners " + info.project.name, boardV2({ nodes: [node("a", "한 장면")] }));
   await open(page, fixture.project, fixture.canvas);

@@ -94,6 +94,9 @@
 }
 .board-zoom button:hover { background: var(--hover); }
 .board-zoom output { min-width: 44px; text-align: center; font-size: 13px; }
+/* Clicking the empty canvas or a corner leaves no caret or selection there, nor in the cards nearby (FCV-107). */
+.board-surface .react-flow__pane, .board-status, .board-zoom { -webkit-user-select: none; user-select: none; }
+.board-status, .board-zoom { cursor: default; }
 /* Both fade while nothing is being done; a save under way or failed, a notice, a hover or focus keeps them. */
 .board-status, .board-zoom { transition: opacity 400ms ease; }
 .board-workspace[data-resting] .board-status.can-rest:not(:hover),
