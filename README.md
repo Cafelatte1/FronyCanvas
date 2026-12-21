@@ -88,7 +88,7 @@ jq -n --rawfile data <(base64 < cabin-01.png | tr -d '\n') '{jsonrpc: "2.0", id:
     -H 'Accept: application/json, text/event-stream' --data-binary @-
 ```
 
-On a self-hosted server, send it to your `/mcp` endpoint with `-H "Authorization: Bearer <token>"`. PNG, JPEG, WebP and GIF are taken up to 32 MiB; the same picture twice on one node is refused. A name belongs to the image file, so it is the same on every node that uses it; **Image work** shows it and lets you change it, as does the MCP tool `rename_image`. **Download** in **Image work** saves the stored WebP under that name.
+On a self-hosted server, send it to your `/mcp` endpoint with `-H "Authorization: Bearer <token>"`. Behind a proxy such as Cloudflare, a script in another language should send its own `User-Agent`: Cloudflare can refuse a library's default one, such as Python's `Python-urllib/3.x`, with an empty 403 before the request reaches the server, while curl's passes. PNG, JPEG, WebP and GIF are taken up to 32 MiB; the same picture twice on one node is refused. A name belongs to the image file, so it is the same on every node that uses it; **Image work** shows it and lets you change it, as does the MCP tool `rename_image`. **Download** in **Image work** saves the stored WebP under that name.
 
 ## Self-hosting
 
