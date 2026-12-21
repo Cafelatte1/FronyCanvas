@@ -701,7 +701,8 @@ function App() {
                 aria-label={sidebarOpen ? t("사이드바 접기") : t("사이드바 열기")}
                 title={sidebarOpen ? t("사이드바 접기") : t("사이드바 열기")}
                 aria-expanded={sidebarOpen} aria-controls="sidebar-content"
-                onClick={() => { findOpenedSidebar.current = false; setSidebarOpen((open) => !open); }}>
+                // Folding the sidebar ends 찾기 too, or the canvas would stay faded with nothing to undo it.
+                onClick={() => { setFinding(false); findOpenedSidebar.current = false; setSidebarOpen((open) => !open); }}>
                 <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24"
                   fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round">
                   <rect x="3" y="4" width="18" height="16" rx="3.5" />

@@ -1,4 +1,4 @@
-import React, { useEffect } from "react";
+import React, { useEffect, useMemo, useRef } from "react";
 import { k, t } from "./i18n.js";
 
 // 찾기 (FCV-109): Ctrl+F (Cmd+F on a Mac) swaps the sidebar for a find field and lists the nodes and containers of
@@ -72,6 +72,19 @@ function hitOf(kind, element, needle) {
     id: element.id, kind, title: element.title, titleMarks: title.map((at) => [at, needle.length]),
     count, fields, rows: found.slice(0, rowsShown), more: Math.max(0, found.length - rowsShown),
   };
+}
+
+// The same list as last time while what was found is the same, so an edit elsewhere, a move or a resize paints
+// nothing anew.
+const signature = (hits) => JSON.stringify(hits, (key, value) => (value instanceof Set ? [...value] : value));
+export function useFound(board, units, needle) {
+  const kept = useRef({ key: "", hits: [] });
+  return useMemo(() => {
+    const hits = findInBoard(board, units, needle);
+    const key = signature(hits);
+    if (key !== kept.current.key) kept.current = { key, hits };
+    return kept.current.hits;
+  }, [board, units, needle]);
 }
 
 // The matching elements in 흐름 order (`units` from outline): a container, then the nodes in it.
@@ -187,10 +200,13 @@ export function useFindHighlights({ root, surface, hits, needle, currentId, focu
         registry.set("fc-find-current", now);
       }
     };
-    const schedule = () => { if (!frame) frame = requestAnimationFrame(paint); };
+    // Only text drawn in the cards or 집중 편집: the zoom percent and the save pill change as they please.
+    const drawn = (record) => (record.target.nodeType === Node.ELEMENT_NODE ? record.target : record.target.parentElement)
+      ?.closest(".react-flow__nodes, .node-focus");
+    const schedule = (records) => { if (!frame && records.some(drawn)) frame = requestAnimationFrame(paint); };
     surface.current?.toggleAttribute("data-finding", true);
     paint();
-    // Text drawn anew, not attributes: a pan, a drag or the marks set here change none of it.
+    // Text drawn anew, not attributes: a pan, a zoom, a drag or the marks set here change none of it.
     const observer = new MutationObserver(schedule);
     observer.observe(workspace, { childList: true, subtree: true, characterData: true });
     return () => {

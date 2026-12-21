@@ -497,7 +497,7 @@ export const en = {
   "제목, 유형, 속성, 본문, 메모에서 찾습니다.": "Looks in titles, types, properties, bodies and memos.",
   "Enter 다음 · Shift+Enter 이전 · Esc 닫기": "Enter next · Shift+Enter previous · Esc close",
   "이 캔버스에는 없습니다.": "Not on this canvas.",
-  "{count}곳에서 찾음": "Found in {count}",
+  "{count}곳에서 찾음": "{count} found",
   "이전 찾은 곳 (Shift+Enter)": "Previous match (Shift+Enter)",
   "다음 찾은 곳 (Enter)": "Next match (Enter)",
   "찾은 곳": "Matches",
