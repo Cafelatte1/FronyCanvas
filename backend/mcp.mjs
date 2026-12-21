@@ -17,7 +17,8 @@ import {
   finalCandidates, isNodeId, locate, retrievalCode, setFiles, summary,
 } from "../shared/image-set.mjs";
 import { isSnapshotId, listHistory, readSnapshot } from "./board-history.mjs";
-import { idsStartingWith, isFileId, list as listFiles, meta as fileMeta, read as readFileBytes } from "./file-store.mjs";
+import { idsStartingWith, isFileId, list as listFiles, maxUploadBytes, meta as fileMeta, read as readFileBytes } from "./file-store.mjs";
+import { generationFields, imageNameLimit, validateImageInput, validateImageName } from "../shared/image-meta.mjs";
 import { readSet, updateSet } from "./image-sets.mjs";
 import { AuthUnavailable, createVerifier } from "./mcp-auth.mjs";
 import { applyChanges, bodyView, copyElements, counts, editDescription, findImages, findText, readView } from "./mcp-edit.mjs";
@@ -60,6 +61,8 @@ const errorTable = {
   unknown_file: [false, "list_image_candidates", "That file is not one of this node's image candidates. Call list_image_candidates for the node's files."],
   has_refines: [false, "list_image_candidates", "This Retrieval image has Refine images, so it cannot be removed until they are; images are removed in the FronyCanvas app. Call list_image_candidates to see them."],
   duplicate: [false, "list_image_candidates", "That image is already a candidate of this node."],
+  invalid_image: [false, "add_image_candidate", "The picture could not be read, so nothing was saved: data must be the image file's bytes in base64 without a data: prefix, mime_type its real format (image/png, image/jpeg, image/webp or image/gif), and the file at most 32 MiB."],
+  invalid_image_details: [false, "add_image_candidate", "generation or extra was refused, so nothing was saved: generation takes only the keys in this tool's inputSchema (createdAt as an ISO 8601 date and time, for example 2026-12-21T08:30:00Z), and extra at most 50 keys of up to 60 characters, each a string of up to 2000 characters, a number or true/false."],
   invalid_set: [false, "list_image_candidates", "The node's stored candidate list is damaged and was not changed."],
   invalid_name: [false, "rename_image", "An image name is one line of at most 100 characters. Shorten it and call rename_image again."],
   invalid_request: [false, "help", "The request was not valid for this tool."],
@@ -188,6 +191,14 @@ const projectId = string("Project id from list_projects.");
 const canvasId = string("Canvas id from list_projects or read_project.");
 const nodeId = string("Node id from read_canvas.");
 const revisionArg = string("The revision read_canvas, find_text or your last edit returned for this canvas; the edit applies to the canvas as it is now, refused only where it changed since.");
+// generation's keys with the types shared/image-meta.mjs checks, so a wrong one is named in English first.
+const generationArg = (field) => ({
+  string: () => ({ type: "string", maxLength: field.maxLength }),
+  datetime: () => ({ type: "string", maxLength: 40, description: "ISO 8601 date and time, for example 2026-12-21T08:30:00Z." }),
+  integer: () => ({ type: "integer" }),
+  number: () => ({ type: "number", minimum: field.min, maximum: field.max }),
+  "sha256[]": () => ({ type: "array", maxItems: field.maxItems, items: { type: "string", pattern: "^[0-9a-f]{64}$" }, description: "File ids of the pictures it was made from." }),
+}[field.type]());
 const fileArg = string("Image file id (64 hex characters) from list_image_candidates or read_canvas.", { pattern: "^[0-9a-f]{64}$", maxLength: 64 });
 const shortFileArg = string("Image file id from list_image_candidates or read_canvas: all 64 hex characters, or its first 8 or more.", { pattern: "^[0-9a-f]{8,64}$", maxLength: 64 });
 const ref = { type: "string", minLength: 1, maxLength: 200, description: "Your own name for the new element; later changes in this call may use it in place of an id." };
@@ -298,6 +309,7 @@ This guide is for FronyCanvas ${packageInfo.version}. If a tool named here is mi
 - \`edit_canvas\`: every content change to a canvas, in one call.
 - \`copy_nodes\`, \`move_nodes\`: nodes and containers to another canvas of the project, with their bodies, images and the edges among them; the answer maps each old id to its new one.
 - \`list_image_candidates\`, \`set_final_image\`, \`view_image\`: a node's image candidates.
+- \`add_image_candidate\`: add a picture a generator made to a node's candidates.
 - \`find_images\`: find a picture anywhere in a project by its name, prompt, model or the title of a node using it.
 - \`rename_image\`: give an image a name, or clear it.
 - \`list_canvas_versions\`, \`restore_canvas_version\`: the canvas's edit history.
@@ -343,7 +355,7 @@ Bodies often share Markdown headings (\`## Notes\` in every scene). \`read_canva
 A node can be named by a \`ref\` prop (one name of letters, digits and \`_\`, such as \`ref: harbour_night\`), and a body names it as \`@harbour_night\` at the start of a line or after a space, outside code. The name runs while letters, digits or \`_\` follow, so \`@harbour_night]\` and \`@harbour_night:\` name it but \`@harbour_nights\` does not; it links only to a ref written exactly so. \`@keeper [smile]\` names the node with \`ref: keeper_smile\` when there is one, else \`keeper\`. The app shows each mention with the named node's picture and lists where a node is named. \`read_canvas\` gives \`ref_problems\` when there are any: \`broken\` mentions naming no node, \`duplicates\` (one ref on several nodes; copies keep props, so give a copy its own ref) and \`invalid\` refs that are not one name. To find where a ref is used, \`find_text\` it with its \`@\`.
 
 ## Image candidates
-Outside image generators add candidates to a node through the app's REST API; they cannot be added here.
+FronyCanvas makes no pictures: outside generators add them to a node with \`add_image_candidate\`, as base64 \`data\` (or a \`file\` already in the project) with what made it in \`generation\` and a \`name\`. The node must exist, so create it first with \`edit_canvas\`. A picture file is far too long to write out as an argument: one on disk is sent by a script that posts this tool call to the MCP endpoint itself, with its own key. A new candidate shows on the card only once \`set_final_image\` makes it the final image.
 - **Retrieval** candidates (the app calls them 시안, Drafts) are coded Draft-01, Draft-02, ..., in any number.
 - Any Retrieval image may get any number of **Refine** images (the app's 다듬기), coded after it with a letter: Draft-04a, Draft-04b, ... There is no shortlist: to know which draft to refine, ask the owner. Use the app's names when talking to the owner; the tools and fields keep retrieval and refine.
 - An image keeps its code for good: numbers and letters follow the order images were added and are never reused, so a removal leaves a gap (Draft-01, Draft-03) rather than renaming the rest.
@@ -466,6 +478,21 @@ const tools = [
     description: "Use when the person asks about the pictures or image options for a scene: which candidates exist, which is shown, or how one was generated. Needs project_id and canvas_id from list_projects and node_id from read_canvas. Returns the node's Retrieval candidates (Draft-01, Draft-02, ...) and Refine images (Draft-01a, ...), each with file, name, addedAt, width, height, its generation details (model, prompt, seed, ...), extra and download_url, plus the node's final image. To look at one, use view_image; to give the person a picture to save, give them its download_url.",
     inputSchema: object({ project_id: projectId, canvas_id: canvasId, node_id: nodeId }, ["project_id", "canvas_id", "node_id"]),
     annotations: { readOnlyHint: true },
+  },
+  {
+    name: "add_image_candidate",
+    description: "Use when an image generator or a script has made a picture for a scene and it should become one of the node's image candidates (\"add this render to the cabin scene\"), as a Draft or as a Refine of one. Needs project_id and canvas_id from list_projects and node_id from read_canvas; create the node first with edit_canvas if it is new. Send the image file as base64 in data with mime_type, or a picture already in the project by file (from find_images). A file is far too long to type out: a picture on disk is sent by a script that posts this tool call to the MCP endpoint itself. The same picture twice on one node is refused. Returns the file id and its code (Draft-05, or Draft-05a under refine_of). It does not show the picture on the card: call set_final_image with that file for that.",
+    inputSchema: object({
+      project_id: projectId, canvas_id: canvasId, node_id: nodeId,
+      data: { type: "string", minLength: 1, maxLength: Math.ceil(maxUploadBytes / 3) * 4, description: "The image file's bytes in base64, without a data: prefix; PNG, JPEG, WebP or GIF of at most 32 MiB. Give data or file." },
+      mime_type: { type: "string", enum: ["image/png", "image/jpeg", "image/webp", "image/gif"], description: "The format of data; required with it." },
+      file: string("A picture already in this project (64 hex characters, from find_images or list_image_candidates) to add instead of data.", { pattern: "^[0-9a-f]{64}$", maxLength: 64 }),
+      name: string(`The picture's name, one line of at most ${imageNameLimit} characters, often its file name; only with data.`, { minLength: 0, maxLength: imageNameLimit, pattern: "^[^\\u0000-\\u001f\\u007f]*$" }),
+      generation: { ...object(Object.fromEntries(generationFields.map((field) => [field.key, generationArg(field)]))), description: "What made the picture, every key optional; only with data. Anything else goes in extra." },
+      extra: { type: "object", description: "Anything else to keep with the picture, only with data: at most 50 keys, each a string of up to 2000 characters, a number or true/false." },
+      refine_of: string("To add a Refine image instead of a Retrieval one: the file id of the node's Retrieval image it refines.", { pattern: "^[0-9a-f]{64}$", maxLength: 64 }),
+    }, ["project_id", "canvas_id", "node_id"]),
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
   },
   {
     name: "set_final_image",
@@ -815,6 +842,40 @@ function handlers(store) {
       return text({
         node: node_id, retrieval, refine,
         final: image ? { file: image, code: locate(set, image)?.code ?? null } : null,
+      });
+    },
+
+    // One shared path with the app's own upload (FCV-108): the picture is stored only once the node's set takes it.
+    async add_image_candidate({ project_id, canvas_id, node_id, data, mime_type, file, name, generation, extra, refine_of }) {
+      if ((data === undefined) === (file === undefined)) failWith("invalid_arguments", "Give data (the picture in base64, with mime_type) or file (a picture already in the project), not both and not neither.");
+      if (data !== undefined && mime_type === undefined) failWith("invalid_arguments", "mime_type is required with data: image/png, image/jpeg, image/webp or image/gif.");
+      if (file !== undefined && [name, generation, extra].some((value) => value !== undefined)) {
+        failWith("invalid_arguments", "name, generation and extra go only with data: a stored picture keeps what it has. To rename it, use rename_image.");
+      }
+      let body = { file };
+      if (data !== undefined) {
+        let details;
+        try {
+          details = validateImageInput({ generation, extra });
+        } catch {
+          failWith("invalid_image_details");
+        }
+        body = { data, mimeType: mime_type, ...(name !== undefined && { name: validateImageName(name) }), ...details };
+      }
+      let added;
+      try {
+        added = await store.addImageCandidate({ projectId: project_id, canvasId: canvas_id, nodeId: node_id, parent: refine_of }, body);
+      } catch (error) {
+        // The upload's own checks (base64, format, size) carry no code of their own.
+        if (error?.status === 400 && !error.code) failWith("invalid_image");
+        throw error;
+      }
+      const place = locate(added.set, added.file);
+      const { name: stored, width, height, download_url } = await imageInfo(project_id, added.file, place?.code);
+      return text({
+        node: node_id, file: added.file, code: place?.code ?? null, ...(place?.parentCode && { refines: place.parentCode }),
+        name: stored, width, height, ...(download_url && { download_url }),
+        next: "It is a candidate now, not yet on the card: call set_final_image with this file and a revision from read_canvas to show it there.",
       });
     },
 

@@ -875,26 +875,36 @@ async function candidate(projectPath, body) {
   }
   if (!isFileId(body.file)) fail(400, "file에는 64자리 16진수(sha256) 이미지 id를 넣으세요.", "unknown_file");
   if (!(await hasFile(projectPath, body.file))) {
-    fail(404, "이 프로젝트에 없는 이미지입니다. 먼저 POST /api/projects/:id/files로 올리거나 data로 함께 보내세요.", "file_not_found");
+    fail(404, "이 프로젝트에 없는 이미지입니다.", "file_not_found");
   }
   return { id: body.file };
 }
 
 // Runs one set op in the sidecar's queue. An upload is stored only after the op accepts it, so a
-// refused image leaves no file behind.
-async function changeSet(req, res, op, body) {
-  const { projectPath, canvasPath } = await storedNode(req.params);
+// refused image leaves no file behind. Answers { set, meta } and the added file's id.
+async function editSet(params, op, body) {
+  const { projectPath, canvasPath } = await storedNode(params);
   const added = body && await candidate(projectPath, body);
-  const set = await updateSet(canvasPath, req.params.nodeId, async (current) => {
+  const set = await updateSet(canvasPath, params.nodeId, async (current) => {
     const next = op(current, added?.id);
     if (added?.upload) {
       const { bytes, mimeType, options } = added.upload;
-      await withProjectLock(req.params.projectId, () => put(projectPath, bytes, mimeType, options));
+      await withProjectLock(params.projectId, () => put(projectPath, bytes, mimeType, options));
     }
     return next;
   });
-  res.json(await setAnswer(projectPath, set));
+  return { ...await setAnswer(projectPath, set), file: added?.id };
 }
+
+async function changeSet(req, res, op, body) {
+  const { set, meta } = await editSet(req.params, op, body);
+  res.json({ set, meta });
+}
+
+// The app's own upload in 이미지 작업 and MCP's add_image_candidate (FCV-108) add through the same queue: a
+// Retrieval image, or a Refine image under `parent`, from `{ data, mimeType, name, generation, extra }` or `{ file }`.
+const addImageCandidate = ({ projectId, canvasId, nodeId, parent }, body) =>
+  editSet({ projectId, canvasId, nodeId }, (set, id) => parent ? addRefine(set, parent, id) : addRetrieval(set, id), body);
 
 const imageSets = "/api/projects/:projectId/canvases/:canvasId/images";
 
@@ -962,7 +972,7 @@ app.get(["/sw.js", "/service-worker.js"], (_req, res) => {
 const store = {
   projects, folder, withProjectLock, projectMetadata, canvasMetadata, projectDetail, listFolders, isArchived,
   boardDocument, storedBoard, revision, writeBoard, createCanvas, storedNode, writeDescription, descriptionRevision,
-  createProject, renameProject, renameCanvas, renameImage,
+  createProject, renameProject, renameCanvas, renameImage, addImageCandidate,
   // Where the owner's browser opens this server, for links the AI hands out (FCV-092, FCV-100): the loopback
   // port in local mode, else the first FRONYCANVAS_ALLOWED_HOSTS entry, the private-network name.
   ...(local ? { appUrl: () => `http://127.0.0.1:${server.address().port}` }

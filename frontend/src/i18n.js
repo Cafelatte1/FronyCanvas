@@ -427,8 +427,7 @@ export const en = {
   "저장된 캔버스에 이 노드가 없습니다. 캔버스를 저장한 뒤 다시 시도하세요.":
     "This node isn't in the saved canvas. Save the canvas and try again.",
   "file에는 64자리 16진수(sha256) 이미지 id를 넣으세요.": "Set file to an image id of 64 hex digits (sha256).",
-  "이 프로젝트에 없는 이미지입니다. 먼저 POST /api/projects/:id/files로 올리거나 data로 함께 보내세요.":
-    "This image isn't in the project. Upload it first with POST /api/projects/:id/files, or send it along in data.",
+  "이 프로젝트에 없는 이미지입니다.": "This project has no such image.",
   "로그 형식이 올바르지 않습니다.": "The log format isn't valid.",
   "요청을 찾을 수 없습니다.": "Request not found.",
   "프로젝트 또는 캔버스 용량을 초과했습니다.": "The project or canvas is too large.",

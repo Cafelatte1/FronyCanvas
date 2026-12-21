@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { get } from "node:http";
 import { spawn } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import sharp from "sharp";
@@ -167,7 +167,7 @@ test("tools/list shows every tool with a description within 2 KB, and the instru
     const { tools } = await client.listTools();
     assert.deepEqual(tools.map((tool) => tool.name), [
       "help", "list_projects", "read_project", "read_canvas", "find_text", "edit_project_description", "copy_nodes", "move_nodes", "create_project", "rename_project", "rename_canvas", "create_canvas", "edit_canvas", "list_image_candidates",
-      "set_final_image", "view_image", "find_images", "rename_image", "list_canvas_versions", "restore_canvas_version",
+      "add_image_candidate", "set_final_image", "view_image", "find_images", "rename_image", "list_canvas_versions", "restore_canvas_version",
     ]);
     for (const tool of tools) assert.ok(Buffer.byteLength(tool.description) <= 2048, `${tool.name}: ${tool.description.length}`);
     const guide = (await client.callTool({ name: "help", arguments: {} })).content[0].text;
@@ -915,6 +915,73 @@ test("find_images searches a project's images and says where each is used, loggi
   } finally {
     await client.close();
   }
+});
+
+test("add_image_candidate adds Retrieval and Refine pictures through the app's own path, and a script posts one in a single call (FCV-108)", async () => {
+  const project = await rest("", "POST", { name: "MCP 그림" });
+  const canvas = await rest(`/${project.id}/canvases`, "POST", {
+    name: "1막", board: { ...emptyBoard(), nodes: [{ id: "cabin", title: "산장", body: "", props: [] }, { id: "pier", title: "부두", body: "", props: [] }] },
+  });
+  const files = () => readdir(join(dataDir, "projects", project.id, "files")).catch(() => []);
+  const base = { project_id: project.id, canvas_id: canvas.id, node_id: "cabin" };
+  const generation = { provider: "Noise Lab", tool: "noise-cli", prompt: "a lantern prompt nobody logs", createdAt: "2026-12-21T08:30:00Z", seed: 7 };
+  const stream = await fetch(`${api}/${project.id}/canvases/${canvas.id}/events`);
+  const reader = stream.body.pipeThrough(new TextDecoderStream()).getReader();
+  const client = await connect();
+  try {
+    const png = await noise(96, 120);
+    const added = await call(client, "add_image_candidate", { ...base, data: png.toString("base64"), mime_type: "image/png", name: "lantern-01.png", generation, extra: { batch: 1 } });
+    assert.equal(added.isError, false, JSON.stringify(added.value));
+    assert.deepEqual([added.value.code, added.value.name, added.value.width, added.value.height, /^[0-9a-f]{64}$/.test(added.value.file)], ["Draft-01", "lantern-01.png", 96, 120, true]);
+    assert.match(added.value.next, /set_final_image/);
+    // An open tab hears of it as it does of its own upload.
+    let heard = "";
+    while (!heard.includes("event: images")) heard += (await reader.read()).value;
+    const listed = await call(client, "list_image_candidates", base);
+    assert.deepEqual([listed.value.retrieval[0].file, listed.value.retrieval[0].generation, listed.value.retrieval[0].extra], [added.value.file, generation, { batch: 1 }]);
+
+    const refined = await call(client, "add_image_candidate", { ...base, data: (await noise(96, 120)).toString("base64"), mime_type: "image/png", refine_of: added.value.file });
+    assert.deepEqual([refined.value.code, refined.value.refines, refined.value.name], ["Draft-01a", "Draft-01", null]);
+    // A picture already in the project goes onto another node by its id, under the same name.
+    const reused = await call(client, "add_image_candidate", { ...base, node_id: "pier", file: added.value.file });
+    assert.deepEqual([reused.value.code, reused.value.name], ["Draft-01", "lantern-01.png"]);
+
+    const stored = (await files()).length;
+    const refusals = {
+      duplicate: { ...base, data: png.toString("base64"), mime_type: "image/png" },
+      invalid_image: { ...base, data: Buffer.from("not a picture").toString("base64"), mime_type: "image/png" },
+      invalid_image_details: { ...base, data: png.toString("base64"), mime_type: "image/png", generation: { createdAt: "yesterday" } },
+      node_not_found: { ...base, node_id: "nowhere", file: added.value.file },
+      file_not_found: { ...base, file: "a".repeat(64) },
+      unknown_file: { ...base, data: (await noise(40, 40)).toString("base64"), mime_type: "image/png", refine_of: "b".repeat(64) },
+    };
+    for (const [code, args] of Object.entries(refusals)) {
+      const refused = await call(client, "add_image_candidate", args);
+      assert.deepEqual([refused.isError, refused.value.code], [true, code], JSON.stringify(refused.value));
+      assert.ok(refused.value.next_tool, code);
+    }
+    for (const args of [{ ...base }, { ...base, file: added.value.file, data: "AAAA", mime_type: "image/png" }, { ...base, data: "AAAA" }, { ...base, file: added.value.file, name: "x" }, { ...base, data: "AAAA", mime_type: "image/png", generation: { colour: "red" } }]) {
+      assert.equal((await call(client, "add_image_candidate", args)).value.code, "invalid_arguments");
+    }
+    assert.equal((await files()).length, stored, "a refused picture leaves no file behind");
+    // The log line carries ids and the outcome, never the picture, its name or its prompt.
+    assert.ok(!output.includes(generation.prompt) && !output.includes("lantern-01.png"));
+  } finally {
+    await client.close();
+    await reader.cancel();
+  }
+
+  // A script sends a picture of a few MB as one tools/call POST with its key: no session, no initialize.
+  const large = await sharp({ create: { width: 1200, height: 1200, channels: 3, noise: { type: "gaussian", mean: 128, sigma: 60 } } }).png().toBuffer();
+  assert.ok(large.length > 3_000_000, `${large.length}`);
+  const response = await fetch(`${mcp}/mcp`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${mockTokens.key}`, "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "add_image_candidate", arguments: { ...base, node_id: "pier", data: large.toString("base64"), mime_type: "image/png", name: "large.png" } } }),
+  });
+  assert.equal(response.status, 200);
+  const answer = JSON.parse((await response.json()).result.content[0].text);
+  assert.deepEqual([answer.code, answer.width, answer.height], ["Draft-02", 1200, 1200]);
 });
 
 test("create_canvas, image candidates, view_image and set_final_image", async () => {
