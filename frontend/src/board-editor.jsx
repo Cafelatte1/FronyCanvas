@@ -31,7 +31,7 @@ import { StoryEdge } from "./board-edge.jsx";
 import { edgeRoutes } from "../../shared/edge-route.js";
 import { templateFrom } from "../../shared/node-template.mjs";
 import { RefContext, RefLiveContext, RefPreview, macLike, useRefCanvas } from "./node-refs.jsx";
-import { FindResults, findInBoard, findNeedle, useFindHighlights } from "./board-find.jsx";
+import { FindResults, findNeedle, useFindHighlights, useFound } from "./board-find.jsx";
 import { relatedPictures } from "../../shared/node-refs.mjs";
 import { k, t } from "./i18n.js";
 import "./board.css";
@@ -1067,7 +1067,7 @@ function BoardWorkspace({
   // 찾기 (FCV-109): the query lives in main.jsx, so a remount on a remote change keeps it; which element is
   // current is this editor's, by id, so an edit that reorders the list keeps it.
   const needle = findNeedle(find);
-  const hits = useMemo(() => findInBoard(board, units, needle), [board, units, needle]);
+  const hits = useFound(board, units, needle);
   const [findCurrent, setFindCurrent] = useState(null);
   useEffect(() => setFindCurrent(null), [needle]);
   const findScroll = useRef(null);

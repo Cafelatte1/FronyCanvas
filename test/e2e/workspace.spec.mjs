@@ -3661,6 +3661,44 @@ test("찾기 opens from a card being written and from 집중 편집, goes to the
   await expect.poll(zoom).toBeGreaterThanOrEqual(60);
 });
 
+test("찾기 keeps its query and field through an outside write, paints nothing anew on a zoom, and leaves no text selected on the canvas (FCV-109)", async ({ page, request }, info) => {
+  const name = "Find live " + info.project.name;
+  const { write } = await liveCanvas(request, name, [node("a", "등불 하나"), node("b", "어둠")]);
+  await open(page, name, "Board");
+  await page.keyboard.press("ControlOrMeta+f");
+  await page.keyboard.type("등불");
+  await expect.poll(() => findState(page)).toEqual({ all: ["등불"], current: [], finding: true, marked: { a: "hit" } });
+  // The zoom percent is text on the canvas page too, but only what the cards draw paints again.
+  await page.evaluate(() => { window.foundBefore = CSS.highlights.get("fc-find"); });
+  await button(page, "확대").click();
+  await button(page, "축소").click();
+  await page.waitForTimeout(300);
+  expect(await page.evaluate(() => CSS.highlights.get("fc-find") === window.foundBefore)).toBe(true);
+
+  await findField(page).click();
+  await write((board) => ({ ...board, nodes: board.nodes.map((item) => item.id === "b" ? { ...item, title: "등불 둘" } : item) }));
+  await expect(page.getByRole("list", { name: "찾은 곳" }).locator(".find-title")).toHaveText(["등불 하나", "등불 둘"]);
+  await expect(findField(page)).toBeFocused();
+  await expect(findField(page)).toHaveValue("등불");
+  await expect.poll(() => findState(page)).toEqual({ all: ["등불", "등불"], current: [], finding: true, marked: { a: "hit", b: "hit" } });
+
+  // A found card's text is selectable while finding, for WebKit to paint it; the canvas still selects none (FCV-107).
+  const surface = await page.locator(".board-surface").boundingBox();
+  const empty = [surface.x + surface.width - 260, surface.y + surface.height - 120];
+  const selected = () => page.evaluate(() => String(getSelection()));
+  await page.locator('[data-item-id="a"] .scene-title').dblclick();
+  await expect(page.getByRole("textbox", { name: "노드 제목" })).toBeFocused();
+  await page.mouse.click(...empty);
+  await expect(page.getByRole("textbox", { name: "노드 제목" })).toHaveCount(0);
+  expect(await selected()).toBe("");
+  await page.mouse.dblclick(...empty);
+  expect(await selected()).toBe("");
+
+  // Folding the sidebar ends 찾기, so nothing stays faded.
+  await button(page, "사이드바 접기").click();
+  await expect.poll(() => findState(page)).toEqual({ all: [], current: [], finding: false, marked: {} });
+});
+
 test.describe("interface language", () => {
   test.use({ storageState: { cookies: [], origins: [] } });
 
