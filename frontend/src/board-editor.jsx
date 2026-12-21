@@ -365,6 +365,14 @@ function BoardWorkspace({
       return releaseFromContainer(document, id, { x: box.x + box.width + 40, y: frame.y });
     });
   }, [edit]);
+  // 집중 편집 (FCV-103) from the header or the card's own toolbar (FCV-104); stable, since every card holds it.
+  const openFocusEdit = useCallback((id) => {
+    setEditingId(null);
+    setComponentMenu(null);
+    setExportMenu(false);
+    setSelection({ items: [id], links: [] });
+    setFocusEditId(id);
+  }, []);
   // The view reads the stored board, so a node made a moment ago is saved first.
   const openImages = useCallback((id) => {
     setEditingId(null);
@@ -556,13 +564,6 @@ function BoardWorkspace({
   useEffect(() => { if (focusEditId && !focused) setFocusEditId(null); }, [focusEditId, focused]);
   // 집중 편집 opens the node being edited on its card, or the one node selected alone.
   const focusCandidate = editingId ?? (activeKind === "node" ? activeId : null);
-  function openFocusEdit(id) {
-    setEditingId(null);
-    setComponentMenu(null);
-    setExportMenu(false);
-    setSelection({ items: [id], links: [] });
-    setFocusEditId(id);
-  }
 
   const nodes = useMemo(() => {
     const dark = colorMode === "dark";
@@ -608,6 +609,7 @@ function BoardWorkspace({
           kind: "node", node, look: { ...layout, width: at.width, height: at.height },
           src: imageSrc(board, projectPath, node.image, { thumb: true }),
           role: nodeKind(board, node.id), dark, editing, editAt: editing ? editStart.current : null, update, finish: finishEditing, pickImage, openImages,
+          focusEdit: openFocusEdit,
           // Only a selected card reads it: on every card, selecting anything would redraw them all.
           alone: selection.items.length === 1 && !selection.links.length && selection.items[0] === node.id,
           imageStatus: imageStatus(imageSets[node.id]), release: parent ? releaseNode : undefined, reportFit,
@@ -619,7 +621,7 @@ function BoardWorkspace({
       };
     });
     return [...containers, ...cards];
-  }, [board, live, selection.items, selection.links.length, colorMode, editingId, update, finishEditing, pickImage, openImages, releaseNode, reportFit, imageSets, projectPath, memos, toggleMemo]);
+  }, [board, live, selection.items, selection.links.length, colorMode, editingId, update, finishEditing, pickImage, openImages, openFocusEdit, releaseNode, reportFit, imageSets, projectPath, memos, toggleMemo]);
 
   // Fetch the selection's stored images ahead, so a copy can put them inline at once.
   useEffect(() => {
