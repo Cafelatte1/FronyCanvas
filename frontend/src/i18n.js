@@ -223,8 +223,6 @@ export const en = {
   "접기": "Hide",
   "집중 편집": "Focus edit",
   "집중 편집 끝내기 (Esc)": "Leave focus edit (Esc)",
-  "이 노드를 크게 열어 고칩니다": "Open this node large to edit it",
-  "노드 하나를 선택하면 크게 열어 고칠 수 있습니다": "Select one node to open it large and edit it",
   "보기 방식": "View",
   "본문이 없습니다. 두 번 클릭해 쓰기 시작하세요.": "No body yet. Double-click to start writing.",
   "{count}개 선택됨": "{count} selected",

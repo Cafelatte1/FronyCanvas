@@ -386,7 +386,7 @@ function BoardWorkspace({
       return releaseFromContainer(document, id, { x: box.x + box.width + 40, y: frame.y });
     });
   }, [edit]);
-  // 집중 편집 (FCV-103) from the header or the card's own toolbar (FCV-104); stable, since every card holds it.
+  // 집중 편집 (FCV-103) opens from the card's own toolbar only (FCV-104); stable, since every card holds it.
   const openFocusEdit = useCallback((id) => {
     setEditingId(null);
     setComponentMenu(null);
@@ -584,8 +584,6 @@ function BoardWorkspace({
   const focused = focusEditId ? board.nodes.find((node) => node.id === focusEditId) : null;
   // A node undone away under the mode ends it, or the canvas would stay without its keys and the lock held.
   useEffect(() => { if (focusEditId && !focused) setFocusEditId(null); }, [focusEditId, focused]);
-  // 집중 편집 opens the node being edited on its card, or the one node selected alone.
-  const focusCandidate = editingId ?? (activeKind === "node" ? activeId : null);
 
   const nodes = useMemo(() => {
     const dark = colorMode === "dark";
@@ -1086,9 +1084,6 @@ function BoardWorkspace({
           <button type="button" className="board-tool icon-tool" onClick={() => invokeHistory("undo")} disabled={!canUndo} aria-label={t("실행 취소")} title={t("실행 취소")}>↶</button>
           <button type="button" className="board-tool icon-tool" onClick={() => invokeHistory("redo")} disabled={!canRedo} aria-label={t("다시 실행")} title={t("다시 실행")}>↷</button>
           <button type="button" className="board-tool" onClick={() => flow.fitView({ padding: 0.16, duration: 120 })}>{t("전체 보기")}</button>
-          <button type="button" className="board-tool" aria-pressed={Boolean(focused)} disabled={!focused && !focusCandidate}
-            title={focused ? t("집중 편집 끝내기 (Esc)") : focusCandidate ? t("이 노드를 크게 열어 고칩니다") : t("노드 하나를 선택하면 크게 열어 고칠 수 있습니다")}
-            onClick={() => focused ? setFocusEditId(null) : openFocusEdit(focusCandidate)}>{t("집중 편집")}</button>
           <div className="board-export">
             <button type="button" className="board-tool" aria-expanded={exportMenu} onClick={() => setExportMenu(!exportMenu)}>{t("내보내기")}</button>
             {exportMenu && <div className="board-export-menu">
