@@ -14,6 +14,8 @@ const tool = (page, name) => button(page.getByRole("toolbar"), name);
 // Canvas rows live in the 캔버스 nav; 흐름 rows elsewhere in the sidebar may carry the same names.
 const canvasButton = (page, name) => button(page.getByRole("navigation", { name: "캔버스" }), name);
 const panelOf = (page) => page.getByRole("complementary", { name: "선택 정보" });
+// 선택 정보 starts folded and opens only by hand, whatever is selected (FCV-103).
+const showDetails = (page) => page.getByRole("button", { name: "선택 정보 열기", exact: true }).click();
 const creationTools = ["선택", "장면", "텍스트", "사각형", "원", "연결선", "펜", "이미지"];
 const pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a/pkAAAAASUVORK5CYII=";
 // Stored images are named by the sha256 of the uploaded bytes (FCV-023).
@@ -376,6 +378,7 @@ test("scene text edits in place and its separate settings persist", async ({ pag
   const path = `/api/projects/${project.id}/canvases`;
   const canvas = await (await request.post(path, { data: { name: "Scene editing" } })).json();
   await open(page, name, canvas.name);
+  await showDetails(page);
 
   for (const label of creationTools) await expect(tool(page, label)).toHaveCount(0);
   const row = page.locator(".sidebar-toolbar");
@@ -807,6 +810,7 @@ test("connection settings persist and control choice order on a narrow screen", 
     return { x: screen.x, y: screen.y };
   });
   await page.mouse.click(point.x, point.y);
+  await showDetails(page);
   await expect(panelOf(page)).toBeVisible();
   await expect.poll(() => edge.locator(".react-flow__edge-path").evaluate((path) => {
     const source = path.getPointAtLength(0).matrixTransform(path.getScreenCTM());
@@ -1040,6 +1044,7 @@ for (const theme of ["light", "dark"]) {
     await expect(page.locator('[data-item-id="end"] .scene-chip')).toHaveText("끝");
     await expect(page.locator('[data-item-id="middle"] .scene-chip')).toHaveCount(0);
     await page.locator('[data-item-id="middle"]').click();
+    await showDetails(page);
     const surface = await page.locator(".board-surface").boundingBox();
     await page.mouse.click(surface.x + 200, surface.y + surface.height - 120, { button: "right" });
     await expect(page.getByRole("menu", { name: "캔버스 메뉴" })).toBeVisible();
@@ -1154,8 +1159,9 @@ for (const theme of ["light", "dark"]) {
     info.annotations.push({ type: "sidebar menu contrast", description: JSON.stringify(menus) });
     for (const [label, ratio] of Object.entries(menus)) expect(ratio, label).toBeGreaterThanOrEqual(4.5);
 
-    // A node's memo (FCV-078): the tab on its card, then the open note, with the panel closed so it covers neither.
+    // A node's memo (FCV-078): the tab on its card, then the open note, with the panel folded so it covers neither.
     await page.keyboard.press("Escape");
+    await button(panelOf(page), "선택 정보 접기").click();
     await expect(panelOf(page)).toHaveCount(0);
     const memoMark = '[data-item-id="end"] .node-memo-mark';
     const memo = await contrastOf(page, [["memo tab", memoMark]]);
@@ -1165,6 +1171,7 @@ for (const theme of ["light", "dark"]) {
     for (const [label, ratio] of Object.entries(memo)) expect(ratio, label).toBeGreaterThanOrEqual(4.5);
     await button(page, "메모 닫기").click();
     await page.locator('[data-item-id="middle"] .scene-title').click();
+    await showDetails(page);
     await expect(panelOf(page)).toBeVisible();
 
     const zoom = page.locator(".board-zoom output");
@@ -1355,6 +1362,7 @@ test("a reload reopens the project and canvas that were open, and falls back whe
 test("a container comes from the canvas menu and shows its empty state", async ({ page, request }, info) => {
   const board = await canvasWith(request, "Container menu " + info.project.name, boardV2({ nodes: [node("a", "가")], layout: { a: { x: 40, y: 40 } } }));
   await open(page, board.project, board.canvas);
+  await showDetails(page);
   await page.locator(".board-surface").click({ button: "right", position: { x: 420, y: 120 } });
   await page.getByRole("menuitem", { name: "컨테이너 만들기" }).click();
   await expect.poll(async () => (await board.stored()).containers).toEqual([expect.objectContaining({ title: "새 컨테이너", nodes: [] })]);
@@ -1375,6 +1383,7 @@ test("the panel header renames in place, and 높이 맞춤 fits a card to its co
     layout: { free: { x: 40, y: 40 }, box: { x: 400, y: 40 }, kept: { height: 300 } },
   }));
   await open(page, board.project, board.canvas);
+  await showDetails(page);
   await panToOrigin(page);
   const panel = panelOf(page);
 
@@ -1653,6 +1662,7 @@ test("props, type, and end node are edited in the inspector and shown on the car
     layout: { a: { x: 40, y: 60 }, b: { x: 400, y: 60 } },
   }));
   await open(page, board.project, board.canvas);
+  await showDetails(page);
   await page.locator('[data-item-id="b"]').click();
   const settings = panelOf(page);
   await expect(settings.locator(".selection-kind")).toHaveText("노드");
@@ -2074,7 +2084,7 @@ const flowBoard = () => boardV2({
   },
 });
 
-test("흐름 lists a container with its children in order; a row selects and centres, and Esc closes the panel", async ({ page, request }, info) => {
+test("흐름 lists a container with its children in order; a row selects and centres, and Esc clears the selection", async ({ page, request }, info) => {
   const fixture = await canvasWith(request, "Flow outline " + info.project.name, flowBoard());
   await open(page, fixture.project, fixture.canvas);
   const flow = page.getByRole("list", { name: "흐름" });
@@ -2090,8 +2100,10 @@ test("흐름 lists a container with its children in order; a row selects and cen
   await button(flow, "1막 접기").click();
   await expect(flow.locator(".flow-title")).toHaveText(["시작점", "1막", "끝점", "관계", "멀리"]);
   await button(flow, "1막 펼치기").click();
+  await showDetails(page);
+  await expect(panelOf(page).locator(".selection-empty")).toBeVisible();
 
-  // 멀리 sits far outside the view; its row selects it, opens the panel and centres it.
+  // 멀리 sits far outside the view; its row selects it and centres it beside the open panel.
   const row = button(flow, "멀리");
   await row.click();
   await expect(row).toHaveAttribute("aria-current", "true");
@@ -2117,20 +2129,24 @@ test("흐름 lists a container with its children in order; a row selects and cen
   await panel.getByLabel("제목", { exact: true }).fill("마지막");
   await expect(button(flow, "마지막 끝")).toBeVisible();
 
-  // Esc in a text field stays in the field; elsewhere it closes the panel and clears the selection.
+  // Esc in a text field stays in the field; elsewhere it clears the selection and the panel stays open, empty.
   await page.keyboard.press("Escape");
-  await expect(panel).toBeVisible();
+  await expect(panel.locator(".selection-kind")).toHaveText("노드");
   await button(flow, "1막").click();
   await expect(panel.locator(".selection-kind")).toHaveText("컨테이너");
   await expect(act).toHaveClass(/is-current/);
   await page.keyboard.press("Escape");
-  await expect(panel).toHaveCount(0);
+  await expect(panel.locator(".selection-empty")).toBeVisible();
   await expect(page.locator(".flow-item.is-selected")).toHaveCount(0);
   await expect(flow.locator("[aria-current]")).toHaveCount(0);
 
+  // Folding it keeps the selection, and opening it again shows it.
   await button(flow, "관계").click();
-  await button(panel, "선택 정보 닫기").click();
+  await button(panel, "선택 정보 접기").click();
   await expect(panel).toHaveCount(0);
+  await expect(button(flow, "관계")).toHaveAttribute("aria-current", "true");
+  await showDetails(page);
+  await expect(panel.getByLabel("제목", { exact: true })).toHaveValue("관계");
 });
 
 test("an empty canvas says how its 흐름 appears", async ({ page, request }, info) => {
@@ -2147,6 +2163,7 @@ test("two selected nodes show 2개 선택됨, and the panel groups them into a c
     layout: { a: { x: 40, y: 40, height: 100 }, b: { x: 40, y: 200, height: 100 } },
   }));
   await open(page, fixture.project, fixture.canvas);
+  await showDetails(page);
   await page.locator('[data-item-id="a"]').click();
   await page.locator('[data-item-id="b"]').click({ modifiers: ["ControlOrMeta"] });
   const panel = panelOf(page);
@@ -2166,6 +2183,7 @@ test("a node's final image shows in the panel and its 흐름 row, and 이미지 
     files: { pic: { mimeType: "image/png", name: "noise.png", dataURL: "data:image/png;base64," + png.toString("base64") } },
   }));
   await open(page, fixture.project, fixture.canvas);
+  await showDetails(page);
   const flow = page.getByRole("list", { name: "흐름" });
   await expect(flow.locator(".flow-thumb")).toHaveCount(1);
   await expect(button(flow, "표지").locator(".flow-thumb")).toHaveAttribute("src", new RegExp(`/files/${sha256(png)}/thumb$`));
@@ -2301,6 +2319,7 @@ test("a node's memo opens from its toolbar as a yellow Markdown note, moves wher
   await page.keyboard.press("Escape");
   await expect(note).toHaveCount(0);
   await expect(memo.locator("strong")).toHaveText("ending");
+  await showDetails(page);
   await expect(panelOf(page)).toBeVisible();
   await savedPill(page);
   expect((await stored()).nodes[0]).toMatchObject({ body: "The body stays.", memo: "Check the **ending** lines" });
@@ -2424,6 +2443,7 @@ test("@ref mentions on a card show what they name, preview it on hover, move the
   await expect(selected("script")).not.toHaveClass(/selected/);
 
   // 선택 정보 lists where the node is named, and a row takes you there.
+  await showDetails(page);
   const uses = panelOf(page).locator(".ref-uses");
   await expect(uses.getByRole("heading", { name: "쓰이는 곳" })).toBeVisible();
   await expect(uses.getByText("@부두", { exact: true })).toBeVisible();
@@ -2759,6 +2779,7 @@ test("switching canvases and back keeps the view, the selection and the undo ste
   const { project } = await liveCanvas(request, name, [node("a", "한 장면")]);
   await request.post(`/api/projects/${project.id}/canvases`, { data: { name: "Other", board: boardV2({ nodes: [node("o", "다른 곳")], layout: { o: { x: 0, y: 0 } } }) } });
   await open(page, name, "Board");
+  await showDetails(page);
   await addNode(page, "새 장면", 520);
   await savedPill(page);
   await panBy(page, 120, 60);
@@ -3210,6 +3231,7 @@ test("Ctrl or Cmd adds to the selection, and Shift selects what connects the las
     layout: { a: { x: 40, y: 140, width: 180 }, b: { x: 260, y: 140, width: 180 }, c: { x: 480, y: 140, width: 180 }, d: { x: 40, y: 420, width: 180 } },
   }));
   await open(page, name, "Board");
+  await showDetails(page);
   await panToOrigin(page);
   const card = (id) => page.locator(`[data-item-id="${id}"]`);
   const selected = () => page.locator(".flow-item.is-selected").evaluateAll((items) => items.map((item) => item.dataset.itemId).sort());
@@ -3258,6 +3280,7 @@ test("focus in 선택 정보 locks its element only while it stays there (FCV-04
   const name = `Panel lock ${info.project.name}`;
   const { project, canvas } = await liveCanvas(request, name, [node("a", "한 장면"), node("b", "다음 장면")]);
   await open(page, name, "Board");
+  await showDetails(page);
   const client = new Client({ name: "e2e", version: "1.0.0" });
   await client.connect(new StreamableHTTPClientTransport(new URL("http://127.0.0.1:5512/mcp"), {
     requestInit: { headers: { Authorization: `Bearer ${mockTokens.key}` } },
@@ -3274,6 +3297,11 @@ test("focus in 선택 정보 locks its element only while it stays there (FCV-04
     await expect.poll(lockedNodes).toEqual([]);
     await page.waitForTimeout(500);
     expect(await lockedNodes()).toEqual([]);
+    // 집중 편집 holds its node the same way, and leaving it lets go (FCV-103).
+    await tool(page, "집중 편집").click();
+    await expect.poll(lockedNodes).toEqual(["b"]);
+    await page.keyboard.press("Escape");
+    await expect.poll(lockedNodes).toEqual([]);
   } finally {
     await client.close();
   }
@@ -3372,6 +3400,69 @@ test("a write made while the event stream was down shows up once it reconnects",
 });
 
 // The rest of the suite runs in Korean through the storageState in playwright.config.mjs; these start empty (FCV-049).
+test("집중 편집 opens one node over the canvas to write and preview it, and Esc closes the @ list, then the mode (FCV-103)", async ({ page, request }, info) => {
+  const fixture = await canvasWith(request, "Focus edit " + info.project.name, boardV2({
+    nodes: [
+      node("script", "대본 1", { body: "## 시작\n첫 줄 @부두" }),
+      node("dock", "부두 밤", { props: [{ key: "ref", value: "부두" }] }),
+    ],
+    layout: { script: { x: 40, y: 40, width: 300, height: 200 }, dock: { x: 420, y: 40 } },
+  }));
+  await open(page, fixture.project, fixture.canvas);
+  const focusTool = tool(page, "집중 편집");
+  await expect(focusTool).toBeDisabled();
+  await page.locator('[data-item-id="script"]').click();
+  await page.locator('[data-item-id="dock"]').click({ modifiers: ["ControlOrMeta"] });
+  await expect(focusTool).toBeDisabled();
+  // One node selected alone; selecting never unfolds 선택 정보.
+  await page.keyboard.press("Escape");
+  await page.locator('[data-item-id="script"]').click();
+  await expect(panelOf(page)).toHaveCount(0);
+  await expect(focusTool).toBeEnabled();
+  await focusTool.click();
+
+  const view = page.getByRole("dialog", { name: "집중 편집" });
+  await expect(focusTool).toHaveAttribute("aria-pressed", "true");
+  await expect(button(page, "선택 정보 열기")).toHaveCount(0);
+  const body = view.getByRole("textbox", { name: "노드 설명 (Markdown)" });
+  await expect(body).toBeFocused();
+  // Typed in the middle of the body, the caret stays where the typing is (FCV-086).
+  await body.evaluate((field) => field.setSelectionRange(5, 5));
+  await page.keyboard.type("\n둘째 줄 @부");
+  const list = page.getByRole("listbox", { name: "참조 제안" });
+  await expect(list.getByRole("option")).toHaveText(["@부두부두 밤"]);
+  expect(await body.evaluate((field) => [field.value, field.selectionStart])).toEqual(["## 시작\n둘째 줄 @부\n첫 줄 @부두", 13]);
+  await page.keyboard.press("Escape");
+  await expect(list).toHaveCount(0);
+  await expect(view).toBeVisible();
+  await view.getByRole("textbox", { name: "노드 제목" }).fill("대본 1 고침");
+
+  await button(view, "미리보기").click();
+  const preview = view.locator(".node-focus-preview");
+  await expect(preview.getByRole("heading", { name: "시작" })).toBeVisible();
+  await expect(preview.locator(".node-ref")).toHaveText(["@부", "@부두"]);
+  // A double-click in the preview writes again from there.
+  await preview.getByText("첫 줄").dblclick();
+  await expect(body).toBeFocused();
+  expect(await body.evaluate((field) => field.selectionStart)).toBeGreaterThanOrEqual(14);
+  await page.keyboard.press("Escape");
+  await expect(view).toHaveCount(0);
+  await expect(focusTool).toHaveAttribute("aria-pressed", "false");
+  const card = page.locator('[data-item-id="script"]');
+  await expect(card.locator(".scene-title")).toHaveText("대본 1 고침");
+  await expect(card.locator(".canvas-markdown")).toContainText("둘째 줄");
+  await expect.poll(async () => (await fixture.stored()).nodes[0]).toMatchObject({ title: "대본 1 고침", body: "## 시작\n둘째 줄 @부\n첫 줄 @부두" });
+
+  // A mention's 이동 in the preview opens the node it names in the mode.
+  await focusTool.click();
+  await button(view, "미리보기").click();
+  await preview.locator(".node-ref", { hasText: "@부두" }).click({ modifiers: ["ControlOrMeta"] });
+  await expect(view.getByRole("textbox", { name: "노드 제목" })).toHaveValue("부두 밤");
+  await page.keyboard.press("Escape");
+  await expect(view).toHaveCount(0);
+  await expect(page.locator('[data-item-id="dock"]')).toHaveClass(/is-selected/);
+});
+
 test.describe("interface language", () => {
   test.use({ storageState: { cookies: [], origins: [] } });
 

@@ -25,6 +25,7 @@ import { mergeOnto } from "../../shared/board-merge.js";
 import { sourceOffsetAt, textAt } from "./markdown.jsx";
 import { isIdleFor, useEditLocks, useOwnerView } from "./live-board.js";
 import { ImageCuration, imageStatus } from "./image-curation.jsx";
+import { NodeFocus } from "./node-focus.jsx";
 import { ContainerCard, NodeCard } from "./board-item.jsx";
 import { StoryEdge } from "./board-edge.jsx";
 import { edgeRoutes } from "../../shared/edge-route.js";
@@ -276,6 +277,7 @@ function ComponentMenu({ position, actions, close }) {
 // differs from the last saved revision, `reload` swaps in the stored board by remounting the editor.
 function BoardWorkspace({
   active, busy, path, projectPath, register, outlineTarget, toolbarTarget, colorMode, saveCopy, remote, reload, templates, onTemplates,
+  detailsOpen, setDetailsOpen,
 }) {
   // A save that stored inline images answers with their ids; the editor then drops the inline copies.
   const stored = useRef(null);
@@ -300,6 +302,8 @@ function BoardWorkspace({
   });
   const [notice, setNotice] = useState(active.reloaded ? reloadedNotice : "");
   const [editingId, setEditingId] = useState(null);
+  // 집중 편집 (FCV-103): the node whose title and body cover the canvas area.
+  const [focusEditId, setFocusEditId] = useState(null);
   // Focus inside 선택 정보: its one selected element is being edited there (FCV-042).
   const [panelFocus, setPanelFocus] = useState(false);
   const [live, setLive] = useState({});
@@ -381,6 +385,8 @@ function BoardWorkspace({
     setComponentMenu(null);
     setSelection({ items: [id], links: [] });
     setFocusing({ id });
+    // In 집중 편집 a mention's 이동 opens the named node there instead, and anything else leaves the mode.
+    setFocusEditId((open) => open && (kindOf(current.current, id) === "node" ? id : null));
   }, [current]);
   // @ref mentions on the cards resolve against these nodes, and their 이동 is `focus` (FCV-085).
   const refSrc = useCallback((file) => imageSrc(board, projectPath, file, { thumb: true }), [board, projectPath]);
@@ -400,7 +406,7 @@ function BoardWorkspace({
   // save of ours, so the stored revision is compared again before anything is swapped.
   const workspace = useRef(null);
   const idleState = useRef({});
-  idleState.current = { editing: editingId !== null, curating: curation !== null };
+  idleState.current = { editing: editingId !== null || focusEditId !== null, curating: curation !== null };
   const reloading = useRef(false);
   const selectionRef = useRef(selection);
   selectionRef.current = selection;
@@ -413,6 +419,7 @@ function BoardWorkspace({
     setSelection((kept) => kept.items.every(exists) && kept.links.every(exists)
       ? kept : { items: kept.items.filter(exists), links: kept.links.filter(exists) });
     setEditingId((id) => id && exists(id) ? id : null);
+    setFocusEditId((id) => id && exists(id) ? id : null);
     setNotice(reloadedNotice);
     return merged;
   };
@@ -447,12 +454,12 @@ function BoardWorkspace({
   // A renamed image (FCV-099) shows its name only in the image view, which loads it again.
   const refreshFile = useRef(null);
   refreshFile.current = () => { if (curation) setCurationRefresh((count) => count + 1); };
-  useEffect(() => { void checkRemote.current(); }, [editingId, curation]);
+  useEffect(() => { void checkRemote.current(); }, [editingId, curation, focusEditId]);
   // A field removed while focused fires no blur in every browser, so focus is read again on each new selection.
   const panel = useRef(null);
-  useEffect(() => { setPanelFocus(Boolean(panel.current?.contains(document.activeElement))); }, [selection]);
+  useEffect(() => { setPanelFocus(Boolean(panel.current?.contains(document.activeElement))); }, [selection, detailsOpen, focusEditId]);
   const panelTarget = selection.items.length + selection.links.length === 1 ? [...selection.items, ...selection.links] : [];
-  const editTarget = editingId ? [editingId] : panelFocus ? panelTarget : [];
+  const editTarget = focusEditId ? [focusEditId] : editingId ? [editingId] : panelFocus ? panelTarget : [];
   // What was just edited stays locked until its last change is saved, or an AI write landing in that moment
   // would meet the owner's pending save as a conflict (FCV-045); leaving editing saves at once.
   const lastTarget = useRef([]);
@@ -542,6 +549,20 @@ function BoardWorkspace({
   const selectedCount = selection.items.length + selection.links.length;
   const activeId = selectedCount === 1 ? selection.items[0] ?? selection.links[0] : null;
   const activeKind = activeId ? kindOf(board, activeId) : null;
+  // Something 선택 정보 can show: one element that exists, or several.
+  const shown = selectedCount > 0 && (!activeId || Boolean(activeKind));
+  const focused = focusEditId ? board.nodes.find((node) => node.id === focusEditId) : null;
+  // A node undone away under the mode ends it, or the canvas would stay without its keys and the lock held.
+  useEffect(() => { if (focusEditId && !focused) setFocusEditId(null); }, [focusEditId, focused]);
+  // 집중 편집 opens the node being edited on its card, or the one node selected alone.
+  const focusCandidate = editingId ?? (activeKind === "node" ? activeId : null);
+  function openFocusEdit(id) {
+    setEditingId(null);
+    setComponentMenu(null);
+    setExportMenu(false);
+    setSelection({ items: [id], links: [] });
+    setFocusEditId(id);
+  }
 
   const nodes = useMemo(() => {
     const dark = colorMode === "dark";
@@ -774,6 +795,7 @@ function BoardWorkspace({
         if (componentMenu) closeComponentMenu();
         else if (editingId) finishEditing();
         else if (exportMenu) setExportMenu(false);
+        else if (focusEditId) setFocusEditId(null);
         // The panel closes with the selection, unless the key belongs to a text field or a menu.
         else if (selectedCount && !event.target.closest?.("input,textarea,select,[contenteditable],[role=menu]")) {
           setSelection(emptySelection);
@@ -786,6 +808,8 @@ function BoardWorkspace({
       if (mod && (key === "z" || key === "y")) {
         event.preventDefault();
         invokeHistory(key === "y" || event.shiftKey ? "redo" : "undo");
+      } else if (focusEditId) {
+        // In 집중 편집 the canvas behind takes undo and redo only.
       } else if (mod && key === "d" && selection.items.length) {
         event.preventDefault();
         duplicate();
@@ -800,7 +824,7 @@ function BoardWorkspace({
 
   useEffect(() => {
     function handlesComponents(event) {
-      return !event.defaultPrevented && !busy && !curation && event.clipboardData &&
+      return !event.defaultPrevented && !busy && !curation && !focusEditId && event.clipboardData &&
         !event.target.closest?.("input,textarea,select,[contenteditable],[role=dialog]");
     }
 
@@ -1038,6 +1062,9 @@ function BoardWorkspace({
           <button type="button" className="board-tool icon-tool" onClick={() => invokeHistory("undo")} disabled={!canUndo} aria-label={t("실행 취소")} title={t("실행 취소")}>↶</button>
           <button type="button" className="board-tool icon-tool" onClick={() => invokeHistory("redo")} disabled={!canRedo} aria-label={t("다시 실행")} title={t("다시 실행")}>↷</button>
           <button type="button" className="board-tool" onClick={() => flow.fitView({ padding: 0.16, duration: 120 })}>{t("전체 보기")}</button>
+          <button type="button" className="board-tool" aria-pressed={Boolean(focused)} disabled={!focused && !focusCandidate}
+            title={focused ? t("집중 편집 끝내기 (Esc)") : focusCandidate ? t("이 노드를 크게 열어 고칩니다") : t("노드 하나를 선택하면 크게 열어 고칠 수 있습니다")}
+            onClick={() => focused ? setFocusEditId(null) : openFocusEdit(focusCandidate)}>{t("집중 편집")}</button>
           <div className="board-export">
             <button type="button" className="board-tool" aria-expanded={exportMenu} onClick={() => setExportMenu(!exportMenu)}>{t("내보내기")}</button>
             {exportMenu && <div className="board-export-menu">
@@ -1058,7 +1085,7 @@ function BoardWorkspace({
       )}
       {problem && <div className="board-notice error-text" role="alert">{t(problem)}</div>}
 
-      <div className="board-main">
+      <div className={`board-main${focused ? " has-focus" : ""}`}>
       <div className="board-surface" ref={surface}
         onPointerMove={(event) => { pointer.current = { x: event.clientX, y: event.clientY }; }}
         onPointerLeave={() => { pointer.current = null; }}
@@ -1144,15 +1171,23 @@ function BoardWorkspace({
         </div>
       </div>
 
-      {selectedCount > 0 && (!activeId || activeKind) && (
+      {!focused && !detailsOpen && (
+        // 선택 정보 opens and folds only by hand, whatever is selected, and starts folded (FCV-103).
+        <button type="button" className="details-handle" aria-label={t("선택 정보 열기")} title={t("선택 정보 열기")}
+          aria-expanded={false} onClick={() => setDetailsOpen(true)}>
+          <span aria-hidden="true">‹</span>{t("선택 정보")}
+        </button>
+      )}
+      {!focused && detailsOpen && (
         <aside className="selection-panel" aria-label={t("선택 정보")} inert={busy ? "" : undefined} ref={panel}
           onFocus={() => setPanelFocus(true)}
           onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setPanelFocus(false); }}>
           <header className="selection-head">
             {activeKind
               ? <SelectionTitle key={activeId} board={board} id={activeId} kind={activeKind} update={update} />
-              : <div className="selection-title"><h2>{t("{count}개 선택됨", { count: selectedCount })}</h2></div>}
-            <button type="button" className="quiet" aria-label={t("선택 정보 닫기")} onClick={() => setSelection(emptySelection)}>{t("닫기")}</button>
+              : <div className="selection-title"><h2>{shown ? t("{count}개 선택됨", { count: selectedCount }) : t("선택 정보")}</h2></div>}
+            <button type="button" className="quiet" aria-label={t("선택 정보 접기")} title={t("선택 정보 접기")} aria-expanded
+              onClick={() => setDetailsOpen(false)}>{t("접기")} <span aria-hidden="true">›</span></button>
           </header>
           <div className="selection-body">
             {activeKind ? (
@@ -1167,6 +1202,8 @@ function BoardWorkspace({
                 setEnd={(id, on) => edit((document) => setEnd(document, id, on))}
                 reveal={focus}
                 remove={removeSelection} />
+            ) : !shown ? (
+              <p className="selection-empty">{t("노드나 연결을 선택하면 여기에서 고칠 수 있습니다.")}</p>
             ) : (
               <div className="selection-actions">
                 {selection.items.filter((id) => kindOf(board, id) === "node").length >= 2 &&
@@ -1177,6 +1214,7 @@ function BoardWorkspace({
           </div>
         </aside>
       )}
+      {focused && <NodeFocus key={focused.id} node={focused} update={update} close={() => setFocusEditId(null)} />}
       </div>
 
       {outlineTarget && createPortal(

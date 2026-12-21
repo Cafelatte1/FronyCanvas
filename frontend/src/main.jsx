@@ -159,6 +159,8 @@ function App() {
   const startAt = useRef(window.location.hash.match(/^#\/([\w-]+)(?:\/([\w-]+))?$/));
   const [restoring, setRestoring] = useState(Boolean(startAt.current));
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  // 선택 정보 starts folded and opens only by hand, staying as it is from canvas to canvas (FCV-103).
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const [outlineTarget, setOutlineTarget] = useState(null);
   const [toolbarTarget, setToolbarTarget] = useState(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -782,7 +784,8 @@ function App() {
                   path={activePath} projectPath={base} register={register}
                   outlineTarget={outlineTarget} toolbarTarget={toolbarTarget}
                   colorMode={colorMode} saveCopy={saveCopy} templates={project.templates} onTemplates={setTemplates}
-                  remote={remoteEtag} reload={(next) => reloadCanvas(active.id, next)} />
+                  remote={remoteEtag} reload={(next) => reloadCanvas(active.id, next)}
+                  detailsOpen={detailsOpen} setDetailsOpen={setDetailsOpen} />
               </div>
             ) : (
               <>
