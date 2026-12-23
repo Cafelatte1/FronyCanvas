@@ -6,7 +6,6 @@ import { BoardEditor } from "./board-editor.jsx";
 import { loadBoard } from "./board-model.js";
 import { MarkdownText } from "./markdown.jsx";
 import { ProjectTemplates } from "./project-templates.jsx";
-import { sketchFontCss } from "./sketch-fonts.js";
 import { cardFontCss } from "./card-fonts.js";
 import { downloadProject, exampleProject, exampleProjectEnglish } from "./project-files.js";
 import { ActionMenu } from "./action-menu.jsx";
@@ -621,7 +620,7 @@ function App() {
 
   return (
     <div className="workspace">
-      <style>{`${sketchFontCss}\n${cardFontCss}`}</style>
+      <style>{cardFontCss}</style>
       <header className="app-header">
         <div className="brand">
           <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true">

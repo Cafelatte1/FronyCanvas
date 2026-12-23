@@ -372,6 +372,52 @@ test("dark outlines are readable, rounded, and exported in the artwork ink", asy
   expect(await readFile(await file.path(), "utf8")).toContain('stroke="#101010"');
 });
 
+test("writes everything in Gaegu, on screen and in exports, and falls back to Gowun Dodum for what it lacks (FCV-111)", async ({ page, request }) => {
+  const name = `글꼴 ${Date.now()}`;
+  const boards = {
+    plain: boardV2({
+      nodes: [node("a", "첫 장면", { body: "## 개요\n문을 연다", type: "장면" })], layout: { a: { x: 80, y: 140, height: 240 } },
+    }),
+    rare: boardV2({
+      nodes: [node("a", "뷁의 장면", { body: "쀍을 본다" })], layout: { a: { x: 80, y: 140, height: 240 } },
+    }),
+  };
+  // The faces an exported SVG carries, whether one of them draws 뷁, and the families its text asks for.
+  const exportFonts = async () => {
+    const exported = page.waitForEvent("download");
+    await tool(page, "내보내기").click();
+    await button(page, "SVG 이미지").click();
+    const svg = (await readFile(await (await exported).path(), "utf8")).replaceAll("&quot;", '"');
+    return {
+      faces: new Set([...svg.matchAll(/@font-face \{ font-family: "([^"]+)".*?font-weight: (\d+)/g)].map((face) => `${face[1]} ${face[2]}`)),
+      rare: [...svg.matchAll(/font-family: "Gowun Dodum".*?unicode-range: ([^;]+);/g)].some((face) => face[1].split(",").some((part) => {
+        const [start, end = start] = part.slice(2).split("-").map((code) => parseInt(code, 16));
+        return start <= 0xbdc1 && 0xbdc1 <= end;
+      })),
+      text: new Set([...svg.matchAll(/<text[^>]* font-family=""?([^",]+)/g)].map((match) => match[1])),
+    };
+  };
+  const loaded = () => page.evaluate(async () => {
+    await document.fonts.ready;
+    return [...new Set([...document.fonts].filter((face) => face.status === "loaded").map((face) => face.family.replace(/"/g, "")))].sort();
+  });
+
+  await canvasWith(request, `${name} 가`, boards.plain);
+  await open(page, `${name} 가`, "Board");
+  await expect.poll(loaded).toContain("Gaegu Text");
+  const plain = await exportFonts();
+  expect([...plain.text]).toEqual(["Gaegu Text"]);
+  // Gowun Dodum goes in for "…" and "•" alone, which any cut line or list draws.
+  expect([...plain.faces].sort()).toEqual(["Gaegu Text 400", "Gaegu Text 700", "Gowun Dodum 400"]);
+  expect(plain.rare).toBe(false);
+
+  await canvasWith(request, `${name} 나`, boards.rare);
+  await open(page, `${name} 나`, "Board");
+  await expect.poll(() => page.evaluate(() => document.fonts.check('400 14px "Gowun Dodum"', "뷁쀍"))).toBe(true);
+  await expect.poll(loaded).toEqual(["Gaegu", "Gaegu Text", "Gowun Dodum"]);
+  expect((await exportFonts()).rare).toBe(true);
+});
+
 test("scene text edits in place and its separate settings persist", async ({ page, request }, info) => {
   const name = "Inline test " + info.project.name;
   const project = await (await request.post("/api/projects", { data: { name } })).json();
@@ -393,9 +439,9 @@ test("scene text edits in place and its separate settings persist", async ({ pag
   await scene.getByRole("textbox", { name: "노드 설명 (Markdown)" }).fill(markdown);
   await page.keyboard.press("Escape");
   await expect(scene.locator("svg.component-outline path")).toHaveAttribute("d", /C/);
-  // Card text is in the Excalidraw sketch font; the app around it keeps Gaegu and Gowun Dodum (FCV-034).
-  await expect(scene.locator(".scene-title")).toHaveCSS("font-family", /^"?FronyCanvasSketch/);
-  await expect(scene.locator(".canvas-markdown")).toHaveCSS("font-family", /^"?FronyCanvasSketch/);
+  // Everything is written in Gaegu, running text in its scaled family, Gowun Dodum filling in (FCV-111).
+  await expect(scene.locator(".scene-title")).toHaveCSS("font-family", /^"?Gaegu Text"?, "?Gowun Dodum/);
+  await expect(scene.locator(".canvas-markdown")).toHaveCSS("font-family", /^"?Gaegu Text"?, "?Gowun Dodum/);
   await expect(page.locator(".brand-name")).toHaveCSS("font-family", /^Gaegu/);
   // The version reads in the same hand font, on the name's baseline.
   await expect(page.locator(".brand-version")).toHaveCSS("font-family", /^Gaegu/);
@@ -1186,10 +1232,10 @@ for (const theme of ["light", "dark"]) {
       await document.fonts.ready;
       const loaded = (family) => [...document.fonts].some((face) =>
         face.family.replace(/"/g, "") === family && face.status === "loaded");
-      return loaded("Gaegu") && loaded("Gowun Dodum") && loaded("FronyCanvasSketch") &&
-        document.fonts.check('400 25px FronyCanvasSketch', "눈보라 속 조난") &&
-        document.fonts.check('400 14px FronyCanvasSketch', "길을 잃은 주인공이 헤맨다") &&
-        document.fonts.check('400 14px "Gowun Dodum"', "선택 정보");
+      return loaded("Gaegu") && loaded("Gaegu Text") &&
+        document.fonts.check('700 25px "Gaegu Text"', "눈보라 속 조난") &&
+        document.fonts.check('400 14px "Gaegu Text"', "길을 잃은 주인공이 헤맨다") &&
+        document.fonts.check('400 14px "Gaegu Text"', "선택 정보");
     })).toBe(true);
 
     // The image view (FCV-024, one screen since FCV-072): header, buttons, tiles, metadata labels and values.
@@ -3211,7 +3257,7 @@ test("a node selected alone shows its toolbar, whose buttons work without editin
   await fit.hover();
   await expect.poll(() => fit.evaluate((element) => {
     const tip = getComputedStyle(element, "::after");
-    return [tip.content, tip.opacity, /Gowun Dodum/.test(tip.fontFamily)];
+    return [tip.content, tip.opacity, /^"?Gaegu Text/.test(tip.fontFamily)];
   }), { timeout: 1000 }).toEqual(['"높이 맞춤"', "1", true]);
 
   await fit.click();

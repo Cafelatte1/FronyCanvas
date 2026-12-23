@@ -6,16 +6,13 @@ import { BoardIcon } from "./board-icons.jsx";
 import { locale, t } from "./i18n.js";
 import { MarkdownText } from "./markdown.jsx";
 import { RefStrip, useRefSuggest } from "./node-refs.jsx";
-import { sketchFontFamily } from "./sketch-fonts.js";
 import { canvasInk, rectangleRadius, sceneRadius, sketchShape } from "./sketch-shapes.js";
 
 const fonts = {
-  handwritten: `${sketchFontFamily}, cursive, sans-serif`,
+  handwritten: "var(--font-body)",
   sans: "system-ui, sans-serif",
   mono: "ui-monospace, monospace",
 };
-// Node cards write the handwritten option in the Excalidraw sketch font, titles and body alike (FCV-034).
-const sceneBodyFont = "var(--font-sketch)";
 // Cards and container headers show at most this many props; the inspector shows them all.
 export const visibleProps = 4;
 
@@ -267,7 +264,6 @@ export const NodeCard = memo(function NodeCard({ data, selected, isConnectable, 
   const { id } = node;
   const { width, height, roughness, strokeWidth } = look;
   const connectable = isConnectable && !editing;
-  const handwritten = !fonts[look.fontFamily] || look.fontFamily === "handwritten";
   const fontSize = look.fontSize ?? 18;
   const textSizes = nodeTextSizes(look);
   const color = look.color ? canvasInk(look.color, dark) : undefined;
@@ -318,10 +314,10 @@ export const NodeCard = memo(function NodeCard({ data, selected, isConnectable, 
       <NodeResizer isVisible={selected && !editing} minWidth={24} minHeight={20}
         handleClassName="board-resize-handle" lineClassName="board-resize-edge" />
       <FlowHandles connectable={connectable}>
-        <article className={`scene-card${handwritten ? " hand" : ""}`} style={{
+        <article className={`scene-card`} style={{
           transform: look.angle ? `rotate(${look.angle}deg)` : undefined,
           color, fontSize,
-          fontFamily: handwritten ? sceneBodyFont : fonts[look.fontFamily],
+          fontFamily: fonts[look.fontFamily] ?? fonts.handwritten,
           textAlign: look.textAlign ?? "left",
           "--scene-title-size": `${textSizes.title}px`,
           "--scene-body-size": `${textSizes.body}px`,

@@ -31,10 +31,10 @@
   --find-current: #FF9A4D;
   --find-ink: #2A2520;
   --backdrop: #2A252066;
-  --font-hand: Gaegu, cursive;
-  /* Node and container text on the canvas: Excalidraw's Excalifont with its Xiaolai Hangul fallback (FCV-034). */
-  --font-sketch: FronyCanvasSketch, Gaegu, cursive;
-  --font-body: "Gowun Dodum", system-ui, sans-serif;
+  /* All text is Gaegu, with Gowun Dodum only for the characters it lacks: headings in the plain family, the rest
+     in the scaled one that card-fonts.js defines (FCV-111). */
+  --font-hand: Gaegu, "Gowun Dodum", system-ui, sans-serif;
+  --font-body: "Gaegu Text", "Gowun Dodum", system-ui, sans-serif;
   font-family: var(--font-body);
   color: var(--ink);
   background: var(--desk);
@@ -292,7 +292,7 @@ body { margin: 0; }
 .notes-head { display: flex; justify-content: space-between; align-items: end; gap: 15px; margin-bottom: 15px; flex-wrap: wrap; }
 .notes-head h2 { margin: 4px 0 0; font-family: var(--font-hand); font-weight: 700; font-size: 34px; line-height: 1.05; }
 .notes textarea, .markdown { width: 100%; min-height: 325px; padding: 20px; line-height: 1.65; }
-.notes textarea { resize: vertical; font-family: ui-monospace, monospace; }
+.notes textarea { resize: vertical; }
 .templates { padding-top: 0; }
 .templates-count { color: var(--muted); font-size: 14px; }
 .templates-hint, .templates-empty, .template-meta { margin: 0 0 12px; color: var(--muted); font-size: 14px; }
