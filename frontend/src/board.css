@@ -150,7 +150,6 @@
 }
 .scene-card-head { display: flex; align-items: flex-start; gap: 8px; justify-content: space-between; }
 .scene-title { flex: 1; min-width: 0; font-size: var(--scene-title-size); line-height: 1.1; overflow-wrap: anywhere; }
-.scene-card.hand .scene-title { font-family: var(--font-sketch); font-weight: 400; }
 .scene-card-head + .card-meta { margin-top: -2px; }
 .card-meta { display: grid; gap: 4px; justify-items: start; min-width: 0; }
 .type-chip {
@@ -216,7 +215,7 @@
   background: var(--card); border-bottom: 1.5px dashed var(--line);
 }
 .container-title {
-  flex: 1; min-width: 0; font-family: var(--font-sketch); font-weight: 400; font-size: 24px; line-height: 1;
+  flex: 1; min-width: 0; font-weight: 700; font-size: 24px; line-height: 1;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .container-folder > .prop-rows { padding: 0 10px; }
@@ -239,7 +238,6 @@
 .workspace .node-inline-title {
   flex: 1; overflow: hidden; font-size: var(--scene-title-size); font-weight: 700; line-height: 1.1; overflow-wrap: anywhere;
 }
-.scene-card.hand .node-inline-title { font-family: var(--font-sketch); font-weight: 400; }
 .node-inline-title::placeholder { color: var(--muted); }
 .node-inline-body { flex: 1; min-height: calc(var(--scene-body-size) * 1.55 * 2); font-size: var(--scene-body-size); line-height: 1.55; }
 .node-body-count {
@@ -475,7 +473,7 @@
 .board-main.has-focus .board-status { z-index: 21; }
 .node-focus-head { flex: none; display: flex; align-items: center; gap: 12px; }
 .workspace .node-focus-head input.node-focus-title {
-  flex: 1; min-width: 0; padding: 4px 8px; font: 30px/1.2 var(--font-sketch); color: inherit;
+  flex: 1; min-width: 0; padding: 4px 8px; font: 30px/1.2 var(--font-body); color: inherit;
   background: transparent; border: 1.5px solid transparent; border-radius: 8px;
 }
 .workspace .node-focus-head input.node-focus-title:hover { border-color: var(--line); }
@@ -489,7 +487,7 @@
 .workspace .node-focus-modes button[aria-pressed=true] { background: var(--ink); color: var(--card); }
 .node-focus-text {
   flex: 1; min-height: 0; width: 100%; margin: 0; padding: 14px 16px; overflow: auto; scrollbar-width: thin;
-  font: 19px/1.6 var(--font-sketch); color: inherit; background: var(--card);
+  font: 19px/1.6 var(--font-body); color: inherit; background: var(--card);
   border: 1.5px dashed var(--line); border-radius: 10px;
 }
 .workspace .node-focus-body { resize: none; }

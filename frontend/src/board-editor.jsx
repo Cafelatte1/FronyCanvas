@@ -519,7 +519,7 @@ function BoardWorkspace({
   }), [flowStore, viewChanged]);
   // While a zoom runs, by wheel, pinch, the buttons or a fit, the canvas keeps the picture it drew and scales it,
   // and draws itself again 200 ms after the last step: each step would otherwise draw every body again in the
-  // sketch font, which dropped a fifth of the frames on a 90-node canvas (FCV-088). Panning draws nothing again.
+  // card text, which dropped a fifth of the frames on a 90-node canvas (FCV-088). Panning draws nothing again.
   useEffect(() => {
     let timer;
     const unsubscribe = flowStore.subscribe((state, previous) => {
