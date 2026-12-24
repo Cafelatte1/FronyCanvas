@@ -31,8 +31,9 @@
   --find-current: #FF9A4D;
   --find-ink: #2A2520;
   --backdrop: #2A252066;
-  /* All text is Gaegu, with Gowun Dodum only for the characters it lacks: headings in the plain family, the rest
-     in the scaled one that card-fonts.js defines (FCV-111). */
+  /* Card and container text on the canvas is in the sketch font (FCV-113). All other text is Gaegu: headings in the
+     plain family, the rest in the scaled one that card-fonts.js defines. Gowun Dodum fills in for both (FCV-111). */
+  --font-sketch: FronyCanvasSketch, "Gowun Dodum", system-ui, sans-serif;
   --font-hand: Gaegu, "Gowun Dodum", system-ui, sans-serif;
   --font-body: "Gaegu Text", "Gowun Dodum", system-ui, sans-serif;
   font-family: var(--font-body);

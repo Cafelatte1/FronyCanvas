@@ -372,14 +372,14 @@ test("dark outlines are readable, rounded, and exported in the artwork ink", asy
   expect(await readFile(await file.path(), "utf8")).toContain('stroke="#101010"');
 });
 
-test("writes everything in Gaegu, on screen and in exports, and falls back to Gowun Dodum for what it lacks (FCV-111)", async ({ page, request }) => {
+test("writes card text in the sketch font and the rest in Gaegu, on screen and in exports, with Gowun Dodum for what they lack (FCV-111, FCV-113)", async ({ page, request }) => {
   const name = `글꼴 ${Date.now()}`;
   const boards = {
     plain: boardV2({
       nodes: [node("a", "첫 장면", { body: "## 개요\n문을 연다", type: "장면" })], layout: { a: { x: 80, y: 140, height: 240 } },
     }),
     rare: boardV2({
-      nodes: [node("a", "뷁의 장면", { body: "쀍을 본다" })], layout: { a: { x: 80, y: 140, height: 240 } },
+      nodes: [node("a", "뷁의 장면", { body: "숲 → 강", type: "뷁" })], layout: { a: { x: 80, y: 140, height: 240 } },
     }),
   };
   // The faces an exported SVG carries, whether one of them draws 뷁, and the families its text asks for.
@@ -404,18 +404,35 @@ test("writes everything in Gaegu, on screen and in exports, and falls back to Go
 
   await canvasWith(request, `${name} 가`, boards.plain);
   await open(page, `${name} 가`, "Board");
-  await expect.poll(loaded).toContain("Gaegu Text");
+  await expect.poll(loaded).toContain("FronyCanvasSketch");
   const plain = await exportFonts();
-  expect([...plain.text]).toEqual(["Gaegu Text"]);
-  // Gowun Dodum goes in for "…" and "•" alone, which any cut line or list draws.
-  expect([...plain.faces].sort()).toEqual(["Gaegu Text 400", "Gaegu Text 700", "Gowun Dodum 400"]);
+  // The card in the sketch font, its type chip in Gaegu; Gowun Dodum goes in for the "…" that ends a cut label.
+  expect([...plain.text].sort()).toEqual(["FronyCanvasSketch", "Gaegu Text"]);
+  expect([...plain.faces].sort()).toEqual(["FronyCanvasSketch 400", "Gaegu Text 400", "Gowun Dodum 400"]);
   expect(plain.rare).toBe(false);
 
   await canvasWith(request, `${name} 나`, boards.rare);
   await open(page, `${name} 나`, "Board");
-  await expect.poll(() => page.evaluate(() => document.fonts.check('400 14px "Gowun Dodum"', "뷁쀍"))).toBe(true);
-  await expect.poll(loaded).toEqual(["Gaegu", "Gaegu Text", "Gowun Dodum"]);
+  await expect.poll(() => page.evaluate(() => document.fonts.check('400 14px "Gowun Dodum"', "뷁→"))).toBe(true);
+  await expect.poll(loaded).toEqual(["FronyCanvasSketch", "Gaegu", "Gaegu Text", "Gowun Dodum"]);
   expect((await exportFonts()).rare).toBe(true);
+});
+
+test("a connection's label box fits its text once the label's font has arrived (FCV-113)", async ({ page, request }) => {
+  const name = `연결 이름 ${Date.now()}`;
+  await canvasWith(request, name, boardV2({
+    nodes: [node("a", "첫 장면"), node("b", "다음 장면")], edges: [edge("ab", "a", "b", { title: "아침이 온다, 이윽고" })],
+    layout: { a: { x: 80, y: 140 }, b: { x: 620, y: 140 } },
+  }));
+  await page.route("**/*.woff2", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    await route.continue();
+  });
+  await open(page, name, "Board");
+  const spare = () => page.locator(".react-flow__edge-textwrapper").evaluate((label) =>
+    document.fonts.check('12px "Gaegu Text"', label.textContent)
+      && Math.round(label.querySelector("rect").getBBox().width - label.querySelector("text").getBBox().width));
+  await expect.poll(spare).toBe(16);
 });
 
 test("scene text edits in place and its separate settings persist", async ({ page, request }, info) => {
@@ -439,9 +456,9 @@ test("scene text edits in place and its separate settings persist", async ({ pag
   await scene.getByRole("textbox", { name: "노드 설명 (Markdown)" }).fill(markdown);
   await page.keyboard.press("Escape");
   await expect(scene.locator("svg.component-outline path")).toHaveAttribute("d", /C/);
-  // Everything is written in Gaegu, running text in its scaled family, Gowun Dodum filling in (FCV-111).
-  await expect(scene.locator(".scene-title")).toHaveCSS("font-family", /^"?Gaegu Text"?, "?Gowun Dodum/);
-  await expect(scene.locator(".canvas-markdown")).toHaveCSS("font-family", /^"?Gaegu Text"?, "?Gowun Dodum/);
+  // Card text is in the sketch font, the app around it in Gaegu, Gowun Dodum filling in (FCV-113).
+  await expect(scene.locator(".scene-title")).toHaveCSS("font-family", /^"?FronyCanvasSketch"?, "?Gowun Dodum/);
+  await expect(scene.locator(".canvas-markdown")).toHaveCSS("font-family", /^"?FronyCanvasSketch"?, "?Gowun Dodum/);
   await expect(page.locator(".brand-name")).toHaveCSS("font-family", /^Gaegu/);
   // The version reads in the same hand font, on the name's baseline.
   await expect(page.locator(".brand-version")).toHaveCSS("font-family", /^Gaegu/);
@@ -1232,9 +1249,9 @@ for (const theme of ["light", "dark"]) {
       await document.fonts.ready;
       const loaded = (family) => [...document.fonts].some((face) =>
         face.family.replace(/"/g, "") === family && face.status === "loaded");
-      return loaded("Gaegu") && loaded("Gaegu Text") &&
-        document.fonts.check('700 25px "Gaegu Text"', "눈보라 속 조난") &&
-        document.fonts.check('400 14px "Gaegu Text"', "길을 잃은 주인공이 헤맨다") &&
+      return loaded("Gaegu") && loaded("Gaegu Text") && loaded("FronyCanvasSketch") &&
+        document.fonts.check('400 25px FronyCanvasSketch', "눈보라 속 조난") &&
+        document.fonts.check('400 14px FronyCanvasSketch', "길을 잃은 주인공이 헤맨다") &&
         document.fonts.check('400 14px "Gaegu Text"', "선택 정보");
     })).toBe(true);
 
