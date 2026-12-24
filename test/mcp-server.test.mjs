@@ -235,7 +235,7 @@ test("a full flow: list, read, one edit with refs, read again, one history entry
     // On the first revision, removing a node added since conflicts with that addition and writes nothing;
     // a revision the server never handed out is stale.
     const clash = await call(client, "edit_canvas", { project_id: project.id, canvas_id: canvas.id, revision: first.value.revision, changes: { remove: [created.c] } });
-    assert.deepEqual([clash.isError, clash.value.code, clash.value.retryable, clash.value.next_tool], [true, "edit_conflict", true, "read_canvas"]);
+    assert.deepEqual([clash.isError, clash.value.code, clash.value.retryable, clash.value.next_tool], [true, "edit_conflict", true, "edit_canvas"]);
     assert.deepEqual(clash.value.conflicts.find((item) => item.id === created.c).parts.sort(), ["body", "exists", "props", "title"]);
     const stale = await call(client, "edit_canvas", { project_id: project.id, canvas_id: canvas.id, revision: "0".repeat(64), changes: { remove: [created.c] } });
     assert.deepEqual([stale.isError, stale.value.code, stale.value.retryable, stale.value.next_tool], [true, "stale_revision", true, "read_canvas"]);
@@ -638,6 +638,137 @@ test("a tool call and the write it causes are one JSON log line each, tied by th
 });
 
 // Stress (FCV-045): many AI calls at once, all on the revision they read before any of them landed.
+test("a revision never lets a write replace what its holder has not seen, and the refusal shows it (FCV-112)", async () => {
+  const project = await rest("", "POST", { name: "함께 쓰기" });
+  const one = await connect(mockTokens.oauth);
+  const two = await connect(mockTokens.key);
+  const seeded = async () => {
+    const canvas = await rest(`/${project.id}/canvases`, "POST", {
+      name: "1막", board: { ...emptyBoard(), nodes: ["a", "b"].map((id) => ({ id, title: `장면 ${id}`, body: `${id} 처음 본문`, props: [{ key: "mood", value: id }] })).concat({ id: "blank", title: "빈 장면", body: "", props: [] }) },
+    });
+    const ids = { project_id: project.id, canvas_id: canvas.id };
+    const edit = (client, revision, changes) => call(client, "edit_canvas", { ...ids, revision, changes });
+    const read = async (client, args = {}) => (await call(client, "read_canvas", { ...ids, ...args })).value;
+    const stored = async (id) => (await rest(`/${project.id}/canvases/${canvas.id}`)).nodes.find((node) => node.id === id);
+    return { ids, edit, read, stored };
+  };
+  const ok = (result) => { assert.equal(result.isError, false, JSON.stringify(result.value)); return result.value; };
+  try {
+    // The other AI's change between the read and an own edit elsewhere stays unseen on the revision that edit returns.
+    for (const [change, parts, replace] of [
+      [{ body: "다른 AI의 본문" }, ["body"], { update_nodes: [{ id: "a", body: "옛 기억" }] }],
+      [{ props: [{ key: "ref", value: "harbour" }] }, ["props"], { update_nodes: [{ id: "a", props: [{ key: "mood", value: "옛 기억" }] }] }],
+      [{ title: "다른 AI의 제목" }, ["title"], { update_nodes: [{ id: "a", title: "옛 기억" }] }],
+      [{ body: "다른 AI의 본문" }, ["body"], { remove: ["a"] }],
+    ]) {
+      const { edit, read, stored } = await seeded();
+      const { revision } = await read(one);
+      ok(await edit(two, revision, { update_nodes: [{ id: "a", ...change }] }));
+      const own = ok(await edit(one, revision, { update_nodes: [{ id: "b", body: "내 본문" }] }));
+      assert.deepEqual(own.changed_since_read, [{ id: "a", parts }]);
+      const refused = await edit(one, own.revision, replace);
+      assert.deepEqual([refused.value.code, refused.value.conflicts], ["edit_conflict", [{ id: "a", parts }]]);
+      assert.deepEqual(refused.value.current, [{ id: "a", ...change }]);
+      assert.deepEqual((({ title, body, props }) => ({ title, body, props }))(await stored("a")), { title: "장면 a", body: "a 처음 본문", props: [{ key: "mood", value: "a" }], ...change });
+      // What it wrote itself counts as seen, and the refusal's own revision is enough to redo the change.
+      const again = ok(await edit(one, own.revision, { update_nodes: [{ id: "b", body: "내 본문, 고침" }] }));
+      assert.equal(again.changed_since_read, undefined);
+      assert.deepEqual((await edit(one, again.revision, replace)).value.conflicts, [{ id: "a", parts }]);
+      ok(await edit(one, refused.value.revision, replace));
+    }
+
+    // A partial read does not show the bodies it leaves out: no whole body over them, but edits, an empty body,
+    // a deletion and a body read by itself go ahead.
+    const { ids, edit, read, stored } = await seeded();
+    const structure = await read(one, { bodies: [] });
+    const unread = await edit(one, structure.revision, { update_nodes: [{ id: "a", body: "읽지 않고 씀" }] });
+    assert.deepEqual([unread.value.code, unread.value.retryable, unread.value.current], ["not_read", true, [{ id: "a", body: "a 처음 본문" }]]);
+    ok(await edit(one, structure.revision, { update_nodes: [{ id: "a", edits: [{ old_text: "처음", new_text: "다음" }] }, { id: "blank", body: "첫 글" }] }));
+    assert.equal((await stored("a")).body, "a 다음 본문");
+    const picked = await read(one, { bodies: ["a"] });
+    ok(await edit(one, picked.revision, { update_nodes: [{ id: "a", body: "읽고 씀" }] }));
+    assert.equal((await edit(one, picked.revision, { update_nodes: [{ id: "b", body: "읽지 않고 씀" }] })).value.code, "not_read");
+    ok(await edit(one, picked.revision, { remove: ["b"] }));
+
+    // known_revision carries what was read before into a partial read, and an unchanged one stays short.
+    const full = await read(one);
+    const later = await read(one, { bodies: [], known_revision: full.revision });
+    assert.deepEqual(later, { revision: full.revision, unchanged: true, view: null, nodes: [] });
+    ok(await edit(two, full.revision, { add_nodes: [{ title: "새 장면" }], update_nodes: [{ id: "blank", body: "다른 AI의 글" }] }));
+    const carried = await read(one, { bodies: [], known_revision: full.revision });
+    ok(await edit(one, carried.revision, { update_nodes: [{ id: "a", body: "전에 읽은 것" }] }));
+    assert.deepEqual((await edit(one, carried.revision, { update_nodes: [{ id: "blank", body: "옛 기억" }] })).value.current, [{ id: "blank", body: "다른 AI의 글" }]);
+
+    // A body never read that another then changed counts as changed: deleting it is refused too, also after an own edit.
+    {
+      const other = await seeded();
+      const part = await other.read(one, { bodies: [] });
+      ok(await other.edit(two, part.revision, { update_nodes: [{ id: "a", edits: [{ old_text: "처음", new_text: "새" }] }] }));
+      const own = ok(await other.edit(one, part.revision, { update_nodes: [{ id: "b", title: "내 제목" }] }));
+      assert.deepEqual(own.changed_since_read, [{ id: "a", parts: ["body"] }]);
+      assert.deepEqual((await other.edit(one, own.revision, { remove: ["a"] })).value.current, [{ id: "a", body: "a 새 본문" }]);
+      // Edits in a body someone else changed do not show the rest of it.
+      const edits = ok(await other.edit(one, own.revision, { update_nodes: [{ id: "a", edits: [{ old_text: "새", new_text: "헌" }] }] }));
+      assert.equal((await other.edit(one, edits.revision, { update_nodes: [{ id: "a", body: "덮음" }] })).value.code, "edit_conflict");
+      // What it created and wrote whole it may go on changing without a read.
+      const made = ok(await other.edit(one, part.revision, { add_nodes: [{ ref: "n", title: "내 장면", body: "내 글" }] }));
+      const more = ok(await other.edit(one, made.revision, { update_nodes: [{ id: made.created.n, body: "내 글, 고침" }] }));
+      ok(await other.edit(one, more.revision, { update_nodes: [{ id: made.created.n, body: "또 고침", title: "제목도" }] }));
+      // Containers, places and the start are guarded the same way.
+      const base = await other.read(one);
+      const box = ok(await other.edit(one, base.revision, { add_containers: [{ ref: "box", title: "묶음", children: ["a"] }], start: "a" }));
+      ok(await other.edit(two, box.revision, { place_nodes: [{ node: "b", container: box.created.box }], start: "b" }));
+      const away = ok(await other.edit(one, box.revision, { update_nodes: [{ id: "blank", title: "딴 데" }] }));
+      const place = await other.edit(one, away.revision, { release_nodes: ["b"] });
+      assert.deepEqual([place.value.code, place.value.current.some((item) => item.id === box.created.box && item.children.length === 2)], ["edit_conflict", true]);
+      assert.deepEqual((await other.edit(one, away.revision, { start: "blank" })).value.current, [{ id: null, start: "b" }]);
+      // A refusal writes nothing.
+      const { revision: before } = await other.read(two);
+      await other.edit(one, away.revision, { start: null });
+      assert.equal((await other.read(two)).revision, before);
+    }
+
+    // A body not read stays unread on the canvas its node moves to.
+    {
+      const from = await seeded();
+      const to = await seeded();
+      const source = await from.read(one, { bodies: [] });
+      const target = await to.read(one);
+      const moved = ok(await call(one, "move_nodes", { project_id: project.id, from_canvas_id: from.ids.canvas_id, from_revision: source.revision, to_canvas_id: to.ids.canvas_id, to_revision: target.revision, ids: ["a"] }));
+      assert.equal((await to.edit(one, moved.to_revision, { update_nodes: [{ id: moved.ids.a, body: "덮음" }] })).value.code, "not_read");
+      ok(await to.edit(one, moved.to_revision, { update_nodes: [{ id: "b", body: "읽은 글" }] }));
+    }
+
+    // Revisions from a search and from the history show no whole body either.
+    const found = (await call(one, "find_text", { ...ids, query: "전에" })).value;
+    assert.equal((await edit(one, found.revision, { update_nodes: [{ id: "a", body: "덮음" }] })).value.code, "not_read");
+    const versions = (await call(one, "list_canvas_versions", ids)).value;
+    assert.equal((await edit(one, versions.revision, { update_nodes: [{ id: "a", body: "덮음" }] })).value.code, "stale_revision");
+
+    // A text too long for the refusal is left out of it, and stays unseen on its revision.
+    const long = "긴 글 ".repeat(3000);
+    await rest(`/${project.id}/canvases`, "POST", { name: "긴 글", board: { ...emptyBoard(), nodes: [{ id: "a", title: "가", body: long, props: [] }] } }).then(async (canvas) => {
+      const at = { project_id: project.id, canvas_id: canvas.id };
+      const { revision } = (await call(one, "read_canvas", { ...at, bodies: [] })).value;
+      const refused = (await call(one, "edit_canvas", { ...at, revision, changes: { update_nodes: [{ id: "a", body: "짧게" }] } })).value;
+      assert.deepEqual([refused.code, refused.current, refused.next_tool], ["not_read", [], "read_canvas"]);
+      assert.equal((await call(one, "edit_canvas", { ...at, revision: refused.revision, changes: { update_nodes: [{ id: "a", body: "짧게" }] } })).value.code, "not_read");
+    });
+
+    // The description: edits land on the text as it is now, but do not make another's change seen.
+    const { revision } = (await call(one, "read_project", { project_id: project.id })).value;
+    const described = ok(await call(two, "edit_project_description", { project_id: project.id, revision, description: "다른 AI의 소개. 장르: 추리" }));
+    const mine = ok(await call(one, "edit_project_description", { project_id: project.id, revision, edits: [{ old_text: "추리", new_text: "모험" }] }));
+    assert.equal((await call(one, "edit_project_description", { project_id: project.id, revision: mine.revision, description: "옛 기억" })).value.code, "description_changed");
+    assert.equal(mine.changed_since_read, true);
+    ok(await call(one, "edit_project_description", { project_id: project.id, revision: mine.revision, edits: [{ old_text: "모험", new_text: "공포" }] }));
+    assert.notEqual(described.revision, mine.revision);
+  } finally {
+    await one.close();
+    await two.close();
+  }
+});
+
 test("parallel edits on one old revision all land when they touch different things, and only one wins the same title", async () => {
   const { project, canvas } = await seededCanvas();
   const client = await connect();
@@ -737,7 +868,8 @@ test("find a word, change it with body edits on that revision, and read only wha
 
     // Only the asked body comes back; the long reference node shows its length.
     const partial = await call(client, "read_canvas", { ...ids, bodies: ["hall"], known_revision: found.value.revision });
-    assert.equal(partial.value.revision, edited.value.revision);
+    // This read showed a whole body the edit had not, so its revision is another one of the same board (FCV-112).
+    assert.notEqual(partial.value.revision, edited.value.revision);
     assert.deepEqual(partial.value.nodes.map((item) => [item.id, item.body, item.body_length]), [
       ["hall", "사냥꾼은 가지고 있는 총을 겨눈다.\n사냥꾼의 총과 칼.", undefined], ["terms", undefined, reference.length],
     ]);

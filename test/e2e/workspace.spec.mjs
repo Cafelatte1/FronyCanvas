@@ -3157,7 +3157,7 @@ test("leaving edit mode keeps the node locked until its last keystrokes are save
     requestInit: { headers: { Authorization: `Bearer ${mockTokens.key}` } },
   }));
   const tool = async (toolName, args) => JSON.parse((await client.callTool({ name: toolName, arguments: { project_id: project.id, canvas_id: canvas.id, ...args } })).content[0].text);
-  const aiWrite = async () => tool("edit_canvas", { revision: (await tool("read_canvas", { bodies: [] })).revision, changes: { update_nodes: [{ id: "a", body: "AI가 쓴 본문" }] } });
+  const aiWrite = async () => tool("edit_canvas", { revision: (await tool("read_canvas", {})).revision, changes: { update_nodes: [{ id: "a", body: "AI가 쓴 본문" }] } });
   let letSaveThrough;
   const held = new Promise((resolve) => { letSaveThrough = resolve; });
   await page.route(`**/api/projects/${project.id}/canvases/${canvas.id}`, async (route) => {
