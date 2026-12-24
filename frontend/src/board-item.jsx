@@ -9,7 +9,7 @@ import { RefStrip, useRefSuggest } from "./node-refs.jsx";
 import { canvasInk, rectangleRadius, sceneRadius, sketchShape } from "./sketch-shapes.js";
 
 const fonts = {
-  handwritten: "var(--font-body)",
+  handwritten: "var(--font-sketch)",
   sans: "system-ui, sans-serif",
   mono: "ui-monospace, monospace",
 };
@@ -308,13 +308,15 @@ export const NodeCard = memo(function NodeCard({ data, selected, isConnectable, 
   } : undefined;
   const face = { node, src, imageStatus, pictures: data.pictures, update };
 
+  const handwritten = !fonts[look.fontFamily] || look.fontFamily === "handwritten";
+
   return (
     <div className={`flow-item type-node${selected ? " is-selected" : ""}${editing ? " is-editing" : ""}`}
       data-kind="node" data-item-id={id}>
       <NodeResizer isVisible={selected && !editing} minWidth={24} minHeight={20}
         handleClassName="board-resize-handle" lineClassName="board-resize-edge" />
       <FlowHandles connectable={connectable}>
-        <article className={`scene-card`} style={{
+        <article className={`scene-card${handwritten ? " hand" : ""}`} style={{
           transform: look.angle ? `rotate(${look.angle}deg)` : undefined,
           color, fontSize,
           fontFamily: fonts[look.fontFamily] ?? fonts.handwritten,
