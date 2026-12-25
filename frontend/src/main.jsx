@@ -13,7 +13,9 @@ import { ActionMenu } from "./action-menu.jsx";
 import { HistoryDialog } from "./history-dialog.jsx";
 import { useEditLocks, useLiveBoard } from "./live-board.js";
 import { installClientLog } from "./client-log.js";
-import { k, language, setLanguage, t } from "./i18n.js";
+import { k, language, locale, setLanguage, t } from "./i18n.js";
+import { readTextLimits, saveTextLimits, TextLimits } from "./text-limits.js";
+import { textLimitRange, textLimits } from "../../shared/board-graph.js";
 import "./style.css";
 
 const themeOptions = [
@@ -28,13 +30,44 @@ const languageOptions = [
   ["ko", "한국어"], // on the allowlist in test/i18n.test.mjs
 ];
 
-function SettingsModal({ theme, setTheme, changeLanguage, close }) {
+// One limit, kept when the field is left or Enter is pressed; a number out of range moves to the nearest one allowed.
+function LimitField({ label, value, save }) {
+  const [draft, setDraft] = useState(String(value));
+  useEffect(() => setDraft(String(value)), [value]);
+  async function commit() {
+    const typed = Math.round(Number(draft));
+    const next = draft.trim() && Number.isFinite(typed) ? Math.min(textLimitRange.max, Math.max(textLimitRange.min, typed)) : value;
+    setDraft(String(next));
+    if (next !== value && !(await save(next))) setDraft(String(value));
+  }
+  return (
+    <label className="settings-limit">
+      {label}
+      <input type="number" min={textLimitRange.min} max={textLimitRange.max} step={500} value={draft}
+        onChange={(event) => setDraft(event.target.value)} onBlur={commit}
+        onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} />
+    </label>
+  );
+}
+
+function SettingsModal({ theme, setTheme, changeLanguage, limits, changeLimits, close: closeModal }) {
   const modal = useRef(null);
+  const [problem, setProblem] = useState("");
+  // Leaving the field first keeps a limit still being typed.
+  const close = useCallback(() => {
+    document.activeElement?.blur();
+    closeModal();
+  }, [closeModal]);
+  async function saveLimit(change) {
+    const saved = await changeLimits({ ...limits, ...change });
+    setProblem(saved ? "" : k("글자 수 한도를 저장하지 못했습니다."));
+    return saved;
+  }
   useEffect(() => {
     const previous = document.activeElement;
     modal.current?.querySelector("input:checked")?.focus();
     function onKeyDown(event) {
-      if (event.key === "Backspace") {
+      if (event.key === "Backspace" && event.target.type !== "number") {
         event.preventDefault();
       }
       if (event.key === "Escape") {
@@ -42,7 +75,7 @@ function SettingsModal({ theme, setTheme, changeLanguage, close }) {
         close();
       }
       if (event.key === "Tab") {
-        const controls = [...modal.current.querySelectorAll("input:checked, button")];
+        const controls = [...modal.current.querySelectorAll("input:checked, input[type=number], button")];
         const first = controls[0];
         const last = controls.at(-1);
         if (event.shiftKey && document.activeElement === first) {
@@ -90,6 +123,17 @@ function SettingsModal({ theme, setTheme, changeLanguage, close }) {
               {label}
             </label>
           ))}
+        </fieldset>
+        <fieldset>
+          <legend>{t("글자 수 한도")}</legend>
+          <LimitField label={t("본문")} value={limits.body} save={(body) => saveLimit({ body })} />
+          <LimitField label={t("메모")} value={limits.memo} save={(memo) => saveLimit({ memo })} />
+          <p className="settings-note">
+            {t("{min}~{max}자. 모든 기기와 AI에 똑같이 적용돼요. 한도를 줄여도 이미 쓴 글은 그대로 남아요.", {
+              min: textLimitRange.min.toLocaleString(locale), max: textLimitRange.max.toLocaleString(locale),
+            })}
+          </p>
+          {problem && <p className="settings-note error-text" role="alert">{t(problem)}</p>}
         </fieldset>
       </section>
     </div>
@@ -173,6 +217,7 @@ function App() {
   const findOpenedSidebar = useRef(false);
   const [toolbarTarget, setToolbarTarget] = useState(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [limits, setLimits] = useState({ body: textLimits.body, memo: textLimits.memo });
   const [theme, setTheme] = useState(() => {
     try {
       // Fall back to the key used before the rename.
@@ -257,6 +302,23 @@ function App() {
       // Theme selection remains usable for the current session.
     }
   }, [theme, colorMode]);
+
+  // Read again when the tab comes back, since another device may have changed them (FCV-115). Without an answer the
+  // ones known stay, and the server still checks what an AI writes.
+  useEffect(() => {
+    const read = () => { if (!document.hidden) readTextLimits().then(setLimits, () => {}); };
+    read();
+    document.addEventListener("visibilitychange", read);
+    return () => document.removeEventListener("visibilitychange", read);
+  }, []);
+  const changeLimits = useCallback(async (next) => {
+    try {
+      setLimits(await saveTextLimits(next));
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
 
   useEffect(() => {
     request("").then(setProjects).catch((failure) => setError(failure.message))
@@ -836,7 +898,7 @@ function App() {
           </aside>
           <main className="project-body">
             {active ? (
-              <div className="canvas-page">
+              <TextLimits.Provider value={limits}><div className="canvas-page">
                 <BoardEditor key={`${active.id}:${active.generation ?? 0}`} active={active}
                   busy={busy || settingsOpen || Boolean(historyFor)}
                   path={activePath} projectPath={base} register={register}
@@ -845,7 +907,7 @@ function App() {
                   remote={remoteEtag} reload={(next) => reloadCanvas(active.id, next)}
                   detailsOpen={detailsOpen} setDetailsOpen={setDetailsOpen}
                   find={finding ? findQuery : ""} findTarget={finding ? findTarget : null} findControl={findControl} openFind={openFind} />
-              </div>
+              </div></TextLimits.Provider>
             ) : (
               <>
                 <Notes key={project.id} draft={draft} setDraft={setDraft} dirty={dirty} busy={busy} onSave={() => run(saveNotes)}
@@ -857,7 +919,8 @@ function App() {
           </main>
         </div>
       )}
-      {settingsOpen && <SettingsModal theme={theme} setTheme={setTheme} changeLanguage={changeLanguage} close={closeSettings} />}
+      {settingsOpen && <SettingsModal theme={theme} setTheme={setTheme} changeLanguage={changeLanguage}
+        limits={limits} changeLimits={changeLimits} close={closeSettings} />}
       {historyFor && project && (
         <HistoryDialog path={`${base}/canvases/${historyFor.id}`} name={historyFor.name}
           restore={(entry) => restoreVersion(historyFor, entry)} close={closeHistory} />

@@ -290,7 +290,7 @@ export function copyElements(source, ids, target, place = {}) {
   };
 }
 
-export function applyChanges(original, changes) {
+export function applyChanges(original, changes, bodyLimit = textLimits.body) {
   let board = original;
   const refs = new Map();
   const created = {};
@@ -361,7 +361,14 @@ export function applyChanges(original, changes) {
     } else if (Object.keys(fields).length) geometry.push({ id, path, fields });
   };
 
+  // An older body past the limit may still shrink; it may not grow (FCV-044).
+  const checkBody = (body, was, path, id) => {
+    if (body.length <= bodyLimit || body.length <= was) return;
+    const whose = id ? `the body of node "${id}"` : "the body";
+    fail(path, `${whose} would be ${body.length} characters, more than ${bodyLimit}; split the text over several nodes`, "text_too_long");
+  };
   each("add_nodes", (change, path) => {
+    checkBody(change.body ?? "", 0, `${path}.body`);
     const id = newId();
     define(change.ref, id, path);
     board = addNode(board, defined({ id, title: change.title, body: change.body ?? "", ...contentFields(change, path, []) }));
@@ -374,11 +381,10 @@ export function applyChanges(original, changes) {
       if (change.body !== undefined) fail(`${path}.edits`, "give body or edits, not both");
       const was = board.nodes.find((item) => item.id === id).body;
       fields.body = editBody(was, change.edits, `${path}.edits`, id, edited);
-      // An older body past the limit may still shrink; it may not grow (FCV-044).
-      if (fields.body.length > textLimits.body && fields.body.length > was.length) {
-        fail(`${path}.edits`, `the body of node "${id}" would be ${fields.body.length} characters, more than ${textLimits.body}; split the text over several nodes`, "text_too_long");
-      }
+      checkBody(fields.body, was.length, `${path}.edits`, id);
       anchored.add(id);
+    } else if (change.body !== undefined) {
+      checkBody(change.body, board.nodes.find((item) => item.id === id).body.length, `${path}.body`, id);
     }
     board = updateContent(board, id, fields);
     place(id, change, path, nodeGeometry);

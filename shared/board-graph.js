@@ -74,8 +74,18 @@ export function applyMeasuredHeights(board, heights) {
 }
 
 // What may be typed or written over MCP (FCV-044): short labels, and a body that still reads on a card;
-// a longer text goes over several nodes. validateBoard keeps its wider caps, so older boards still load.
+// a longer text goes over several nodes. validateBoard keeps its wider caps, so older boards still load. The owner
+// may set the body's and the memo's within `textLimitRange` (FCV-115); these are the defaults.
 export const textLimits = { title: 50, type: 50, propKey: 50, body: 5000, memo: 5000 };
+export const textLimitRange = { min: 1000, max: 20_000 };
+
+export function checkTextLimits(value) {
+  const fits = (limit) => Number.isInteger(limit) && limit >= textLimitRange.min && limit <= textLimitRange.max;
+  if (!fits(value?.body) || !fits(value?.memo)) {
+    throw Object.assign(new Error("글자 수 한도는 1,000에서 20,000 사이로 정하세요."), { status: 400 });
+  }
+  return { body: value.body, memo: value.memo };
+}
 
 // A node's title and body font sizes in pixels (FCV-048): its own `titleSize` and `bodySize` when set, else
 // both scaled from its older single `fontSize` (default 18) exactly as before.

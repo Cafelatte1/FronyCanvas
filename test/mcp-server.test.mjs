@@ -596,7 +596,7 @@ test("titles, types and prop keys take 50 characters and a body 5000; an older l
     assert.match((await refused({ add_nodes: [{ title: "제".repeat(51) }] })).message, /add_nodes\[0\]\.title has more than 50 characters/);
     assert.match((await refused({ add_nodes: [{ title: "t", type: "유".repeat(51) }] })).message, /type has more than 50/);
     assert.match((await refused({ add_nodes: [{ title: "t", props: [{ key: "키".repeat(51), value: "v" }] }] })).message, /key has more than 50/);
-    assert.equal((await refused({ add_nodes: [{ title: "t", body: "본".repeat(5001) }] })).code, "invalid_arguments");
+    assert.equal((await refused({ add_nodes: [{ title: "t", body: "본".repeat(5001) }] })).code, "text_too_long");
     const many = "가".repeat(5500);
     const longer = await refused({ update_nodes: [{ id: "old", edits: [{ old_text: many, new_text: many + "나" }] }] });
     assert.equal(longer.code, "text_too_long");
@@ -606,6 +606,38 @@ test("titles, types and prop keys take 50 characters and a body 5000; an older l
     const fits = await refused({ add_nodes: [{ title: "제".repeat(50), body: "본".repeat(5000) }] });
     assert.equal(fits.code, undefined, JSON.stringify(fits));
   } finally {
+    await client.close();
+  }
+});
+
+test("a body limit the owner lowered holds for an AI at once, and a longer body may only shrink (FCV-115)", async () => {
+  const setLimits = async (body) => {
+    const response = await fetch(api.replace("/projects", "/settings"), {
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ textLimits: { body, memo: 5000 } }),
+    });
+    assert.equal(response.status, 200);
+  };
+  const project = await rest("", "POST", { name: "줄인 한도" });
+  const canvas = await rest(`/${project.id}/canvases`, "POST", {
+    name: "1막", board: { ...emptyBoard(), nodes: [{ id: "old", title: "예전 노드", body: "가".repeat(3500), props: [] }] },
+  });
+  const client = await connect();
+  const ids = { project_id: project.id, canvas_id: canvas.id };
+  try {
+    await setLimits(2000);
+    assert.match((await client.callTool({ name: "help", arguments: {} })).content[0].text, /a body at most 2000/);
+    const { revision, ...read } = (await call(client, "read_canvas", ids)).value;
+    assert.ok(JSON.stringify(read).includes("가".repeat(3500)), "the longer body is still read whole");
+    const edit = async (changes) => (await call(client, "edit_canvas", { ...ids, revision, changes })).value;
+    const added = await edit({ add_nodes: [{ title: "t", body: "본".repeat(2001) }] });
+    assert.equal(added.code, "text_too_long");
+    assert.match(added.message, /2001 characters, more than 2000/);
+    assert.equal((await edit({ update_nodes: [{ id: "old", body: "나".repeat(3501) }] })).code, "text_too_long");
+    assert.equal((await edit({ update_nodes: [{ id: "old", title: "새 제목" }] })).code, undefined);
+    const shorter = await edit({ update_nodes: [{ id: "old", body: "나".repeat(3000) }] });
+    assert.equal(shorter.code, undefined, JSON.stringify(shorter));
+  } finally {
+    await setLimits(5000);
     await client.close();
   }
 });
