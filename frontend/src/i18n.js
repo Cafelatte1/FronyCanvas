@@ -148,7 +148,7 @@ export const en = {
   "템플릿 ‘{name}’을 저장했어요": "Saved template ‘{name}’",
   "템플릿이 올바르지 않습니다.": "This template isn't valid.",
   "템플릿 이름은 1~50자로 입력하세요.": "A template name takes 1 to 50 characters.",
-  "템플릿의 제목은 50자, 본문은 3000자까지 담을 수 있습니다.": "A template holds a title of up to 50 characters and a body of up to 3,000.",
+  "템플릿의 제목은 50자, 본문은 5000자까지 담을 수 있습니다.": "A template holds a title of up to 50 characters and a body of up to 5,000.",
   "템플릿은 5개까지 저장할 수 있어요. 프로젝트 홈에서 하나를 지우면 더 저장할 수 있어요.":
     "A project keeps up to 5 templates. Delete one on the project home to save another.",
   "템플릿을 찾지 못했어요.": "Template not found.",
@@ -254,6 +254,7 @@ export const en = {
   "노드 설명 (Markdown)": "Node description (Markdown)",
   "노드 설명": "Node description",
   "본문 {count} / {max}자": "Body {count} / {max}",
+  "글자 수 한도({max}자)가 차서 더 들어가지 않아요": "This field is full at {max} characters, so nothing more goes in",
   "대표 이미지 변경": "Change cover image",
   "대표 이미지 추가": "Add cover image",
   "높이 맞춤": "Fit height",

@@ -381,3 +381,10 @@ body { margin: 0; }
   .notes { padding: 20px 14px; }
   .notes-head h2 { font-size: 26px; }
 }
+
+/* A full field's notice (FCV-114), over the canvas, 집중 편집 and 이미지 작업 alike */
+.limit-notice {
+  position: fixed; z-index: 1000; top: 72px; left: 50%; transform: translateX(-50%); max-width: calc(100vw - 40px);
+  padding: 9px 18px; border: 1.5px solid var(--danger); border-radius: 10px; background: var(--card); color: var(--danger);
+  box-shadow: 3px 4px 0 var(--shadow); font-size: 15px; pointer-events: none;
+}
