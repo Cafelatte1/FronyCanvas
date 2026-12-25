@@ -14,6 +14,7 @@ import { holdElements } from "./element-locks.mjs";
 import { showView } from "./owner-views.mjs";
 import { errorFields, log, newLogId, shortRevision, withLogContext } from "./log.mjs";
 import { externalize } from "./externalize.mjs";
+import { loadSettings, saveSettings, settings } from "./settings.mjs";
 import { validateImageName } from "../shared/image-meta.mjs";
 import { downloadName, fileId, has as hasFile, isFileId, meta as fileMeta, patchMeta, put, read as readFileBytes, renameFile } from "./file-store.mjs";
 import { readSet, updateSet } from "./image-sets.mjs";
@@ -408,6 +409,9 @@ app.use("/api", express.json({ limit: "48mb" }));
 app.get("/api/about", (_req, res) => {
   res.json({ app: "fronycanvas", version: packageInfo.version, local });
 });
+
+app.get("/api/settings", (_req, res) => { res.json(settings()); });
+app.put("/api/settings", async (req, res) => { res.json(await saveSettings(dataDir, req.body, writeAtomic)); });
 
 app.get("/api/projects", async (_req, res) => {
   res.json((await listFolders(projects, "project.json")).filter((item) => !isArchived(item)));
@@ -972,7 +976,7 @@ app.get(["/sw.js", "/service-worker.js"], (_req, res) => {
 const store = {
   projects, folder, withProjectLock, projectMetadata, canvasMetadata, projectDetail, listFolders, isArchived,
   boardDocument, storedBoard, revision, writeBoard, createCanvas, storedNode, writeDescription, descriptionRevision,
-  createProject, renameProject, renameCanvas, renameImage, addImageCandidate,
+  createProject, renameProject, renameCanvas, renameImage, addImageCandidate, settings,
   // Where the owner's browser opens this server, for links the AI hands out (FCV-092, FCV-100): the loopback
   // port in local mode, else the first FRONYCANVAS_ALLOWED_HOSTS entry, the private-network name.
   ...(local ? { appUrl: () => `http://127.0.0.1:${server.address().port}` }
@@ -1002,6 +1006,7 @@ app.use((error, _req, res, _next) => {
 const exampleLanguage = setting("EXAMPLE");
 const seedExample = Object.hasOwn(exampleProjects, exampleLanguage ?? "") && !(await stat(projects).catch(() => null));
 await mkdir(projects, { recursive: true });
+await loadSettings(dataDir);
 if (seedExample) {
   const project = await importProject(parseBackup(structuredClone(exampleProjects[exampleLanguage])), false);
   log("server", "example_created", { project: project.id, language: exampleLanguage });

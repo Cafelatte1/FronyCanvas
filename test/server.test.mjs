@@ -211,7 +211,7 @@ test("node templates save, replace by name, rename and delete one at a time, and
   for (const bad of [
     { ...scene, name: "Placed", layout: { x: 10, y: 20 } },
     { ...scene, name: "Pictured", image: "a".repeat(64) },
-    { ...scene, name: "Long", body: "x".repeat(5001) },
+    { ...scene, name: "Long", body: "x".repeat(20_001) },
     { ...scene, name: " " },
   ]) {
     const response = await request(path, "POST", bad);
@@ -821,4 +821,25 @@ test("the tab's reports are taken as a small, plain batch, and anything else is 
   assert.equal((await post({ events: [{ event: "merge", project: "p", local_changes: true }, { event: "unknown" }] })).status, 204);
   assert.equal((await post({ events: Array.from({ length: 51 }, () => ({ event: "error" })) })).status, 400);
   assert.equal((await post({ events: "merge" })).status, 400);
+});
+
+test("the owner's text limits are kept across a restart, and a wrong one is refused (FCV-115)", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "fronycanvas-settings-"));
+  const env = { ...withoutNameVariables(), FRONYCANVAS_DATA_DIR: dir };
+  let server = await startServer(env);
+  const at = () => server.base.replace("/projects", "/settings");
+  const put = (value) => fetch(at(), { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(value) });
+  try {
+    assert.deepEqual(await (await fetch(at())).json(), { textLimits: { body: 5000, memo: 5000 } });
+    for (const bad of [{}, { textLimits: { body: 999, memo: 5000 } }, { textLimits: { body: 5000, memo: 20_001 } }, { textLimits: { body: "3000", memo: 5000 } }]) {
+      assert.equal((await put(bad)).status, 400, JSON.stringify(bad));
+    }
+    assert.deepEqual(await (await put({ textLimits: { body: 3000, memo: 8000 } })).json(), { textLimits: { body: 3000, memo: 8000 } });
+    await stopServer(server.child);
+    server = await startServer(env);
+    assert.deepEqual(await (await fetch(at())).json(), { textLimits: { body: 3000, memo: 8000 } });
+  } finally {
+    await stopServer(server.child);
+    await rm(dir, { recursive: true, force: true });
+  }
 });

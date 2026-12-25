@@ -1,7 +1,8 @@
-import React, { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Handle, NodeResizer, Position, useStore } from "@xyflow/react";
 import { safeColor } from "./board-model.js";
 import { fitHeightLimit, nodeTextSizes, textLimits } from "../../shared/board-graph.js";
+import { TextLimits } from "./text-limits.js";
 import { BoardIcon } from "./board-icons.jsx";
 import { locale, t } from "./i18n.js";
 import { MarkdownText } from "./markdown.jsx";
@@ -126,6 +127,7 @@ function FlowHandles({ connectable, children }) {
 // The final image shows large under the title at its own ratio (FCV-069); there is no thumbnail view (FCV-080).
 function CardContent({ node, src, imageStatus, pictures, editing, update, firstEdit, image, imageHeight, scroll, editAt }) {
   const { id } = node;
+  const limits = useContext(TextLimits);
   useGrowingField(firstEdit, editing && node.title);
   const body = useRef(null);
   // Typing @ in the body offers the canvas's refs (FCV-086).
@@ -169,7 +171,7 @@ function CardContent({ node, src, imageStatus, pictures, editing, update, firstE
       {editing ? (
         <>
           <textarea className="node-inline-body nodrag nopan nowheel" aria-label={t("노드 설명 (Markdown)")} ref={body} onScroll={keepScroll}
-            placeholder={t("노드 설명")} value={node.body} maxLength={textLimits.body} {...suggest.fieldProps}
+            placeholder={t("노드 설명")} value={node.body} maxLength={limits.body} {...suggest.fieldProps}
             onChange={(event) => { update(id, { body: event.target.value }); suggest.refresh(); }} />
           {suggest.list}
         </>
@@ -189,6 +191,7 @@ const keepFocus = (event) => event.preventDefault();
 
 function NodeMemo({ id, memo, place, update, close }) {
   const note = useRef(null);
+  const limits = useContext(TextLimits);
   const [left, setLeft] = useState(false);
   const [writing, setWriting] = useState(!memo);
   const [dragged, setDragged] = useState(null);
@@ -236,7 +239,7 @@ function NodeMemo({ id, memo, place, update, close }) {
         <button type="button" aria-label={t("메모 닫기")} title={t("메모 닫기")} onMouseDown={keepFocus} onClick={close}>×</button>
       </div>
       {writing ? (
-        <textarea aria-label={t("노드 메모")} placeholder={t("이 노드에 남길 메모 (Markdown)")} autoFocus maxLength={textLimits.memo}
+        <textarea aria-label={t("노드 메모")} placeholder={t("이 노드에 남길 메모 (Markdown)")} autoFocus maxLength={limits.memo}
           value={memo ?? ""} onChange={(event) => update(id, { memo: event.target.value || undefined })}
           onBlur={() => setWriting(false)}
           onKeyDown={(event) => {
@@ -258,6 +261,7 @@ function NodeMemo({ id, memo, place, update, close }) {
 
 // A story node: an index card with its type chip, first props and Markdown body.
 export const NodeCard = memo(function NodeCard({ data, selected, isConnectable, dragging }) {
+  const limits = useContext(TextLimits);
   const {
     node, look, src, dark, editing, update, finish, pickImage, openImages, focusEdit, imageStatus, release, reportFit, memoOpen, toggleMemo,
   } = data;
@@ -344,8 +348,8 @@ export const NodeCard = memo(function NodeCard({ data, selected, isConnectable, 
         </article>
         {editing && (
           // Typed or pasted past the limit is cut off by the field, so the count shows how close it is (FCV-044).
-          <p className={`node-body-count${node.body.length >= textLimits.body ? " is-full" : ""}`} aria-live="polite">
-            {t("본문 {count} / {max}자", { count: node.body.length.toLocaleString(locale), max: textLimits.body.toLocaleString(locale) })}
+          <p className={`node-body-count${node.body.length >= limits.body ? " is-full" : ""}`} aria-live="polite">
+            {t("본문 {count} / {max}자", { count: node.body.length.toLocaleString(locale), max: limits.body.toLocaleString(locale) })}
           </p>
         )}
         {/* Its actions need no typing, so they show for a node selected alone too, not only while editing (FCV-054). */}

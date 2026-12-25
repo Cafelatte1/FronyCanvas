@@ -331,10 +331,14 @@ body { margin: 0; }
 }
 .settings-dialog header { display: flex; align-items: center; justify-content: space-between; }
 .settings-dialog h2 { margin: 0; font-family: var(--font-hand); font-weight: 700; font-size: 26px; }
-.settings-dialog fieldset { border: 0; padding: 12px 0 0; margin: 0; }
+.settings-dialog fieldset { border: 0; padding: 0; margin: 16px 0 0; }
 .settings-dialog legend { padding: 0; font-weight: 700; }
 .settings-option { display: flex; align-items: center; gap: 9px; padding: 8px 0; cursor: pointer; }
 .workspace .settings-option input[type=radio] { margin: 0; accent-color: var(--accent); }
+.settings-limit { display: flex; align-items: center; justify-content: space-between; gap: 9px; padding: 6px 0; }
+.workspace .settings-limit input { width: 120px; padding: 6px 10px; text-align: right; }
+.settings-note { margin: 4px 0 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.settings-note.error-text { color: var(--danger); }
 
 /* 변경 이력 dialog (FCV-025) */
 .history-dialog { width: min(520px, 100%); max-height: min(640px, calc(100dvh - 40px)); display: flex; flex-direction: column; }

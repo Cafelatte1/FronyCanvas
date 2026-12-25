@@ -1,5 +1,6 @@
-import React, { useLayoutEffect, useRef, useState } from "react";
+import React, { useContext, useLayoutEffect, useRef, useState } from "react";
 import { textLimits } from "../../shared/board-graph.js";
+import { TextLimits } from "./text-limits.js";
 import { locale, t } from "./i18n.js";
 import { MarkdownText, sourceOffsetAt } from "./markdown.jsx";
 import { useRefSuggest } from "./node-refs.jsx";
@@ -10,6 +11,7 @@ const scrollRatio = ({ scrollTop, scrollHeight, clientHeight }) => scrollTop / M
 // card shows it, while the canvas behind keeps its place. Escape closes an open @ref list first, then the mode;
 // a double-click in the preview writes from where it landed, and switching keeps how far down the body was.
 export function NodeFocus({ node, update, close }) {
+  const limits = useContext(TextLimits);
   const { id } = node;
   const [preview, setPreview] = useState(false);
   const root = useRef(null);
@@ -63,13 +65,13 @@ export function NodeFocus({ node, update, close }) {
       ) : (
         <>
           <textarea className="node-focus-text node-focus-body" aria-label={t("노드 설명 (Markdown)")} ref={body}
-            onScroll={keepScroll} placeholder={t("노드 설명")} value={node.body} maxLength={textLimits.body} {...suggest.fieldProps}
+            onScroll={keepScroll} placeholder={t("노드 설명")} value={node.body} maxLength={limits.body} {...suggest.fieldProps}
             onChange={(event) => { update(id, { body: event.target.value }); suggest.refresh(); }} />
           {suggest.list}
         </>
       )}
-      <p className={`node-focus-count${node.body.length >= textLimits.body ? " is-full" : ""}`} aria-live="polite">
-        {t("본문 {count} / {max}자", { count: node.body.length.toLocaleString(locale), max: textLimits.body.toLocaleString(locale) })}
+      <p className={`node-focus-count${node.body.length >= limits.body ? " is-full" : ""}`} aria-live="polite">
+        {t("본문 {count} / {max}자", { count: node.body.length.toLocaleString(locale), max: limits.body.toLocaleString(locale) })}
       </p>
     </section>
   );

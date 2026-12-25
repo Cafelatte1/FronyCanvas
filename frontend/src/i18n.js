@@ -74,6 +74,10 @@ export const en = {
   "밝은 모드": "Light",
   "다크 모드": "Dark",
   "언어": "Language",
+  "글자 수 한도": "Text limits",
+  "{min}~{max}자. 모든 기기와 AI에 똑같이 적용돼요. 한도를 줄여도 이미 쓴 글은 그대로 남아요.": "{min} to {max} characters, on every device and for AI. Text already written stays when you lower a limit.",
+  "글자 수 한도를 저장하지 못했습니다.": "Could not save the text limits.",
+  "글자 수 한도는 1,000에서 20,000 사이로 정하세요.": "Set a text limit between 1,000 and 20,000.",
   "버전 {version}": "Version {version}",
   "위치": "Location",
 
@@ -148,7 +152,7 @@ export const en = {
   "템플릿 ‘{name}’을 저장했어요": "Saved template ‘{name}’",
   "템플릿이 올바르지 않습니다.": "This template isn't valid.",
   "템플릿 이름은 1~50자로 입력하세요.": "A template name takes 1 to 50 characters.",
-  "템플릿의 제목은 50자, 본문은 5000자까지 담을 수 있습니다.": "A template holds a title of up to 50 characters and a body of up to 5,000.",
+  "템플릿의 제목은 50자, 본문은 20000자까지 담을 수 있습니다.": "A template holds a title of up to 50 characters and a body of up to 20,000.",
   "템플릿은 5개까지 저장할 수 있어요. 프로젝트 홈에서 하나를 지우면 더 저장할 수 있어요.":
     "A project keeps up to 5 templates. Delete one on the project home to save another.",
   "템플릿을 찾지 못했어요.": "Template not found.",

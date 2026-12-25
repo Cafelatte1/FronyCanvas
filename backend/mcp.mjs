@@ -11,7 +11,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprot
 import { readdir } from "node:fs/promises";
 import packageInfo from "../package.json" with { type: "json" };
 import { emptyBoard, validateBoard } from "../shared/board.mjs";
-import { removeElements, textLimits, updateContent } from "../shared/board-graph.js";
+import { removeElements, textLimitRange, textLimits, updateContent } from "../shared/board-graph.js";
 import { boardUnits, changedUnits, describeUnit, unitElement } from "../shared/board-merge.js";
 import {
   finalCandidates, isNodeId, locate, retrievalCode, setFiles, summary,
@@ -282,7 +282,8 @@ const props = {
   items: object({ key: { type: "string", maxLength: textLimits.propKey }, value: { type: "string", maxLength: 10_000 } }, ["key", "value"]),
 };
 const title = { type: "string", maxLength: textLimits.title };
-const bodyNote = ` At most ${textLimits.body} characters: split a longer text over several nodes.`;
+// The owner sets the body's limit (FCV-115), so it is checked with the change; the schema only holds the most it can be.
+const bodyNote = ` At most ${textLimits.body} characters unless the owner set another limit, which help names: split a longer text over several nodes.`;
 
 const bodyEdits = {
   type: "array", maxItems: 200,
@@ -321,10 +322,10 @@ const containerGeometry = {
 const nodeGeometryNote = " x, y and width are refused for a node that is in a container once the call's changes have run; height is its own.";
 
 const changesSchema = object({
-  add_nodes: list(object({ ref, title, type: typeArg, body: { type: "string", maxLength: textLimits.body, description: "Markdown." + bodyNote }, props, ...nodeGeometry }, ["title"]), "1. New nodes. Without x and y the app places them when the canvas is opened." + nodeGeometryNote),
+  add_nodes: list(object({ ref, title, type: typeArg, body: { type: "string", maxLength: textLimitRange.max, description: "Markdown." + bodyNote }, props, ...nodeGeometry }, ["title"]), "1. New nodes. Without x and y the app places them when the canvas is opened." + nodeGeometryNote),
   update_nodes: list(object({
     id: elementRef("Node"), title, type: typeArg,
-    body: { type: "string", maxLength: textLimits.body, description: "The whole new body." + bodyNote }, edits: bodyEdits, props, ...nodeGeometry,
+    body: { type: "string", maxLength: textLimitRange.max, description: "The whole new body." + bodyNote }, edits: bodyEdits, props, ...nodeGeometry,
   }, ["id"]), "2. Changed fields of nodes; leave a field out to keep it." + nodeGeometryNote),
   add_containers: list(object({
     ref, title, type: typeArg, props, ...containerGeometry,
@@ -346,7 +347,7 @@ const changesSchema = object({
   ends: { ...object({ add: list(elementRef("Node")), remove: list(elementRef("Node")) }), description: "11. Nodes to mark or unmark as story endings." },
 });
 
-const guide = `# FronyCanvas guide
+const guideFor = (bodyLimit) => `# FronyCanvas guide
 
 FronyCanvas is the owner's story-planning canvas. Everything belongs to one person; there are no accounts.
 
@@ -393,7 +394,7 @@ Each successful write returns the new revision, so a follow-up edit can use it d
 ## edit_canvas
 One call is one saved change, one version in the history and one reload of an open tab: put everything a request needs into a single call. Changes run in this fixed order: add_nodes, update_nodes, add_containers, update_containers, place_nodes, release_nodes, add_edges, update_edges, remove, start, ends. Give a new element a \`ref\` and use it in place of an id later in the same call; the answer maps each ref to its new id in \`created\`. If any change fails, nothing is saved and the error names the change, for example \`add_edges[2].to\`.
 
-Titles, types and prop keys take at most ${textLimits.title} characters, a body at most ${textLimits.body}: split a longer text over several nodes (a container can hold them together).
+Titles, types and prop keys take at most ${textLimits.title} characters, a body at most ${bodyLimit} (the owner sets this one in the app; a body already longer may only shrink): split a longer text over several nodes (a container can hold them together).
 
 To change a few words in a long body, send \`update_nodes: [{ id, edits: [{ old_text, new_text }] }]\` instead of the whole \`body\`. Edits apply in order, and each \`old_text\` must occur exactly once in the body as the earlier edits left it: \`text_not_found\` or \`text_ambiguous\` (with the count) otherwise, and nothing is saved. Include enough surrounding words, particles too, since 석궁을 becomes 총을 and 석궁과 becomes 총과; there is no replace-all, so a word kept in some places stays. The answer's \`edited\` lists each edit's text before and after with up to 40 characters of the line around it, enough to check the change without reading the canvas again.
 
@@ -534,7 +535,7 @@ const tools = [
   },
   {
     name: "edit_canvas",
-    description: "Use when the person asks to add, write, change, connect, group, reorder or delete scenes, notes, containers or connections on a canvas, or to set where the story starts or ends. Pass the revision from read_canvas or find_text. To change a few words in a long body send update_nodes edits ([{ old_text, new_text }]), not the whole body: each old_text must occur exactly once (text_not_found or text_ambiguous otherwise, and nothing is saved), and the answer's edited shows each change in its line, so no read is needed to check it. One call is one saved change, so put every change into a single call. Changes run in this order: add_nodes, update_nodes, add_containers, update_containers, place_nodes, release_nodes, add_edges, update_edges, remove, start, ends. Give a new element a ref (any string) and use that ref in place of an id later in the same call. Titles, types and prop keys take at most 50 characters, a body 5,000: split longer text over several nodes. Nodes, in a container too, take x, y, width and height (or fit_height: true), and containers x, y (width only while empty), in the pixels read_canvas shows, or near: { of, side } to stand beside another element; positions apply after every other change, and without x and y the app places a new element. If any change fails nothing is saved and the error names it (for example add_edges[2].to). The edit applies to the canvas as it is now. edit_conflict (someone changed the same part and you have not read it) and not_read (a whole body you have not read) save nothing and show those parts in current: redo the change on them with the answer's revision. If an answer never arrives, read before resending. An element the owner is editing in the app is refused with node_locked and retry_after: call again later, or leave it out. Returns the new revision, created (each ref to its new id), edited, frames (where created, moved or resized elements now are), overlaps (pairs of elements that newly overlap) and changed_since_read (what others changed meanwhile).",
+    description: "Use when the person asks to add, write, change, connect, group, reorder or delete scenes, notes, containers or connections on a canvas, or to set where the story starts or ends. Pass the revision from read_canvas or find_text. To change a few words in a long body send update_nodes edits ([{ old_text, new_text }]), not the whole body: each old_text must occur exactly once (text_not_found or text_ambiguous otherwise, and nothing is saved), and the answer's edited shows each change in its line, so no read is needed to check it. One call is one saved change, so put every change into a single call. Changes run in this order: add_nodes, update_nodes, add_containers, update_containers, place_nodes, release_nodes, add_edges, update_edges, remove, start, ends. Give a new element a ref (any string) and use that ref in place of an id later in the same call. Titles, types and prop keys take at most 50 characters, a body what help says: split longer text over several nodes. Nodes, in a container too, take x, y, width and height (or fit_height: true), and containers x, y (width only while empty), in the pixels read_canvas shows, or near: { of, side } to stand beside another element; positions apply after every other change, and without x and y the app places a new element. If any change fails nothing is saved and the error names it (for example add_edges[2].to). The edit applies to the canvas as it is now. edit_conflict (someone changed the same part and you have not read it) and not_read (a whole body you have not read) save nothing and show those parts in current: redo the change on them with the answer's revision. If an answer never arrives, read before resending. An element the owner is editing in the app is refused with node_locked and retry_after: call again later, or leave it out. Returns the new revision, created (each ref to its new id), edited, frames (where created, moved or resized elements now are), overlaps (pairs of elements that newly overlap) and changed_since_read (what others changed meanwhile).",
     inputSchema: object({ project_id: projectId, canvas_id: canvasId, revision: revisionArg, changes: changesSchema }, ["project_id", "canvas_id", "revision", "changes"]),
     annotations: { readOnlyHint: false, destructiveHint: true },
   },
@@ -779,7 +780,7 @@ function handlers(store) {
 
   return {
     // Local mode tells the AI where the owner opens the canvases, which it cannot know otherwise (FCV-092).
-    help: () => ({ content: [{ type: "text", text: store.appUrl ? `${guide}\n\nThe owner opens these canvases in the browser at ${store.appUrl()}: give that address when they ask where to see a canvas.` : guide }] }),
+    help: () => ({ content: [{ type: "text", text: store.appUrl ? `${guideFor(store.settings().textLimits.body)}\n\nThe owner opens these canvases in the browser at ${store.appUrl()}: give that address when they ask where to see a canvas.` : guideFor(store.settings().textLimits.body) }] }),
 
     async list_projects() {
       const projects = (await store.listFolders(store.projects, "project.json")).filter((item) => !store.isArchived(item));
@@ -929,7 +930,7 @@ function handlers(store) {
       if (!Object.values(changes).some((value) => Array.isArray(value) ? value.length : value !== undefined)) {
         failWith("invalid_change", "changes: nothing to change was given");
       }
-      const { result, ...written } = await writeOnLatest(project_id, canvas_id, revision, (board) => applyChanges(board, changes));
+      const { result, ...written } = await writeOnLatest(project_id, canvas_id, revision, (board) => applyChanges(board, changes, store.settings().textLimits.body));
       return text({
         revision: written.revision, created: result.created,
         ...(result.edited.length && { edited: result.edited }), ...(result.frames.length && { frames: result.frames }),

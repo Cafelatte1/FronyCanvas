@@ -2,7 +2,7 @@
 // { schema: 1, templates: [{ id, name, title, type?, body, props, layout }] } and copied into a new node
 // whole. A template keeps no image, since file GC counts only boards' references, and no place.
 import { validateBoard } from "./board.mjs";
-import { textLimits } from "./board-graph.js";
+import { textLimitRange, textLimits } from "./board-graph.js";
 
 export const TEMPLATES_SCHEMA = 1;
 export const templateLimits = { count: 5, name: 50 };
@@ -32,7 +32,8 @@ export function templateFrom(node, layout, name) {
   };
 }
 
-// Checks one template's node part by the board's own rules and the limits of what can be typed in the app.
+// Checks one template's node part by the board's own rules and the limits of what can be typed in the app, the body by
+// the longest the owner could allow: lowering the limit must not make a stored template unreadable (FCV-115).
 export function validateTemplate(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) invalid();
   const keys = ["id", "name", "title", "type", "body", "props", "layout"];
@@ -45,9 +46,9 @@ export function validateTemplate(value) {
     layout: { template: layout }, files: {}, viewport: { x: 0, y: 0, zoom: 1 },
   });
   if (
-    title.length > textLimits.title || body.length > textLimits.body || (type !== undefined && type.length > textLimits.type) ||
+    title.length > textLimits.title || body.length > textLimitRange.max || (type !== undefined && type.length > textLimits.type) ||
     props.some((prop) => prop.key.length > textLimits.propKey)
-  ) invalid("템플릿의 제목은 50자, 본문은 5000자까지 담을 수 있습니다.");
+  ) invalid("템플릿의 제목은 50자, 본문은 20000자까지 담을 수 있습니다.");
   if (id !== undefined && (typeof id !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(id))) invalid();
   return { ...(id !== undefined && { id }), name: templateName(value.name), title, ...(type !== undefined && { type }), body, props, layout };
 }

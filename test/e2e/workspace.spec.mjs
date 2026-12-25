@@ -3437,6 +3437,48 @@ test("a full field says so when a space, a paste or a Hangul syllable no longer 
   await expect(page.getByText("글자 수 한도(50자)가 차서 더 들어가지 않아요")).toBeVisible();
 });
 
+test("a lowered body limit keeps the longer text, shows its count in red and lets it only shrink (FCV-115)", async ({ page, request }, info) => {
+  const name = `Lowered ${info.project.name}`;
+  // The setting holds for the whole server, which the other tests share, so this one keeps its own.
+  let textLimits = { body: 5000, memo: 5000 };
+  await page.route("**/api/settings", async (route) => {
+    if (route.request().method() === "PUT") ({ textLimits } = route.request().postDataJSON());
+    await route.fulfill({ json: { textLimits } });
+  });
+  const long = "본".repeat(3200);
+  const { path } = await liveCanvas(request, name, [node("a", "긴 장면", { body: long })]);
+  await open(page, name, "Board");
+  await button(page, "설정 열기").click();
+  const settings = page.getByRole("dialog", { name: "설정" });
+  const field = settings.getByRole("spinbutton", { name: "본문" });
+  await expect(field).toHaveValue("5000");
+  await field.fill("30");
+  await field.press("Enter");
+  await expect(field).toHaveValue("1000");
+  // Backspace works in the field, and closing keeps what was typed.
+  await field.fill("30000");
+  await field.press("Backspace");
+  await expect(field).toHaveValue("3000");
+  await page.keyboard.press("Escape");
+  await expect(settings).toHaveCount(0);
+  await expect.poll(() => textLimits).toEqual({ body: 3000, memo: 5000 });
+
+  await page.locator('[data-item-id="a"] .scene-title').dblclick();
+  const body = page.getByRole("textbox", { name: "노드 설명 (Markdown)" });
+  const count = page.locator(".node-body-count");
+  await expect(count).toHaveText("본문 3,200 / 3,000자");
+  await expect(count).toHaveClass(/is-full/);
+  await body.evaluate((element) => { element.focus(); element.setSelectionRange(element.value.length, element.value.length); });
+  await page.keyboard.type("a ");
+  await expect(page.getByText("글자 수 한도(3,000자)가 차서 더 들어가지 않아요")).toBeVisible();
+  await expect(body).toHaveValue(long);
+  await page.keyboard.press("Backspace");
+  await expect(count).toHaveText("본문 3,199 / 3,000자");
+  await page.keyboard.press("Escape");
+  await savedPill(page);
+  expect((await (await request.get(path)).json()).nodes[0].body.length).toBe(3199);
+});
+
 test("변경 이력 lists the version before an outside write and restores it", async ({ page, request }, info) => {
   const name = `History ${info.project.name}`;
   const { write } = await liveCanvas(request, name, [node("a", "원래 제목")]);
