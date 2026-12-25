@@ -47,7 +47,7 @@ export function validateTemplate(value) {
   if (
     title.length > textLimits.title || body.length > textLimits.body || (type !== undefined && type.length > textLimits.type) ||
     props.some((prop) => prop.key.length > textLimits.propKey)
-  ) invalid("템플릿의 제목은 50자, 본문은 3000자까지 담을 수 있습니다.");
+  ) invalid("템플릿의 제목은 50자, 본문은 5000자까지 담을 수 있습니다.");
   if (id !== undefined && (typeof id !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(id))) invalid();
   return { ...(id !== undefined && { id }), name: templateName(value.name), title, ...(type !== undefined && { type }), body, props, layout };
 }

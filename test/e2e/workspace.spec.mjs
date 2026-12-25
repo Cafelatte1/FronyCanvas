@@ -3372,7 +3372,7 @@ test("focus in 선택 정보 locks its element only while it stays there (FCV-04
   }
 });
 
-test("a node's title stops at 50 characters and its body at 3000, with the count shown while editing (FCV-044)", async ({ page, request }, info) => {
+test("a node's title stops at 50 characters and its body at 5000, with the count shown while editing (FCV-044)", async ({ page, request }, info) => {
   const name = `Limits ${info.project.name}`;
   const { path } = await liveCanvas(request, name, [node("a", "한 장면")]);
   await open(page, name, "Board");
@@ -3382,17 +3382,59 @@ test("a node's title stops at 50 characters and its body at 3000, with the count
   const body = page.getByRole("textbox", { name: "노드 설명 (Markdown)" });
   await body.fill("본".repeat(2000));
   const count = page.locator(".node-body-count");
-  await expect(count).toHaveText("본문 2,000 / 3,000자");
+  await expect(count).toHaveText("본문 2,000 / 5,000자");
   await expect(count).not.toHaveClass(/is-full/);
-  await body.fill("본".repeat(3100));
-  await expect(body).toHaveValue("본".repeat(3000));
-  await expect(count).toHaveText("본문 3,000 / 3,000자");
+  await body.fill("본".repeat(5100));
+  await expect(body).toHaveValue("본".repeat(5000));
+  await expect(count).toHaveText("본문 5,000 / 5,000자");
   await expect(count).toHaveClass(/is-full/);
   await page.keyboard.press("Escape");
   await expect(count).toHaveCount(0);
   await savedPill(page);
   const stored = (await (await request.get(path)).json()).nodes[0];
-  expect([stored.title.length, stored.body.length]).toEqual([50, 3000]);
+  expect([stored.title.length, stored.body.length]).toEqual([50, 5000]);
+});
+
+test("a full field says so when a space, a paste or a Hangul syllable no longer goes in, and keeps quiet with room left (FCV-114)", async ({ page, request }, info) => {
+  const name = `Full ${info.project.name}`;
+  await liveCanvas(request, name, [node("a", "한 장면", { body: "본".repeat(4998) })]);
+  await open(page, name, "Board");
+  await page.locator('[data-item-id="a"] .scene-title').dblclick();
+  const body = page.getByRole("textbox", { name: "노드 설명 (Markdown)" });
+  const notice = page.getByText("글자 수 한도(5,000자)가 차서 더 들어가지 않아요");
+  const toEnd = () => body.evaluate((field) => { field.focus(); field.setSelectionRange(field.value.length, field.value.length); });
+  await toEnd();
+  await page.keyboard.type("a ");
+  await expect(body).toHaveValue(`${"본".repeat(4998)}a `);
+  await expect(notice).toHaveCount(0);
+  await page.keyboard.press("Space");
+  await expect(notice).toBeVisible();
+  await expect(body).toHaveValue(`${"본".repeat(4998)}a `);
+  await expect(notice).toHaveCount(0, { timeout: 6000 });
+
+  // An input method starts a syllable the field will not keep; replacing a selection leaves room.
+  await body.evaluate((field) => field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true })));
+  await expect(notice).toBeVisible();
+  await expect(notice).toHaveCount(0, { timeout: 6000 });
+  await body.evaluate((field) => field.setSelectionRange(0, 3));
+  await page.keyboard.type("가");
+  await expect(body).toHaveValue(`가${"본".repeat(4995)}a `);
+  await expect(notice).toHaveCount(0);
+  // Two more fit, so three pasted lose one.
+  await body.evaluate((field) => field.setSelectionRange(0, 3));
+  await page.keyboard.press("ControlOrMeta+c");
+  await toEnd();
+  await page.keyboard.press("ControlOrMeta+v");
+  await expect(body).toHaveValue(`가${"본".repeat(4995)}a 가본`);
+  await expect(notice).toBeVisible();
+
+  // The title's own limit counts too, in 집중 편집 as on the card.
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "집중 편집", exact: true }).click();
+  await page.getByRole("textbox", { name: "노드 제목" }).fill("제".repeat(50));
+  await page.getByRole("textbox", { name: "노드 제목" }).press("End");
+  await page.keyboard.press("Space");
+  await expect(page.getByText("글자 수 한도(50자)가 차서 더 들어가지 않아요")).toBeVisible();
 });
 
 test("변경 이력 lists the version before an outside write and restores it", async ({ page, request }, info) => {

@@ -7,6 +7,7 @@ import { loadBoard } from "./board-model.js";
 import { MarkdownText } from "./markdown.jsx";
 import { ProjectTemplates } from "./project-templates.jsx";
 import { cardFontCss } from "./card-fonts.js";
+import { LimitNotice } from "./limit-notice.jsx";
 import { downloadProject, exampleProject, exampleProjectEnglish } from "./project-files.js";
 import { ActionMenu } from "./action-menu.jsx";
 import { HistoryDialog } from "./history-dialog.jsx";
@@ -621,6 +622,7 @@ function App() {
   return (
     <div className="workspace">
       <style>{cardFontCss}</style>
+      <LimitNotice />
       <header className="app-header">
         <div className="brand">
           <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true">

@@ -100,7 +100,7 @@ const scriptTemplateKo = `## 정보
 - 다음 장면은 적지 않는다. 장면 순서는 엣지가 정한다.
 - 장면 노드와는 방향 없는 엣지로 잇는다. 한 장면에 대본 노드가 여럿이면 순서대로 방향 있는 엣지로 잇는다.
 - 노드 제목은 종류를 앞에 붙인다: \`장면 · 이름\`, \`대본 · 장면 이름\`(한 장면에 여럿이면 끝에 번호), LLM 판정은 \`추론 · 장면 이름\`, 그림은 \`배경 · \`, \`CG · \`, \`인물 · \`. 노드의 type에도 같은 말을 넣는다.
-- 비트 하나 또는 30줄 안팎에서 끊는다 (본문 3,000자 제한).`;
+- 비트 하나 또는 30줄 안팎에서 끊는다 (본문 5,000자 제한).`;
 
 const sceneTemplateEn = `## Overview
 - Place & time: [e.g. front hall, night]
@@ -194,7 +194,7 @@ const scriptTemplateEn = `## Info
 - Braces alone on a line are filled at run time (\`{free talk: at most 5 inputs}\`); inside a line they are a state value.
 - Never write the next scene: edges set the order. Join a script to its scene with an undirected edge.
 - Titles start with the kind: \`Scene · name\`, \`Script · scene name\`; put the same word in the node's type.
-- Break at a beat or about 30 lines (3,000-character limit).`;
+- Break at a beat or about 30 lines (5,000-character limit).`;
 
 // The act's cards side by side, so the taxi runs under them to the morning ending and no connection has to
 // go round a card; each card as tall as the app measures its text, so no body is cut off in either language.

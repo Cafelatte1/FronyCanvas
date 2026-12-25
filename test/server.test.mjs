@@ -211,7 +211,7 @@ test("node templates save, replace by name, rename and delete one at a time, and
   for (const bad of [
     { ...scene, name: "Placed", layout: { x: 10, y: 20 } },
     { ...scene, name: "Pictured", image: "a".repeat(64) },
-    { ...scene, name: "Long", body: "x".repeat(3001) },
+    { ...scene, name: "Long", body: "x".repeat(5001) },
     { ...scene, name: " " },
   ]) {
     const response = await request(path, "POST", bad);
