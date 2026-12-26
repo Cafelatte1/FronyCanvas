@@ -418,6 +418,29 @@ test("writes card text in the sketch font and the rest in Gaegu, on screen and i
   expect((await exportFonts()).rare).toBe(true);
 });
 
+test("a syllable whose first part is in another font file is still drawn as one (FCV-116)", async ({ page, request }, info) => {
+  const name = `Syllables ${info.project.name}`;
+  // The two places where the sketch font's files cut a syllable off from its own beginning.
+  const split = "녑녒녓녔눵눶눷눸눹눺눻";
+  await liveCanvas(request, name, [node("a", "녀눠", { body: `녀눠${split}` })]);
+  await open(page, name, "Board");
+  const widths = () => page.locator('[data-item-id="a"] .canvas-markdown p').evaluate(async (paragraph) => {
+    await document.fonts.ready;
+    const range = document.createRange();
+    const text = paragraph.firstChild;
+    return [...text.data].map((_, index) => {
+      range.setStart(text, index);
+      range.setEnd(text, index + 1);
+      return range.getBoundingClientRect().width;
+    });
+  });
+  await expect.poll(() => page.evaluate((text) => document.fonts.check("14px FronyCanvasSketch", text), split)).toBe(true);
+  await expect.poll(async () => {
+    const [first, , ...rest] = await widths();
+    return Math.max(...rest) / first;
+  }).toBeLessThan(1.2);
+});
+
 test("a connection's label box fits its text once the label's font has arrived (FCV-113)", async ({ page, request }) => {
   const name = `연결 이름 ${Date.now()}`;
   await canvasWith(request, name, boardV2({
