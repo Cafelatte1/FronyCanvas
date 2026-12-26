@@ -1,6 +1,6 @@
 {
   "name": "fronycanvas",
-  "version": "0.27.0",
+  "version": "0.27.1",
   "description": "A story-planning canvas of nodes, containers and typed edges that you and an AI edit together over MCP",
   "keywords": [
     "mcp",
